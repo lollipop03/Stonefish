@@ -8,36 +8,25 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.dylib
+*.dll
 .Python
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
+.pytest_cache/
 
-# IDE specific files
+# IDE & OS
 .idea/
 .vscode/
 *.swp
 *.swo
 .DS_Store
 
-# Upstream raw game data cache (fetched reproducibly via src/sync.py)
+# Upstream raw game data cache (fetched reproducibly via `uv run stonefish sync`)
 data/
-.pytest_cache/
 
-# Local per-device contributor identity & legacy migration backup (never commit/share across devices)
-records/local_profile.json
-records/*.migrated.bak
-
-
+# RL training outputs & local visualization artifacts
+checkpoints/
+archify-output/
+.archify/

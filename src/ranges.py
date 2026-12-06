@@ -105,6 +105,21 @@ def get_operator_base_range_id(op: OperatorStats, phase: int | None = None) -> s
     return op.range_id
 
 
+def _fallback_range_from_stats(op: OperatorStats) -> tuple[tuple[int, int], ...]:
+    """Reconstruct a facing-RIGHT range box from `OperatorStats` when `range_table.json` is absent."""
+    fwd = max(0, int(op.range_max_forward))
+    lat = max(0, int(op.range_lateral_width))
+    back = max(0, int(op.range_back_reach))
+    blind = bool(op.range_has_blind_spot >= 0.5)
+    pts: list[tuple[int, int]] = []
+    for r in range(-lat, lat + 1):
+        for c in range(-back, fwd + 1):
+            if blind and r == 0 and c == 0:
+                continue
+            pts.append((r, c))
+    return tuple(pts) if pts else ((0, 0),)
+
+
 def get_loadout_range_offsets(
     lo: OperatorLoadout,
     *,
@@ -118,6 +133,8 @@ def get_loadout_range_offsets(
     """
     base_rid = get_operator_base_range_id(lo.operator, phase=phase)
     base_offsets = get_range_offsets_by_id(base_rid)
+    if len(base_offsets) <= 1 and lo.operator.range_tiles > 1:
+        base_offsets = _fallback_range_from_stats(lo.operator)
 
     skill = lo.skill
     if skill is not None and skill.range_id:

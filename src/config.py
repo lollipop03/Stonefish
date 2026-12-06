@@ -9,23 +9,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCK_FILE = PROJECT_ROOT / "gamedata.lock.json"
 DATA_DIR = PROJECT_ROOT / "data"
 MAP_CACHE_DIR = DATA_DIR / "maps"
-MAP_THUMB_CACHE_DIR = DATA_DIR / "thumbs_3d_v4"
 MAP_IMAGE_BASE_URL = "https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main/map"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
-RECORDS_DIR = PROJECT_ROOT / "records"
-CLEAR_RECORDS_FILE = RECORDS_DIR / "clear_records.jsonl"
-CLEAR_RECORDS_DIR = RECORDS_DIR / "contributors"
-CONTRIBUTOR_TRUST_FILE = RECORDS_DIR / "contributor_trust.json"
-LOCAL_PROFILE_FILE = RECORDS_DIR / "local_profile.json"
-USER_ROSTER_FILE = RECORDS_DIR / "user_roster.json"
-SIMPLEX_MODEL_FILE = RECORDS_DIR / "simplex_transformer.pt"
+CHECKPOINTS_DIR = PROJECT_ROOT / "checkpoints"
+USER_ROSTER_FILE = DATA_DIR / "user_roster.json"
+FAST_SIM_SO = PROJECT_ROOT / "src" / "libstonefish_sim.so"
 
 OPERATORS_ARTIFACT = ARTIFACTS_DIR / "operators.json"
 VECTORS_ARTIFACT = ARTIFACTS_DIR / "vectors.npz"
 LOADOUTS_ARTIFACT = ARTIFACTS_DIR / "loadouts.npz"
 METADATA_ARTIFACT = ARTIFACTS_DIR / "metadata.json"
-PATTERN_CODEBOOK_NPZ = ARTIFACTS_DIR / "map_pattern_codebook.npz"
-PATTERN_CODEBOOK_JSON = ARTIFACTS_DIR / "map_pattern_codebook.json"
 
 SUPPORTED_SERVERS = ("kr", "cn", "en", "jp", "tw")
 

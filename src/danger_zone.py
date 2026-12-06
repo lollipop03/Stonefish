@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from src.gui_map_renderer import route_passes_cell
+from src.placement import route_passes_cell
 from src.stage import (
     HAZARD_TILE_KEYS,
     StageEnemyEntry,

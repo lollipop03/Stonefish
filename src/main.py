@@ -1,1070 +1,382 @@
-"""Stonefish CLI - sync ArknightsGamedata, build grouped operator vectors, and query similarities.
-
-Examples:
-    python -m src.main sync --update-lock
-    python -m src.main build
-    python -m src.main similar 실버애쉬 --top-k 10
-    python -m src.main similar 수르트 --mode offense --top-k 8
-    python -m src.main similar 호시구마 --mode survivability --top-k 8
-    python -m src.main compare 실버애쉬 수르트
-    python -m src.main info
-"""
+"""Stonefish CLI — lightweight Arknights tactical simulator, gamedata pipeline & RL Transformer."""
 
 from __future__ import annotations
 
 import argparse
 import sys
-
+import time
 from pathlib import Path
 
-from src.clear_records import ClearRecord, ClearRecordStore, ClearSquadMember
-from src.combat import evaluate_loadout_cycle
-from src.config import ARTIFACTS_DIR, CLEAR_RECORDS_FILE, LOCK_FILE, SUPPORTED_SERVERS
-from src.loadout import LoadoutSimilarityEngine, VALID_LOADOUT_MODES
-from src.recommender import StageRecommender
-from src.similarity import OperatorLookupError, SimilarityEngine, VALID_VECTOR_MODES
-from src.stage import StageRepository
-from src.surface import SurfaceEngine
+from src.config import ARTIFACTS_DIR, CHECKPOINTS_DIR, FAST_SIM_SO, LOCK_FILE, SUPPORTED_SERVERS
+from src.fast_sim import compile_fast_sim, is_fast_sim_available
 from src.sync import load_lock, sync_gamedata
 from src.vectorizer import build_artifacts, load_artifacts
 
-PROFESSION_LABELS: dict[str, str] = {
-    "PIONEER": "뱅가드",
-    "WARRIOR": "가드",
-    "TANK": "디펜더",
-    "SNIPER": "스나이퍼",
-    "CASTER": "캐스터",
-    "MEDIC": "메딕",
-    "SUPPORT": "서포터",
-    "SPECIAL": "스페셜리스트",
-}
 
-GROUP_LABELS: dict[str, str] = {
-    "offense": "화력",
-    "survivability": "생존",
-    "utility": "운영",
-    "kit": "스킬/킷",
-    "role": "직군",
-}
-
-SKILL_TYPE_KR: dict[str, str] = {
-    "MANUAL": "수동 발동",
-    "AUTO": "자동 발동",
-    "PASSIVE": "패시브",
-}
-
-SP_TYPE_KR: dict[str, str] = {
-    "INCREASE_WITH_TIME": "자연 회복",
-    "INCREASE_WHEN_ATTACK": "공격 회복",
-    "INCREASE_WHEN_TAKEN_DAMAGE": "피격 회복",
-    "PASSIVE": "패시브",
-}
-
-CAPABILITY_KR: dict[str, str] = {
-    "cap_arts_damage": "마법딜",
-    "cap_true_damage": "트루딜",
-    "cap_elemental": "원소피해",
-    "cap_healing": "힐링",
-    "cap_aoe": "광역/다수타겟",
-    "cap_crowd_control": "제어(CC)",
-    "cap_slow": "감속/정지",
-    "cap_debuff": "디버프",
-    "cap_buff_support": "아군지원",
-    "cap_dp_gen": "코스트회복",
-    "cap_fast_redeploy": "쾌속부활",
-    "cap_shift": "강제이동",
-    "cap_summon": "소환",
-    "cap_stealth_reveal": "은신/위장",
-    "cap_survivability_kit": "생존유틸",
-}
+def _cmd_info(_args: argparse.Namespace) -> int:
+    lock = load_lock(LOCK_FILE) if LOCK_FILE.exists() else {}
+    print("=== Stonefish RL Runtime ===")
+    print(f"Lock repo   : {lock.get('repo', 'n/a')} ({lock.get('server', 'n/a')})")
+    print(f"Lock commit : {str(lock.get('commit_sha', 'n/a'))[:12]}  ({lock.get('committed_at', '')})")
+    try:
+        _, meta = load_artifacts(ARTIFACTS_DIR)
+        print(f"Artifacts   : {meta.operator_count} operators, {meta.loadout_count} loadouts, schema {meta.schema_version}")
+    except FileNotFoundError:
+        print("Artifacts   : missing (run `stonefish sync && stonefish build`)")
+    print(f"C++ accel   : {'ready (' + str(FAST_SIM_SO.name) + ')' if is_fast_sim_available() else 'not built (run `stonefish build-accel`)'}")
+    ckpts = sorted(CHECKPOINTS_DIR.glob("*.pt")) if CHECKPOINTS_DIR.exists() else []
+    print(f"Checkpoints : {len(ckpts)} in {CHECKPOINTS_DIR}")
+    for p in ckpts:
+        print(f"  - {p.name} ({p.stat().st_size / 1024:.1f} KB)")
+    return 0
 
 
 def _cmd_sync(args: argparse.Namespace) -> int:
-    result = sync_gamedata(
+    res = sync_gamedata(
         update_lock=args.update_lock,
+        check_only=args.check_only,
         force=args.force,
         server=args.server,
-        check_only=args.check_only,
     )
-    if args.check_only:
-        if result.updated:
-            print(
-                f"[UPDATE AVAILABLE] {result.previous_sha[:10]} -> {result.current_sha[:10]}"
-            )
-        else:
-            print(f"[UP TO DATE] {result.current_sha[:10]}")
-        return 0
+    status = "updated" if res.updated else "up-to-date"
+    print(f"Sync {status}: {res.current_sha[:12]} (downloaded={len(res.downloaded_files)}, skipped={len(res.skipped_files)})")
+    return 0
 
-    status = "UPDATED" if result.updated else "PINNED"
+
+def _cmd_build(_args: argparse.Namespace) -> int:
+    _, meta = build_artifacts(artifacts_dir=ARTIFACTS_DIR)
     print(
-        f"[{status}] commit={result.current_sha[:10]} "
-        f"downloaded={len(result.downloaded_files)} skipped={len(result.skipped_files)}"
+        f"Built artifacts: server={meta.server} operators={meta.operator_count} "
+        f"loadouts={meta.loadout_count} dims={meta.total_dimensions}"
     )
     return 0
 
 
-def _cmd_build(args: argparse.Namespace) -> int:
-    if args.sync:
-        sync_gamedata(update_lock=args.update_lock)
-    _, metadata = build_artifacts(artifacts_dir=ARTIFACTS_DIR)
-    group_dims = ", ".join(
-        f"{g}={len(feats)}" for g, feats in metadata.stat_groups.items()
-    )
-    print(
-        f"[BUILT] server={metadata.server} commit={metadata.commit_sha[:10]} "
-        f"operators={metadata.operator_count} dims={metadata.total_dimensions} "
-        f"({group_dims}, role={len(metadata.categorical_features)})"
-    )
+def _cmd_build_accel(args: argparse.Namespace) -> int:
+    out = compile_fast_sim(force=args.force)
+    print(f"Compiled C++ fast simulator -> {out} ({out.stat().st_size / 1024:.1f} KB)")
     return 0
 
 
-def _cmd_similar(args: argparse.Namespace) -> int:
-    engine = SimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        src_op, matches = engine.find_similar(
-            args.operator,
-            top_k=args.top_k,
-            mode=args.mode,
-            profession=args.profession,
-            rarity=args.rarity,
-            same_profession=args.same_profession,
-            exclude_same_profession=args.diff_profession,
-        )
-    except OperatorLookupError as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    prof_kr = PROFESSION_LABELS.get(src_op.profession, src_op.profession)
-    sub_label = src_op.sub_profession_name or src_op.sub_profession_id
-    print(
-        f"기준 오퍼레이터: {src_op.name} ({src_op.appellation}) [{src_op.char_id}]\n"
-        f"  {src_op.rarity}★ | {prof_kr} ({sub_label}) | {src_op.position} | "
-        f"HP {src_op.effective_hp} / ATK {src_op.effective_atk} / DEF {src_op.effective_def} / "
-        f"RES {src_op.effective_magic_resistance:g} / Cost {src_op.cost} / "
-        f"Block {src_op.block_cnt} / BAT {src_op.base_attack_time}s / Range {src_op.range_tiles}\n"
-        f"  모드: {args.mode} (Top {len(matches)})\n"
-    )
-    print(
-        f"{'순위':>4}  {'기준점수':>7}  {'화력':>6}  {'생존':>6}  {'운영':>6}  {'킷':>6}  "
-        f"{'이름':<16}  {'레어':>4}  {'직군':<10}  {'세부직군':<14}"
-    )
-    print("-" * 100)
-    for rank, match in enumerate(matches, start=1):
-        op = match.operator
-        p_kr = PROFESSION_LABELS.get(op.profession, op.profession)
-        sp_kr = op.sub_profession_name or op.sub_profession_id
-        gs = match.group_similarities
-        print(
-            f"{rank:>4}  {match.cosine_similarity:>7.4f}  "
-            f"{gs.get('offense', 0.0):>6.3f}  {gs.get('survivability', 0.0):>6.3f}  "
-            f"{gs.get('utility', 0.0):>6.3f}  {gs.get('kit', 0.0):>6.3f}  "
-            f"{op.name:<16}  {op.rarity:>3}★  {p_kr:<10}  {sp_kr:<14}"
-        )
-    return 0
-
-
-def _cmd_compare(args: argparse.Namespace) -> int:
-    engine = SimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        comp = engine.compare(args.operator_a, args.operator_b)
-    except OperatorLookupError as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    a, b = comp.source, comp.target
-    print(f"비교: {a.name} ({a.char_id}) vs {b.name} ({b.char_id})")
-    print(f"  전체 유사도 (스탯+직군): {comp.cosine_similarity_full:.4f}")
-    print(f"  순수 스탯 유사도:        {comp.cosine_similarity_stats:.4f}")
-    group_line = "  축별 유사도:             " + " | ".join(
-        f"{GROUP_LABELS.get(g, g)} {score:.4f}"
-        for g, score in comp.group_similarities.items()
-    )
-    print(group_line + "\n")
-
-    print(f"{'지표':<28}  {a.name:>12}  {b.name:>12}  {'차이(B-A)':>12}")
-    print("-" * 70)
-    for g_name, diffs in comp.stat_diffs_by_group.items():
-        if g_name == "kit":
-            continue
-        g_kr = GROUP_LABELS.get(g_name, g_name)
-        print(f"[{g_kr} / {g_name}] (유사도 {comp.group_similarities.get(g_name, 0.0):.4f})")
-        for feat, (va, vb, diff) in diffs.items():
-            print(f"  {feat:<26}  {va:>12.2f}  {vb:>12.2f}  {diff:>+12.2f}")
-    return 0
-
-
-def _cmd_detail(args: argparse.Namespace) -> int:
-    engine = SimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        _, op = engine.resolve_operator(args.operator)
-    except OperatorLookupError as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    prof_kr = PROFESSION_LABELS.get(op.profession, op.profession)
-    sub_kr = op.sub_profession_name or op.sub_profession_id
-    caps = [
-        label for field, label in CAPABILITY_KR.items() if getattr(op.kit, field, 0.0) >= 0.5
-    ]
-
-    print(f"=== {op.name} ({op.appellation}) [{op.char_id}] ===")
-    print(f"  분류: {op.rarity}★ | {prof_kr} ({sub_kr}) | {op.position} | 기본속성: {op.basic_damage_type}")
-    print(
-        f"  만렙(신뢰100%): HP {op.effective_hp} / ATK {op.effective_atk} / "
-        f"DEF {op.effective_def} / RES {op.effective_magic_resistance:g} / "
-        f"Cost {op.cost} / Block {op.block_cnt} / BAT {op.base_attack_time}s / "
-        f"Range {op.range_tiles}칸 (폭±{op.range_lateral_width}, 후방 {op.range_back_reach})"
-    )
-    print(
-        f"  화력 지표: 평타DPS {op.dps_raw:.1f} | "
-        f"최대 스킬 단일DPS {op.kit.peak_skill_dps:.1f} / 다수DPS {op.kit.peak_skill_total_dps:.1f}"
-    )
-    if op.trait_description:
-        print(f"  특성: {op.trait_description}")
-    if op.tags:
-        print(f"  태그: {', '.join(op.tags)}")
-    if caps:
-        print(f"  전술 특성: {', '.join(caps)}")
-
-    if op.talents:
-        print("\n[재능]")
-        for i, t in enumerate(op.talents, start=1):
-            print(f"  {i}. {t.name}: {t.description}")
-
-    if op.skills:
-        print("\n[스킬 (최대 마스터리 기준)]")
-        for s in op.skills:
-            st_kr = SKILL_TYPE_KR.get(s.skill_type, s.skill_type)
-            sp_kr = SP_TYPE_KR.get(s.sp_type, s.sp_type)
-            if s.is_infinite:
-                dur_str = "무한 지속"
-            elif s.is_ammo:
-                dur_str = "탄약제"
-            elif s.duration > 0:
-                dur_str = f"지속 {s.duration:g}초"
-            else:
-                dur_str = "즉발/패시브"
-            charge_str = f" | {s.max_charge}스택" if s.max_charge > 1 else ""
-            rng_str = f" | 사거리 {s.range_tiles}칸" if s.range_tiles > 0 else ""
-            print(
-                f"  S{s.slot} {s.name} (Lv.{s.max_level}) "
-                f"[{sp_kr} · {st_kr} | SP {s.init_sp}/{s.sp_cost} | {dur_str}{charge_str}{rng_str}]"
-            )
-            print(f"     {s.description}")
-
-    if op.tokens:
-        print(f"\n[소환수 · 함정 · 지원 장치 ({len(op.tokens)}개)]")
-        for tok in op.tokens:
-            dps_s = f" | DPS {tok.dps_raw:.0f} ({tok.damage_type})" if tok.can_attack else ""
-            print(
-                f"  - {tok.name} [{tok.kind}] HP {tok.max_hp} / ATK {tok.atk} / DEF {tok.defense} / "
-                f"RES {tok.magic_resistance:g} / 저지 {tok.block_cnt} / 코스트 {tok.cost}{dps_s}"
-            )
-            if tok.description:
-                print(f"     {tok.description}")
-
-    if op.modules.count > 0:
-        print(f"\n[모듈 ({op.modules.count}개)]")
-        for name, tname in zip(op.modules.names, op.modules.type_names):
-            print(f"  - [{tname}] {name}")
-        print(
-            f"  최대 보너스: HP +{op.modules.best_hp_bonus:g} / ATK +{op.modules.best_atk_bonus:g} / "
-            f"DEF +{op.modules.best_def_bonus:g} / RES +{op.modules.best_res_bonus:g} / "
-            f"ASPD +{op.modules.best_aspd_bonus:g}"
-        )
-
-    if op.potentials:
-        pot_text = " | ".join(f"잠재{p.rank}: {p.description}" for p in op.potentials)
-        print(f"\n[잠재능력]\n  {pot_text}")
-    return 0
-
-
-def _cmd_info(_args: argparse.Namespace) -> int:
-    lock_data = load_lock(LOCK_FILE)
-    print("=== Lock 정보 (gamedata.lock.json) ===")
-    print(f"  Repo:        {lock_data['repo']} ({lock_data.get('branch', 'master')})")
-    print(f"  Server:      {lock_data.get('server')}")
-    print(f"  Commit SHA:  {lock_data.get('commit_sha')}")
-    print(f"  Committed:   {lock_data.get('committed_at')}")
-    print(f"  Files:       {len(lock_data.get('files', []))}")
-
-    try:
-        _, metadata = load_artifacts(ARTIFACTS_DIR)
-    except FileNotFoundError:
-        print("\n=== Artifacts ===\n  아직 생성되지 않았습니다. `python -m src.main build`를 실행하세요.")
-        return 0
-
-    print("\n=== Artifacts 정보 (artifacts/metadata.json) ===")
-    print(f"  Schema:      {metadata.schema_version}")
-    print(f"  Commit SHA:  {metadata.commit_sha}")
-    print(f"  Operators:   {metadata.operator_count}")
-    print(f"  Vector Dim:  {metadata.total_dimensions}")
-    print("  Stat Groups:")
-    for g_name, feats in metadata.stat_groups.items():
-        w = metadata.group_weights.get(g_name, 1.0)
-        print(f"    - {g_name} (weight={w}): {', '.join(feats)}")
-    print(
-        f"    - role (weight={metadata.group_weights.get('role', 1.0)}): "
-        f"{len(metadata.categorical_features)} one-hot dims"
-    )
-    print(f"  Log Scaled:  {', '.join(metadata.log_features)}")
-    in_sync = metadata.commit_sha == lock_data.get("commit_sha")
-    print(f"  Lock 일치:   {'YES' if in_sync else 'NO (재빌드 필요)'}")
-    return 0
-
-
-def _cmd_surface(args: argparse.Namespace) -> int:
-    engine = SurfaceEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        src_op, matches = engine.find_closest_surfaces(
-            args.operator,
-            top_k=args.top_k,
-            source_phase=args.source_phase,
-            target_phase=args.target_phase,
-            profession=args.profession,
-            rarity=args.rarity,
-            same_profession=args.same_profession,
-            exclude_same_profession=args.diff_profession,
-        )
-    except (OperatorLookupError, ValueError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    prof_kr = PROFESSION_LABELS.get(src_op.profession, src_op.profession)
-    print(
-        f"[일반 모드: 면 vs 면] 기준: {src_op.name} ({src_op.rarity}★ {prof_kr}, {src_op.char_id})\n"
-    )
-    print(
-        f"{'순위':>4}  {'근접도':>7}  {'거리':>6}  {'기준 매칭 지점':<20}  "
-        f"{'대상 오퍼레이터':<16}  {'대상 매칭 지점':<20}  {'직군':<8}"
-    )
-    print("-" * 98)
-    for rank, m in enumerate(matches, start=1):
-        p_kr = PROFESSION_LABELS.get(m.target.operator.profession, m.target.operator.profession)
-        print(
-            f"{rank:>4}  {m.closeness:>7.4f}  {m.distance:>6.3f}  {m.source.label:<20}  "
-            f"{m.target.operator.name:<16}  {m.target.label:<20}  {p_kr:<8}"
-        )
-    return 0
-
-
-def _cmd_match(args: argparse.Namespace) -> int:
-    engine = SurfaceEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        src_pt, matches = engine.match_point_to_surfaces(
-            args.operator,
-            phase=args.phase,
-            level=args.level,
-            trust=args.trust,
-            top_k=args.top_k,
-            target_phase=args.target_phase,
-            profession=args.profession,
-            rarity=args.rarity,
-            same_profession=args.same_profession,
-            exclude_same_profession=args.diff_profession,
-        )
-    except (OperatorLookupError, ValueError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    s = src_pt.stats
-    print(
-        f"[고급 모드: 점 vs 면] 기준 상태: {src_pt.operator.name} ({src_pt.label})\n"
-        f"  HP {s['hp']:.0f} / ATK {s['atk']:.0f} / DEF {s['defense']:.0f} / "
-        f"RES {s['magic_resistance']:g} / DPS {s['dps_raw']:.1f} / Cost {s['cost']:.0f} / "
-        f"Block {s['block_cnt']:.0f} / Range {s['range_tiles']:.0f}\n"
-    )
-    if matches:
-        best = matches[0]
-        print(
-            f"=> '{src_pt.operator.name} ({src_pt.label})' 상태는 "
-            f"'{best.target.operator.name} ({best.target.label})'와 가장 비슷합니다 "
-            f"(근접도 {best.closeness:.4f}, 거리 {best.distance:.3f}).\n"
-        )
-    print(
-        f"{'순위':>4}  {'근접도':>7}  {'거리':>6}  {'대상 오퍼레이터':<16}  "
-        f"{'매칭 상태':<20}  {'레어':>4}  {'HP':>5}  {'ATK':>5}  {'DEF':>4}"
-    )
-    print("-" * 88)
-    for rank, m in enumerate(matches, start=1):
-        ts = m.target.stats
-        print(
-            f"{rank:>4}  {m.closeness:>7.4f}  {m.distance:>6.3f}  {m.target.operator.name:<16}  "
-            f"{m.target.label:<20}  {m.target.operator.rarity:>3}★  "
-            f"{ts['hp']:>5.0f}  {ts['atk']:>5.0f}  {ts['defense']:>4.0f}"
-        )
-    return 0
-
-
-def _cmd_combat(args: argparse.Namespace) -> int:
-    engine = SimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        _, a = engine.resolve_operator(args.operator_a)
-        _, b = engine.resolve_operator(args.operator_b)
-    except OperatorLookupError as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    frag = args.fragile / 100.0
-    elem_frag = args.elemental_fragile / 100.0
-    ca = evaluate_loadout_cycle(
-        a,
-        skill_slot=args.skill_a,
-        enemy_def=args.enemy_def,
-        enemy_res=args.enemy_res,
-        fragile_pct=frag,
-        elemental_fragile_pct=elem_frag,
-    )
-    cb = evaluate_loadout_cycle(
-        b,
-        skill_slot=args.skill_b,
-        enemy_def=args.enemy_def,
-        enemy_res=args.enemy_res,
-        fragile_pct=frag,
-        elemental_fragile_pct=elem_frag,
-    )
-    ea, eb = ca.active, cb.active
-    ia, ib = ca.inactive, cb.inactive
-    print(
-        f"[실전 전투 비교] 적 DEF={args.enemy_def:g}, RES={args.enemy_res:g}, "
-        f"취약={args.fragile:g}%, 원소취약={args.elemental_fragile:g}%\n"
-        f"  A: {a.name} [{ea.skill_name}] ({ca.archetype})\n"
-        f"  B: {b.name} [{eb.skill_name}] ({cb.archetype})\n"
-    )
-    print(f"{'지표':<26}  {a.name:>18}  {b.name:>18}")
-    print("-" * 66)
-    print(f"{'활성 속성':<26}  {ea.damage_type:>18}  {eb.damage_type:>18}")
-    print(
-        f"{'평시(비활성) 단일 DPS':<26}  "
-        f"{('공격불가' if not ia.can_attack else f'{ia.inactive_single_dps:.1f}'):>18}  "
-        f"{('공격불가' if not ib.can_attack else f'{ib.inactive_single_dps:.1f}'):>18}"
-    )
-    print(f"{'활성 타당 ATK':<26}  {ea.active_atk_per_hit:>18.0f}  {eb.active_atk_per_hit:>18.0f}")
-    print(
-        f"{'1타 피해 (DPH)':<26}  "
-        f"{(f'{ea.hit_damage:.1f}' + (' [5%]' if ea.hit_scratch_floor else '')):>18}  "
-        f"{(f'{eb.hit_damage:.1f}' + (' [5%]' if eb.hit_scratch_floor else '')):>18}"
-    )
-    print(
-        f"{'연사 × 타겟':<26}  "
-        f"{f'{ea.hit_count}연 × {ea.max_targets}타겟':>18}  "
-        f"{f'{eb.hit_count}연 × {eb.max_targets}타겟':>18}"
-    )
-    print(f"{'활성 단일 DPS (30FPS)':<26}  {ea.single_target_dps:>18.1f}  {eb.single_target_dps:>18.1f}")
-    print(f"{'활성 다수 타겟 DPS':<26}  {ea.multi_target_dps:>18.1f}  {eb.multi_target_dps:>18.1f}")
-    print(f"{'사이클 평균 단일 DPS':<26}  {ca.cycle_single_dps:>18.1f}  {cb.cycle_single_dps:>18.1f}")
-    print(f"{'사이클 평균 다수 DPS':<26}  {ca.cycle_multi_dps:>18.1f}  {cb.cycle_multi_dps:>18.1f}")
-    print(
-        f"{'첫발동 / 주기 (가동률)':<26}  "
-        f"{f'{ca.first_cast_sec:.1f}s / {ca.cycle_sec:.1f}s ({ca.uptime*100:.0f}%)':>18}  "
-        f"{f'{cb.first_cast_sec:.1f}s / {cb.cycle_sec:.1f}s ({cb.uptime*100:.0f}%)':>18}"
-    )
-    print(
-        f"{'스킬 화력 의존도':<26}  "
-        f"{f'{ca.skill_dps_dependency*100:.0f}%':>18}  "
-        f"{f'{cb.skill_dps_dependency*100:.0f}%':>18}"
-    )
-    print(
-        f"{'평시→활성 저지':<26}  "
-        f"{f'{ia.inactive_block} -> {ea.active_block}':>18}  "
-        f"{f'{ib.inactive_block} -> {eb.active_block}':>18}"
-    )
-    print(f"{'활성 HP / DEF / RES':<26}  {f'{ea.active_hp:.0f}/{ea.active_def:.0f}/{ea.active_res:.0f}':>18}  {f'{eb.active_hp:.0f}/{eb.active_def:.0f}/{eb.active_res:.0f}':>18}")
-    if ca.token is not None or cb.token is not None:
-        ta = f"{ca.token.name}({ca.token.cycle_dps:.0f})" if ca.token else "-"
-        tb = f"{cb.token.name}({cb.token.cycle_dps:.0f})" if cb.token else "-"
-        print(f"{'소환물/장치 (사이클DPS)':<26}  {ta:>18}  {tb:>18}")
-        print(f"{'본체+소환물 합산 DPS':<26}  {ca.combined_cycle_dps:>18.1f}  {cb.combined_cycle_dps:>18.1f}")
-    return 0
-
-
-def _cmd_loadout(args: argparse.Namespace) -> int:
-    engine = LoadoutSimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    try:
-        src_lo, matches = engine.find_similar(
-            args.operator,
-            skill_slot=args.skill,
-            top_k=args.top_k,
-            mode=args.mode,
-            exclude_same_operator=not args.include_same_operator,
-            profession=args.profession,
-            rarity=args.rarity,
-            same_profession=args.same_profession,
-            exclude_same_profession=args.diff_profession,
-        )
-    except OperatorLookupError as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    op = src_lo.operator
-    cyc = src_lo.cycle
-    inact = cyc.inactive
-    ev = cyc.active
-    prof_kr = PROFESSION_LABELS.get(op.profession, op.profession)
-    caps = ", ".join(src_lo.capabilities) if src_lo.capabilities else "-"
-    off_txt = "공격불가" if not inact.can_attack else f"{inact.inactive_single_dps:.0f}"
-    tok_str = ""
-    if cyc.token is not None:
-        tk = cyc.token
-        tok_str = (
-            f"  유틸리티: {tk.name} [{tk.kind}] HP {tk.active_hp:.0f} / DEF {tk.active_def:.0f} / "
-            f"저지 {tk.block_cnt} / 코스트 {tk.cost}"
-            + (f" / DPS {tk.cycle_dps:.0f} (활성 {tk.active_dps:.0f})" if tk.can_attack else "")
-            + f" | 합산DPS {cyc.combined_cycle_dps:.0f}\n"
-        )
-    print(
-        f"[로드아웃 유사도] 기준: {src_lo.display_name} [{src_lo.loadout_id}] ({cyc.archetype})\n"
-        f"  {op.rarity}★ {prof_kr} | 활성속성 {ev.damage_type} | "
-        f"평시DPS {off_txt} -> 활성DPS {ev.single_target_dps:.0f} (다수 {ev.multi_target_dps:.0f}) | "
-        f"사이클DPS {cyc.cycle_single_dps:.0f} (의존도 {cyc.skill_dps_dependency*100:.0f}%)\n"
-        f"  첫발동 {cyc.first_cast_sec:.1f}s / 주기 {cyc.cycle_sec:.1f}s (지속 {cyc.active_duration_sec:.1f}s · 가동률 {cyc.uptime*100:.0f}%) | "
-        f"저지 {inact.inactive_block}->{ev.active_block} / 사거리 {ev.active_range_tiles}칸\n"
-        f"{tok_str}"
-        f"  단독 전술 태그: {caps}\n"
-        f"  모드: {args.mode} (Top {len(matches)})\n"
-    )
-    print(
-        f"{'순위':>4}  {'유사도':>7}  {'화력':>6}  {'생존':>6}  {'운영':>6}  {'스킬':>6}  "
-        f"{'오퍼레이터':<14}  {'장착 스킬':<18}  {'레어':>4}  {'직군':<8}"
-    )
-    print("-" * 106)
-    for rank, match in enumerate(matches, start=1):
-        lo = match.loadout
-        cop = lo.operator
-        p_kr = PROFESSION_LABELS.get(cop.profession, cop.profession)
-        gs = match.group_similarities
-        print(
-            f"{rank:>4}  {match.cosine_similarity:>7.4f}  "
-            f"{gs.get('offense', 0.0):>6.3f}  {gs.get('survivability', 0.0):>6.3f}  "
-            f"{gs.get('utility', 0.0):>6.3f}  {gs.get('skill', 0.0):>6.3f}  "
-            f"{cop.name:<14}  {lo.skill_short_label:<18}  {cop.rarity:>3}★  {p_kr:<8}"
-        )
-    return 0
+def _resolve_backend(req: str) -> str:
+    if req == "auto":
+        if is_fast_sim_available():
+            return "cpp"
+        try:
+            compile_fast_sim()
+            return "cpp"
+        except Exception:
+            return "python"
+    if req == "cpp" and not is_fast_sim_available():
+        compile_fast_sim()
+    return req
 
 
 def _cmd_stage_info(args: argparse.Namespace) -> int:
-    repo = StageRepository()
-    try:
-        st = repo.load_stage(args.stage)
-    except (LookupError, ValueError, RuntimeError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
+    from src.rl_env import load_prepared_stages, render_ascii_map
 
-    t = st.tiles
-    e = st.enemies
-    print(f"=== 스테이지 정보: {st.code} {st.name} [{st.stage_id}] ===")
+    prepared, _ = load_prepared_stages([args.stage], pool_size=6)
+    ps = prepared[0]
+    st = ps.stage
+    print(f"{st.code} ({st.stage_id}) — {st.name}")
     print(
-        f"  권장 레벨: {st.danger_level or '-'} | 레벨ID: {st.level_id}\n"
-        f"  배치 상한: {st.character_limit}명 | 방어선 HP: {st.max_life_point} | "
-        f"초기 코스트: {st.initial_cost} (최대 {st.max_cost}, 회복 {st.cost_increase_time:g}초/1DP)"
+        f"Grid {st.tiles.rows}x{st.tiles.cols} | melee={st.tiles.melee_tiles} ranged={st.tiles.ranged_tiles} "
+        f"limit={st.character_limit} lp={st.max_life_point} dp={st.initial_cost}/{st.max_cost}"
     )
     print(
-        f"\n[타일 구성 ({t.cols}x{t.rows}, 총 {t.total_tiles}칸)]"
+        f"Enemies={st.enemies.total_enemies} (elite={st.enemies.elite_count}, boss={st.enemies.boss_count}, "
+        f"air={st.enemies.aerial_count}, ranged={st.enemies.ranged_enemy_count}, "
+        f"p90_def={st.enemies.p90_def:.0f}, p90_res={st.enemies.p90_res:.0f})"
     )
-    print(
-        f"  배치 가능: {t.total_deployable}칸 (근거리 {t.melee_tiles} [{t.melee_ratio*100:.0f}%] / "
-        f"원거리 {t.ranged_tiles} [{t.ranged_ratio*100:.0f}%] / 겸용 {t.all_buildable_tiles})\n"
-        f"  특수 타일: 구멍 {t.hole_tiles} | 위험(독/용암 등) {t.hazard_tiles} | "
-        f"버프/특수 {t.buff_tiles} | 출현 {t.spawn_tiles} -> 방어 {t.goal_tiles} | "
-        f"이동경로 {st.route_count}개 (비행 {st.fly_route_count})"
-    )
-    print(f"\n[적 웨이브 & 스탯 분포 (총 {e.total_enemies}체)]")
-    print(
-        f"  등급/특성: 보스 {e.boss_count} | 정예 {e.elite_count} | 비행 {e.aerial_count} | "
-        f"원거리 {e.ranged_enemy_count} | 은신 {e.stealth_count} | 침묵대상 {e.silenceable_enemy_count} | "
-        f"마법딜 {e.arts_enemy_count} | 원소손상 {e.elemental_enemy_count} | 쌍방탱커 {e.dual_tank_count}\n"
-        f"  방어력(DEF): 평균 {e.avg_def:.0f} / P90 {e.p90_def:.0f} / 최대 {e.max_def:.0f}\n"
-        f"  마법저항(RES): 평균 {e.avg_res:.0f} / P90 {e.p90_res:.0f} / 최대 {e.max_res:.0f}\n"
-        f"  위협도: 최대 HP {e.max_hp:,.0f} | 최대 ATK {e.max_atk:,.0f} | "
-        f"최대 스폰속도 {e.peak_spawn_rate:.2f}/s | 초반 25초 러시 {e.early_rush_count}체"
-    )
-
-    if e.entries:
-        print(f"\n[주요 등장 적 (상위 {min(args.max_enemies, len(e.entries))}종)]")
-        print(
-            f"{'등급':<6}  {'수량':>4}  {'이동':<4}  {'HP':>8}  {'ATK':>6}  {'DEF':>5}  {'RES':>4}  {'무게':>3}  {'이름 / 주요 기믹'}"
-        )
-        print("-" * 92)
-        for ent in e.entries[: args.max_enemies]:
-            tag_s = f" [{', '.join(ent.gimmick_tags[:3])}]" if ent.gimmick_tags else ""
-            print(
-                f"{ent.level_type:<6}  {ent.count:>4}  {ent.motion:<4}  "
-                f"{ent.max_hp:>8.0f}  {ent.atk:>6.0f}  {ent.defense:>5.0f}  "
-                f"{ent.magic_resistance:>4.0f}  {ent.mass_level:>3}  {ent.name}{tag_s}"
-            )
-
-        # Print official handbook abilityList for bosses & enemies with special gimmicks
-        notable = [ent for ent in e.entries if ent.abilities][:6]
-        if notable:
-            print("\n[적 특수 기믹 상세 (enemy_handbook_table)]")
-            for ent in notable:
-                races_s = f" ({'/'.join(ent.races)})" if ent.races else ""
-                print(f"  ● {ent.name} [{ent.level_type}]{races_s} | 목표HP -{ent.life_point_reduce}")
-                for ab in ent.abilities:
-                    if ab.text_format == "TITLE":
-                        print(f"      ▸ {ab.text}")
-                    elif ab.text_format == "SILENCE":
-                        print(f"      - [침묵 가능] {ab.text}")
-                    else:
-                        print(f"      - {ab.text}")
+    print(render_ascii_map(st))
     return 0
 
 
-def _cmd_recommend(args: argparse.Namespace) -> int:
-    loadout_engine = LoadoutSimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    recommender = StageRecommender(loadout_engine, clear_store=store)
-    try:
-        report = recommender.recommend(
-            args.stage,
-            top_k=args.top_k,
-            squad_size=args.squad_size,
-            unique_operators=not args.include_same_operator,
-        )
-    except (LookupError, ValueError, RuntimeError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-
-    st = report.stage
-    t = st.tiles
-    e = st.enemies
-    print(f"=== 스테이지 추천 분석: {st.code} {st.name} [{st.stage_id}] ===")
-    print(
-        f"  타일: 근거리 {t.melee_tiles} ({t.melee_ratio*100:.0f}%) / 원거리 {t.ranged_tiles} ({t.ranged_ratio*100:.0f}%) / "
-        f"배치상한 {st.character_limit} / 초기DP {st.initial_cost}"
-    )
-    print(
-        f"  적군: 총 {e.total_enemies}체 (보스 {e.boss_count}, 정예 {e.elite_count}, 비행 {e.aerial_count}, "
-        f"은신 {e.stealth_count}) | DEF 평균 {e.avg_def:.0f} (P90 {e.p90_def:.0f}) / "
-        f"RES 평균 {e.avg_res:.0f} (P90 {e.p90_res:.0f})"
-    )
-    print(
-        f"  클리어 학습 반영: 직접 {report.clear_record_count_direct}건 / 전체 {report.clear_record_count_total}건 "
-        f"(학습 가중치 α={report.learned_blend_alpha:.2f})\n"
+def _cmd_train(args: argparse.Namespace) -> int:
+    from src.rl_env import TacticalDeploymentEnv, load_prepared_stages
+    from src.rl_model import MODEL_PRESETS, TacticalTransformer, TransformerConfig
+    from src.rl_train import (
+        PPOConfig,
+        UpdateMetrics,
+        evaluate_greedy_baseline,
+        evaluate_policy,
+        evaluate_random_baseline,
+        format_eval_report,
+        train_ppo,
     )
 
-    print(f"[추천 로드아웃 Top {len(report.top_loadouts)}]")
-    print(
-        f"{'순위':>4}  {'총점':>6}  {'물리':>5}  {'학습':>5}  {'역할':<10}  "
-        f"{'오퍼레이터':<14}  {'스킬':<16}  {'실전DPS':>7}  {'추천 근거'}"
+    backend = _resolve_backend(args.backend)
+    stage_list = [s.strip() for s in args.stages.split(",") if s.strip()]
+    prepared, pool = load_prepared_stages(
+        stage_list,
+        pool_size=args.pool_size,
+        pool_seed=args.pool_seed,
+        dt=args.dt,
+        max_tiles=args.max_tiles,
     )
-    print("-" * 114)
-    for rank, rec in enumerate(report.top_loadouts, start=1):
-        lo = rec.loadout
-        reasons_txt = " · ".join(rec.reasons) if rec.reasons else "-"
+    env = TacticalDeploymentEnv(
+        prepared,
+        backend=backend,  # type: ignore[arg-type]
+        max_deploy=args.max_deploy,
+        step_shaping=args.step_shaping,
+    )
+
+    m_cfg = TransformerConfig.from_preset(
+        args.preset,
+        d_model=args.d_model,
+        n_heads=args.heads,
+        n_layers=args.layers,
+        dim_ff=args.ff,
+    )
+    probe = TacticalTransformer(m_cfg)
+    print(
+        f"Model preset={args.preset} (d={m_cfg.d_model}, h={m_cfg.n_heads}, L={m_cfg.n_layers}, ff={m_cfg.dim_ff}) "
+        f"params={probe.num_parameters:,} (~{probe.num_parameters * 4 / 1024:.1f} KB fp32)"
+    )
+    print(
+        f"Env stages={[s.stage.code for s in prepared]} pool={len(pool)} "
+        f"max_tiles={env.max_tiles} backend={backend} dt={args.dt}"
+    )
+
+    rand_sum = evaluate_random_baseline(env, trials_per_stage=6, seed=args.seed)
+    greedy_sum = evaluate_greedy_baseline(env)
+    print(format_eval_report(rand_sum))
+    print(format_eval_report(greedy_sum))
+
+    p_cfg = PPOConfig(
+        updates=args.updates,
+        episodes_per_update=args.episodes,
+        ppo_epochs=args.ppo_epochs,
+        minibatch_size=args.minibatch,
+        lr=args.lr,
+        ent_coef_start=args.ent_start,
+        ent_coef_end=args.ent_end,
+        seed=args.seed,
+        threads=args.threads,
+        checkpoint_dir=Path(args.ckpt_dir),
+        run_name=args.name,
+        log_every=args.log_every,
+    )
+
+    def _log(m: UpdateMetrics) -> None:
+        ev_str = ""
+        if m.eval_reward is not None:
+            ev_str = f" | eval rew={m.eval_reward:+.3f} stars={m.eval_stars:.2f} clr={m.eval_clear_rate*100:.0f}%"
         print(
-            f"{rank:>4}  {rec.total_score:>6.3f}  {rec.physics_score:>5.3f}  {rec.learned_score:>5.3f}  "
-            f"{rec.primary_role:<10}  {lo.operator.name:<14}  {lo.skill_short_label:<16}  "
-            f"{rec.live_single_dps:>7.0f}  {reasons_txt}"
+            f"[upd {m.update:03d}/{p_cfg.updates:03d} ep={m.total_episodes:04d}] "
+            f"rew={m.mean_reward:+.3f} stars={m.mean_stars:.2f} clr={m.clear_rate*100:4.0f}% "
+            f"kill={m.mean_kill_rate*100:4.0f}% u={m.mean_units:.1f} "
+            f"pi={m.policy_loss:+.3f} vf={m.value_loss:.3f} ent={m.entropy:.2f} "
+            f"{m.eps_per_sec:5.1f} ep/s rss={m.rss_mb:.0f}MB{ev_str}",
+            flush=True,
         )
 
-    if not args.no_squad and report.recommended_squad:
-        print(f"\n[역할 균형 추천 편성 ({len(report.recommended_squad)}인)]")
-        print(
-            f"{'역할':<10}  {'총점':>6}  {'오퍼레이터':<14}  {'장착 스킬':<18}  {'레어':>4}  {'근거'}"
-        )
-        print("-" * 96)
-        for rec in report.recommended_squad:
-            lo = rec.loadout
-            reasons_txt = " · ".join(rec.reasons[:2]) if rec.reasons else "-"
-            print(
-                f"{rec.primary_role:<10}  {rec.total_score:>6.3f}  {lo.operator.name:<14}  "
-                f"{lo.skill_short_label:<18}  {lo.operator.rarity:>3}★  {reasons_txt}"
-            )
+    resume = Path(args.resume) if args.resume else None
+    best_model, _, best_path = train_ppo(env, m_cfg, p_cfg, resume_path=resume, on_update=_log)
+    print(f"\nSaved best checkpoint -> {best_path} ({best_path.stat().st_size / 1024:.1f} KB)")
+
+    final_ev = evaluate_policy(best_model, env, label="trained(best)")
+    print(format_eval_report(final_ev, show_maps=args.show_maps, env=env))
+
+    if args.verify_python and backend != "python":
+        py_ev = evaluate_policy(best_model, env, verify_backend="python", label="trained(py-verify)")
+        print(format_eval_report(py_ev, env=env))
+    _ = MODEL_PRESETS
     return 0
 
 
-def _cmd_clear_add(args: argparse.Namespace) -> int:
-    loadout_engine = LoadoutSimilarityEngine.from_artifacts(ARTIFACTS_DIR)
-    repo = StageRepository()
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
+def _cmd_eval(args: argparse.Namespace) -> int:
+    import torch
+    from src.rl_env import TacticalDeploymentEnv, load_prepared_stages
+    from src.rl_model import TacticalTransformer
+    from src.rl_train import (
+        evaluate_greedy_baseline,
+        evaluate_policy,
+        evaluate_random_baseline,
+        format_eval_report,
+    )
 
-    try:
-        stage_meta = repo.resolve_stage_meta(args.stage)
-    except (LookupError, ValueError, RuntimeError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
+    torch.set_num_threads(max(1, int(args.threads)))
+    backend = _resolve_backend(args.backend)
+    stage_list = [s.strip() for s in args.stages.split(",") if s.strip()]
+    prepared, _ = load_prepared_stages(
+        stage_list,
+        pool_size=args.pool_size,
+        pool_seed=args.pool_seed,
+        dt=args.dt,
+        max_tiles=args.max_tiles,
+    )
+    env = TacticalDeploymentEnv(prepared, backend=backend, max_deploy=args.max_deploy)  # type: ignore[arg-type]
 
-    core_queries = {q.strip().lower() for q in (args.core or []) if q.strip()}
-    members: list[ClearSquadMember] = []
-    seen_char_ids: set[str] = set()
-    resolved_labels: list[str] = []
+    model, extra = TacticalTransformer.load_checkpoint(Path(args.checkpoint))
+    print(
+        f"Loaded {args.checkpoint} | params={model.num_parameters:,} | "
+        f"cfg=d{model.cfg.d_model}/h{model.cfg.n_heads}/L{model.cfg.n_layers} | meta={extra}"
+    )
+    if args.baselines:
+        print(format_eval_report(evaluate_random_baseline(env, trials_per_stage=6, seed=0)))
+        print(format_eval_report(evaluate_greedy_baseline(env)))
+    ev = evaluate_policy(model, env, label="transformer")
+    print(format_eval_report(ev, show_maps=args.show_maps, env=env))
+    if args.verify_python and backend != "python":
+        py_ev = evaluate_policy(model, env, verify_backend="python", label="transformer(py-verify)")
+        print(format_eval_report(py_ev, env=env))
+    return 0
 
-    for token in args.loadouts:
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    import numpy as np
+    import torch
+    from src.rl_env import TacticalDeploymentEnv, load_prepared_stages
+    from src.rl_model import TacticalTransformer, TransformerConfig
+    from src.rl_train import current_rss_mb, run_greedy_danger_episode
+
+    torch.set_num_threads(max(1, int(args.threads)))
+    prepared, _ = load_prepared_stages([args.stage], pool_size=args.pool_size, dt=args.dt)
+    ps = prepared[0]
+
+    # Use greedy placement as a realistic squad benchmark
+    env_py = TacticalDeploymentEnv([ps], backend="python")
+    greedy_out = run_greedy_danger_episode(env_py, 0)
+    hints = greedy_out.placements
+    packed = [
+        (
+            ps.tiles[t_i].row,
+            ps.tiles[t_i].col,
+            ps.templates[u_i],
+            ps.base_range_flat[u_i][t_i][d_i],
+            ps.skill_range_flat[u_i][t_i][d_i],
+        )
+        for u_i, t_i, d_i in env_py._chosen
+    ]
+
+    # Python battle_sim timing
+    n_py = max(1, args.py_runs)
+    t0 = time.perf_counter()
+    for _ in range(n_py):
+        py_o = env_py.evaluate_current(backend="python")
+    py_ms = (time.perf_counter() - t0) * 1000.0 / n_py
+
+    # C++ fast_sim timing
+    cpp_ms = None
+    cpp_o = None
+    if is_fast_sim_available() or args.auto_build:
         try:
-            _, lo = loadout_engine.resolve_loadout(token)
-        except OperatorLookupError as exc:
-            print(f"오류 (편성 '{token}'): {exc}", file=sys.stderr)
-            return 1
-        cid = lo.operator.char_id
-        if cid in seen_char_ids:
-            continue
-        seen_char_ids.add(cid)
-        is_core = (
-            token.strip().lower() in core_queries
-            or lo.operator.name.lower() in core_queries
-            or lo.operator.char_id.lower() in core_queries
-            or lo.loadout_id.lower() in core_queries
-        )
-        members.append(
-            ClearSquadMember(
-                char_id=cid,
-                skill_slot=lo.skill_slot,
-                phase=lo.operator.max_phase,
-                level=lo.operator.max_level,
-                is_core=is_core,
-            )
-        )
-        resolved_labels.append(f"{lo.operator.name} S{lo.skill_slot}" + ("*" if is_core else ""))
+            compile_fast_sim()
+            n_cpp = max(10, args.cpp_runs)
+            t1 = time.perf_counter()
+            for _ in range(n_cpp):
+                cpp_o = ps.packed_sim.run_packed(packed)
+            cpp_ms = (time.perf_counter() - t1) * 1000.0 / n_cpp
+        except Exception as exc:
+            print(f"C++ accel unavailable: {exc}")
 
-    record = ClearRecord(
-        stage_id=str(stage_meta["stageId"]),
-        stage_code=str(stage_meta.get("code") or stage_meta["stageId"]),
-        squad=members,
-        stars=args.stars,
-        challenge_mode=args.cm,
-        auto_stable=not args.unstable,
-        source=args.source,
-        notes=args.notes,
-        contributor_id=getattr(args, "contributor", None) or "local",
-        contributor_name=getattr(args, "contributor_name", None) or "",
-    )
-    saved = store.add(record)
-    print(
-        f"[저장 완료] id={saved.record_id} | 제출자={saved.contributor_id} | 스테이지={saved.stage_code} ({saved.stage_id}) | "
-        f"{saved.stars}★{' [강습]' if saved.challenge_mode else ''} | 가중치={saved.quality_weight():.2f}"
-    )
-    print(f"  편성 ({len(members)}인): {', '.join(resolved_labels)}")
-    print(f"  샤드 파일: {store.shard_path_for(saved.contributor_id)}")
+    # Transformer inference timing
+    m_cfg = TransformerConfig.from_preset(args.preset)
+    model = TacticalTransformer(m_cfg)
+    model.eval()
+    obs = env_py.reset(0)
+    n_fwd = 200
+    t2 = time.perf_counter()
+    for _ in range(n_fwd):
+        model.act(obs, env_py.dir_features, deterministic=True)
+    fwd_ms = (time.perf_counter() - t2) * 1000.0 / n_fwd
+
+    print(f"=== Stonefish Benchmark ({ps.stage.code}, {len(hints)} deployed, dt={args.dt}) ===")
+    print(f"Python battle_sim : {py_ms:7.2f} ms/ep  ({1000.0 / max(1e-6, py_ms):7.1f} ep/s)  stars={py_o.stars} kills={py_o.enemies_killed}/{py_o.total_enemies}")
+    if cpp_ms is not None and cpp_o is not None:
+        speedup = py_ms / max(1e-6, cpp_ms)
+        print(f"C++17 fast_sim    : {cpp_ms:7.3f} ms/ep  ({1000.0 / max(1e-6, cpp_ms):7.1f} ep/s)  stars={cpp_o.stars} kills={cpp_o.enemies_killed}/{cpp_o.total_enemies}  ({speedup:.1f}x speedup)")
+    print(f"Transformer ({args.preset:<5}): {fwd_ms:7.3f} ms/step ({model.num_parameters:,} params, ~{model.num_parameters * 4 / 1024:.1f} KB fp32)")
+    print(f"Process RSS       : {current_rss_mb():.1f} MiB")
+    _ = np
     return 0
-
-
-def _cmd_clear_list(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    records = (
-        store.filter_by_stage(args.stage, include_excluded=True)
-        if args.stage
-        else store.load_all(include_excluded=True, contributor_id=getattr(args, "contributor", None))
-    )
-    if not records:
-        print(f"저장된 클리어 기록이 없습니다. ({store.path})")
-        return 0
-
-    name_map: dict[str, str] = {}
-    try:
-        bundle, _ = load_artifacts(ARTIFACTS_DIR)
-        name_map = {op.char_id: op.name for op in bundle.operators}
-    except Exception:
-        pass
-
-    reg = store.load_trust_registry()
-    print(f"=== 저장된 클리어 기록 ({len(records)}건) [{store.path}] ===")
-    for r in records:
-        squad_txt = ", ".join(
-            f"{name_map.get(m.char_id, m.char_id)} S{m.skill_slot}{'*' if m.is_core else ''}"
-            for m in r.squad
-        )
-        tr = store.get_contributor_trust(r.contributor_id, registry=reg)
-        tr_tag = "" if tr.status == "trusted" else f" [{tr.status.upper()}]"
-        flags = f"{r.stars}★" + (" 강습" if r.challenge_mode else "") + ("" if r.auto_stable else " 불안정")
-        print(
-            f"  [{r.record_id}] {r.stage_code:<8} | {r.contributor_id}{tr_tag} | {flags} | "
-            f"{len(r.squad)}인 (w={r.quality_weight():.2f}) | {squad_txt}"
-        )
-        if r.notes:
-            print(f"     메모: {r.notes}")
-    return 0
-
-
-def _cmd_clear_delete(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    if store.delete(args.record_id):
-        print(f"[삭제 완료] id={args.record_id}")
-        return 0
-    print(f"오류: 기록을 찾을 수 없습니다: '{args.record_id}'", file=sys.stderr)
-    return 1
-
-
-def _cmd_clear_export(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    out_p = Path(args.output)
-    bundle = store.export_bundle(
-        out_p,
-        contributor_id=args.contributor,
-        include_all_trusted=args.all_trusted,
-    )
-    print(
-        f"[익스포트 완료] {out_p} | 제출자={bundle.contributor_id} ({bundle.contributor_name}) | "
-        f"기록 {bundle.record_count}건 | SHA-256={bundle.sha256[:16]}..."
-    )
-    return 0
-
-
-def _cmd_clear_import(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    try:
-        rep = store.import_bundle(
-            Path(args.input),
-            contributor_override=args.contributor,
-            default_status="quarantined" if args.quarantine else "trusted",
-            allow_blocked=args.allow_blocked,
-        )
-    except Exception as exc:
-        print(f"오류: {exc}", file=sys.stderr)
-        return 1
-    print(f"[임포트 완료] 배치ID={rep.batch_id} | {rep.summary_kr}")
-    if rep.contributor_ids:
-        print(f"  반영 제출자: {', '.join(rep.contributor_ids)}")
-    return 0
-
-
-def _cmd_clear_contributors(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    items = store.list_contributors()
-    if not items:
-        print(f"등록된 제출자 샤드가 없습니다. ({store.path})")
-        return 0
-    print(f"=== 제출자별 클리어 데이터 샤드 ({len(items)}명) [{store.path}] ===")
-    print(f"{'제출자ID':<20}  {'이름':<12}  {'상태':<11}  {'가중치':>5}  {'기록(성공/실패)':>14}  {'이상진단':<8}  {'사유'}")
-    print("-" * 100)
-    for c in items:
-        cnt_s = f"{c.total_records} ({c.clear_count}/{c.fail_count})"
-        print(
-            f"{c.contributor_id:<20}  {c.display_name:<12}  {c.status:<11}  {c.trust_weight:>5.2f}  "
-            f"{cnt_s:>14}  {c.suspect_label:<8}  {c.reason or '-'}"
-        )
-    return 0
-
-
-def _cmd_clear_trust(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    if args.purge:
-        removed = store.block_and_purge_contributor(
-            args.contributor_id,
-            purge_shard=True,
-            reason=args.reason or "CLI 차단 및 샤드 영구 삭제",
-        )
-        print(f"[차단·삭제 완료] 제출자={args.contributor_id} | 삭제된 기록 {removed}건 (향후 임포트 자동 차단)")
-        return 0
-    ent = store.set_contributor_trust(
-        args.contributor_id,
-        status=args.status,
-        trust_weight=args.weight,
-        reason=args.reason,
-    )
-    print(
-        f"[신뢰 정책 갱신] 제출자={ent.contributor_id} | 상태={ent.status} | 가중치={ent.trust_weight:.2f} | 사유={ent.reason or '-'}"
-    )
-    return 0
-
-
-def _cmd_clear_rollback_batch(args: argparse.Namespace) -> int:
-    store = ClearRecordStore(Path(args.records_file) if args.records_file else None)
-    removed = store.rollback_import_batch(args.batch_id)
-    print(f"[배치 롤백 완료] batch_id={args.batch_id} | 제거된 기록 {removed}건")
-    return 0
-
-
-def _cmd_gui(_args: argparse.Namespace) -> int:
-    try:
-        from src.gui import launch_gui
-    except ImportError as exc:
-        print(
-            f"오류: PyQt5 GUI를 불러올 수 없습니다 ({exc}). `pip install PyQt5`로 설치하세요.",
-            file=sys.stderr,
-        )
-        return 1
-    return launch_gui([])
-
-
-def _cmd_map(args: argparse.Namespace) -> int:
-    try:
-        from src.map_viewer_app import launch_map_viewer
-    except ImportError as exc:
-        print(
-            f"오류: PyQt5 맵 뷰어를 불러올 수 없습니다 ({exc}). `pip install PyQt5`로 설치하세요.",
-            file=sys.stderr,
-        )
-        return 1
-    return launch_map_viewer([], initial_stage=args.stage)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stonefish",
-        description="Stonefish - 명일방주 오퍼레이터 스탯 벡터화 및 유사도 분석 CLI",
+        description="Lightweight Arknights tactical simulator, CLI, and minimal RL Transformer.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_sync = sub.add_parser("sync", help="업스트림 ArknightsGamedata JSON 파일 동기화")
-    p_sync.add_argument("--update-lock", action="store_true", help="최신 커밋으로 Lock 갱신")
-    p_sync.add_argument("--check-only", action="store_true", help="업데이트 여부만 확인")
-    p_sync.add_argument("--force", action="store_true", help="캐시 무시하고 다시 다운로드")
-    p_sync.add_argument("--server", choices=SUPPORTED_SERVERS, default=None, help="대상 서버 변경")
-    p_sync.set_defaults(func=_cmd_sync)
-
-    p_build = sub.add_parser("build", help="캐시된 게임 데이터를 파싱하고 벡터 아티팩트 생성")
-    p_build.add_argument("--sync", action="store_true", help="빌드 전에 sync 실행")
-    p_build.add_argument("--update-lock", action="store_true", help="--sync와 함께 최신 커밋으로 갱신")
-    p_build.set_defaults(func=_cmd_build)
-
-    p_sim = sub.add_parser("similar", help="지정한 오퍼레이터와 스탯이 유사한 오퍼레이터 검색")
-    p_sim.add_argument("operator", help="오퍼레이터 이름, 영문명(appellation), 또는 char_id")
-    p_sim.add_argument("-k", "--top-k", type=int, default=10, help="상위 K명 출력 (기본 10)")
-    p_sim.add_argument(
-        "--mode",
-        choices=VALID_VECTOR_MODES,
-        default="full",
-        help="full(스탯+킷+직군), stats(순수스탯), offense(화력), survivability(생존), utility(운영), kit(스킬/킷)",
-    )
-    p_sim.add_argument("--profession", default=None, help="특정 직군만 필터 (예: WARRIOR, CASTER)")
-    p_sim.add_argument("--rarity", type=int, choices=range(1, 7), default=None, help="특정 레어도 필터 (1~6)")
-    p_sim.add_argument("--same-profession", action="store_true", help="같은 직군 내에서만 검색")
-    p_sim.add_argument("--diff-profession", action="store_true", help="다른 직군에서만 검색")
-    p_sim.set_defaults(func=_cmd_similar)
-
-    p_cmp = sub.add_parser("compare", help="두 오퍼레이터의 유사도와 그룹별 세부 스탯 비교")
-    p_cmp.add_argument("operator_a", help="첫 번째 오퍼레이터")
-    p_cmp.add_argument("operator_b", help="두 번째 오퍼레이터")
-    p_cmp.set_defaults(func=_cmd_compare)
-
-    p_det = sub.add_parser("detail", help="오퍼레이터의 스킬·재능·잠재·모듈 세부 성능 정보 출력")
-    p_det.add_argument("operator", help="오퍼레이터 이름, 영문명, 또는 char_id")
-    p_det.set_defaults(func=_cmd_detail)
-
-    p_cbt = sub.add_parser("combat", help="적 방어력·마법저항·취약·스킬 발동 조건에서 두 오퍼레이터 비교")
-    p_cbt.add_argument("operator_a", help="첫 번째 오퍼레이터")
-    p_cbt.add_argument("operator_b", help="두 번째 오퍼레이터")
-    p_cbt.add_argument("--skill-a", type=int, choices=(0, 1, 2, 3), default=0, help="A 스킬 슬롯 (0=평타, 1~3=S1~S3)")
-    p_cbt.add_argument("--skill-b", type=int, choices=(0, 1, 2, 3), default=0, help="B 스킬 슬롯 (0=평타, 1~3=S1~S3)")
-    p_cbt.add_argument("--enemy-def", type=float, default=500.0, help="적 방어력 (기본 500)")
-    p_cbt.add_argument("--enemy-res", type=float, default=30.0, help="적 마법 저항 (기본 30)")
-    p_cbt.add_argument("--fragile", type=float, default=0.0, help="일반 취약 % (기본 0)")
-    p_cbt.add_argument("--elemental-fragile", type=float, default=0.0, help="원소 취약 % (기본 0)")
-    p_cbt.set_defaults(func=_cmd_combat)
-
-    p_lo = sub.add_parser("loadout", help="(오퍼레이터 × 장착 스킬) 로드아웃 단위 유사도 검색")
-    p_lo.add_argument("operator", help="오퍼레이터 이름 또는 '실버애쉬 S3' / 'char_172_svrash#S3'")
-    p_lo.add_argument("--skill", type=int, choices=(0, 1, 2, 3), default=None, help="장착 스킬 슬롯 (미지정 시 최고 스킬)")
-    p_lo.add_argument("-k", "--top-k", type=int, default=10, help="상위 K개 로드아웃 출력 (기본 10)")
-    p_lo.add_argument(
-        "--mode",
-        choices=VALID_LOADOUT_MODES,
-        default="full",
-        help="full(5축전체), stats(순수스탯), offense(화력), survivability(생존), utility(운영), skill(스킬단독)",
-    )
-    p_lo.add_argument("--include-same-operator", action="store_true", help="같은 오퍼레이터의 다른 스킬도 결과에 포함")
-    p_lo.add_argument("--profession", default=None, help="특정 직군만 필터")
-    p_lo.add_argument("--rarity", type=int, choices=range(1, 7), default=None, help="특정 레어도 필터")
-    p_lo.add_argument("--same-profession", action="store_true", help="같은 직군만")
-    p_lo.add_argument("--diff-profession", action="store_true", help="다른 직군만")
-    p_lo.set_defaults(func=_cmd_loadout)
-
-    p_surf = sub.add_parser("surface", help="[일반 모드] 두 오퍼레이터의 육성 면(레벨×신뢰도) 최소 거리 탐색")
-    p_surf.add_argument("operator", help="기준 오퍼레이터 이름, 영문명, 또는 char_id")
-    p_surf.add_argument("-k", "--top-k", type=int, default=10, help="상위 K명 출력 (기본 10)")
-    p_surf.add_argument("--source-phase", type=int, choices=(0, 1, 2), default=None, help="기준 정예화 제한")
-    p_surf.add_argument("--target-phase", type=int, choices=(0, 1, 2), default=None, help="대상 정예화 제한")
-    p_surf.add_argument("--profession", default=None, help="특정 직군만 필터")
-    p_surf.add_argument("--rarity", type=int, choices=range(1, 7), default=None, help="특정 레어도 필터")
-    p_surf.add_argument("--same-profession", action="store_true", help="같은 직군만")
-    p_surf.add_argument("--diff-profession", action="store_true", help="다른 직군만")
-    p_surf.set_defaults(func=_cmd_surface)
-
-    p_match = sub.add_parser("match", help="[고급 모드] 특정 정예화·레벨·신뢰도 점과 가장 비슷한 육성 상태 탐색")
-    p_match.add_argument("operator", help="기준 오퍼레이터 이름, 영문명, 또는 char_id")
-    p_match.add_argument("--phase", type=int, choices=(0, 1, 2), required=True, help="기준 정예화 단계 (0/1/2)")
-    p_match.add_argument("--level", type=int, required=True, help="기준 레벨 (1~최대레벨)")
-    p_match.add_argument("--trust", type=int, default=100, help="기준 신뢰도 0~100 (기본 100)")
-    p_match.add_argument("-k", "--top-k", type=int, default=10, help="상위 K명 출력 (기본 10)")
-    p_match.add_argument("--target-phase", type=int, choices=(0, 1, 2), default=None, help="대상 정예화 제한")
-    p_match.add_argument("--profession", default=None, help="특정 직군만 필터")
-    p_match.add_argument("--rarity", type=int, choices=range(1, 7), default=None, help="특정 레어도 필터")
-    p_match.add_argument("--same-profession", action="store_true", help="같은 직군만")
-    p_match.add_argument("--diff-profession", action="store_true", help="다른 직군만")
-    p_match.set_defaults(func=_cmd_match)
-
-    p_st = sub.add_parser("stage-info", help="스테이지 타일 구조 및 등장 적 스탯/웨이브 정보 조회")
-    p_st.add_argument("stage", help="스테이지 코드(예: 7-18, 1-7) 또는 stageId(예: main_07-16)")
-    p_st.add_argument("--max-enemies", type=int, default=15, help="표시할 최대 적 종류 수 (기본 15)")
-    p_st.set_defaults(func=_cmd_stage_info)
-
-    p_rec = sub.add_parser("recommend", help="스테이지 타일·적 스탯 + 클리어 기록 기반 추천 오퍼레이터/편성 산출")
-    p_rec.add_argument("stage", help="스테이지 코드(예: 7-18, 1-7) 또는 stageId")
-    p_rec.add_argument("-k", "--top-k", type=int, default=15, help="상위 K개 로드아웃 출력 (기본 15)")
-    p_rec.add_argument("--squad-size", type=int, default=12, help="역할 균형 추천 편성 인원 (기본 12)")
-    p_rec.add_argument("--no-squad", action="store_true", help="역할 균형 편성 표 생략")
-    p_rec.add_argument("--include-same-operator", action="store_true", help="같은 오퍼레이터의 다른 스킬도 Top-K에 포함")
-    p_rec.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 JSONL 파일 경로")
-    p_rec.set_defaults(func=_cmd_recommend)
-
-    p_cadd = sub.add_parser("clear-add", help="실제 스테이지 클리어 편성 기록 추가 (학습 데이터 축적)")
-    p_cadd.add_argument("stage", help="스테이지 코드(예: 7-18) 또는 stageId")
-    p_cadd.add_argument("loadouts", nargs="+", help="클리어 편성 로드아웃 목록 (예: '실버애쉬 S3' '켈시 S3' '머틀 S1')")
-    p_cadd.add_argument("--core", action="append", default=[], help="핵심(캐리) 오퍼레이터 지정 (여러 번 지정 가능)")
-    p_cadd.add_argument("--stars", type=int, choices=(1, 2, 3), default=3, help="클리어 성급 (기본 3)")
-    p_cadd.add_argument("--cm", action="store_true", help="강습 작전 클리어 여부")
-    p_cadd.add_argument("--unstable", action="store_true", help="자동 지휘 불안정 클리어 표시")
-    p_cadd.add_argument("--source", default="manual", help="기록 출처 태그 (기본 manual)")
-    p_cadd.add_argument("--notes", default="", help="메모/택틱 설명")
-    p_cadd.add_argument("--contributor", default=None, help="제출자 ID (생략 시 로컬 기기 프로필 ID 사용)")
-    p_cadd.add_argument("--contributor-name", default=None, help="제출자 표시 이름")
-    p_cadd.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_cadd.set_defaults(func=_cmd_clear_add)
-
-    p_clist = sub.add_parser("clear-list", help="저장된 스테이지 클리어 기록 목록 조회")
-    p_clist.add_argument("--stage", default=None, help="특정 스테이지 코드/ID만 필터")
-    p_clist.add_argument("--contributor", default=None, help="특정 제출자 ID만 필터")
-    p_clist.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_clist.set_defaults(func=_cmd_clear_list)
-
-    p_cdel = sub.add_parser("clear-delete", help="저장된 클리어 기록 삭제")
-    p_cdel.add_argument("record_id", help="삭제할 기록의 record_id")
-    p_cdel.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_cdel.set_defaults(func=_cmd_clear_delete)
-
-    p_cexp = sub.add_parser("clear-export", help="제출자 클리어 기록을 SHA-256 검증 번들 JSON으로 익스포트")
-    p_cexp.add_argument("output", help="저장할 번들 JSON 파일 경로")
-    p_cexp.add_argument("--contributor", default=None, help="특정 제출자 ID만 익스포트 (생략 시 내 기기 기록)")
-    p_cexp.add_argument("--all-trusted", action="store_true", help="신뢰된 모든 제출자의 기록 통합 익스포트")
-    p_cexp.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_cexp.set_defaults(func=_cmd_clear_export)
-
-    p_cimp = sub.add_parser("clear-import", help="외부 제출자 번들 JSON 또는 샤드 JSONL 임포트")
-    p_cimp.add_argument("input", help="임포트할 번들(.json) 또는 샤드(.jsonl) 경로")
-    p_cimp.add_argument("--contributor", default=None, help="제출자 ID 강제 지정")
-    p_cimp.add_argument("--quarantine", action="store_true", help="임포트 시 즉시 학습하지 않고 격리(검토 대기) 상태로 저장")
-    p_cimp.add_argument("--allow-blocked", action="store_true", help="차단된 제출자 기록도 강제 임포트")
-    p_cimp.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_cimp.set_defaults(func=_cmd_clear_import)
-
-    p_ccon = sub.add_parser("clear-contributors", help="제출자별 샤드 목록, 신뢰 상태 및 이상 데이터 진단 조회")
-    p_ccon.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_ccon.set_defaults(func=_cmd_clear_contributors)
-
-    p_ctrust = sub.add_parser("clear-trust", help="특정 제출자 학습 제외(격리/롤백)·신뢰 복원·차단/영구삭제")
-    p_ctrust.add_argument("contributor_id", help="대상 제출자 ID")
-    p_ctrust.add_argument("--status", choices=("trusted", "quarantined", "blocked"), default=None, help="신뢰 상태 변경")
-    p_ctrust.add_argument("--weight", type=float, default=None, help="학습 가중치 0.0~1.0")
-    p_ctrust.add_argument("--purge", action="store_true", help="제출자 차단 + 샤드 파일 영구 삭제")
-    p_ctrust.add_argument("--reason", default="", help="변경/제외 사유 메모")
-    p_ctrust.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_ctrust.set_defaults(func=_cmd_clear_trust)
-
-    p_crb = sub.add_parser("clear-rollback-batch", help="특정 임포트 배치 ID의 모든 기록 일괄 롤백")
-    p_crb.add_argument("batch_id", help="롤백할 import_batch_id")
-    p_crb.add_argument("--records-file", default=None, help="사용자 지정 클리어 기록 디렉터리/JSONL 경로")
-    p_crb.set_defaults(func=_cmd_clear_rollback_batch)
-
-    p_info = sub.add_parser("info", help="현재 Lock 파일 및 벡터 아티팩트 상태 확인")
+    p_info = sub.add_parser("info", help="Show lockfile, artifacts, C++ accelerator, and checkpoints.")
     p_info.set_defaults(func=_cmd_info)
 
-    p_gui = sub.add_parser("gui", help="오퍼레이터 유사도 테스트용 PyQt5 데스크톱 GUI 실행")
-    p_gui.set_defaults(func=_cmd_gui)
+    p_sync = sub.add_parser("sync", help="Download pinned ArknightsGamedata JSON tables.")
+    p_sync.add_argument("--update-lock", action="store_true", help="Update gamedata.lock.json to latest upstream HEAD.")
+    p_sync.add_argument("--check-only", action="store_true", help="Check upstream commit without downloading.")
+    p_sync.add_argument("--force", action="store_true", help="Re-download even when SHA-256 matches.")
+    p_sync.add_argument("--server", choices=SUPPORTED_SERVERS, default=None, help="Target server folder.")
+    p_sync.set_defaults(func=_cmd_sync)
 
-    p_map = sub.add_parser("map", help="스테이지 맵 뷰어 GUI 바로 열기 (ArknightsGameResource 맵 + 타일 격자)")
-    p_map.add_argument("stage", nargs="?", default=None, help="바로 열 스테이지 코드 또는 ID (예: 7-18, 1-7)")
-    p_map.set_defaults(func=_cmd_map)
+    p_build = sub.add_parser("build", help="Parse cached gamedata JSON and rebuild operator/loadout artifacts.")
+    p_build.set_defaults(func=_cmd_build)
+
+    p_acc = sub.add_parser("build-accel", help="Compile C++17 fast rollout simulator (src/fast_sim.cpp).")
+    p_acc.add_argument("--force", action="store_true", help="Force recompilation.")
+    p_acc.set_defaults(func=_cmd_build_accel)
+
+    p_st = sub.add_parser("stage-info", help="Inspect a stage (`synth:corridor`, `1-7`, etc.) and render ASCII map.")
+    p_st.add_argument("stage", help="Stage query or synthetic stage name (e.g. synth:corridor, synth:boss, 0-1).")
+    p_st.set_defaults(func=_cmd_stage_info)
+
+    p_tr = sub.add_parser("train", help="Train the minimal TacticalTransformer with PPO.")
+    p_tr.add_argument("--stages", default="synth:all", help="Comma-separated stages or `synth:all` (default: synth:all).")
+    p_tr.add_argument("--preset", choices=("nano", "tiny", "small"), default="tiny", help="Model size preset.")
+    p_tr.add_argument("--d-model", type=int, default=None, help="Override transformer width.")
+    p_tr.add_argument("--heads", type=int, default=None, help="Override attention heads.")
+    p_tr.add_argument("--layers", type=int, default=None, help="Override encoder layers.")
+    p_tr.add_argument("--ff", type=int, default=None, help="Override FFN hidden width.")
+    p_tr.add_argument("--pool-size", type=int, default=12, help="Candidate operator pool size.")
+    p_tr.add_argument("--pool-seed", type=int, default=0, help="Operator pool selection seed (0=canonical).")
+    p_tr.add_argument("--max-tiles", type=int, default=40, help="Max deployable tile tokens kept per stage.")
+    p_tr.add_argument("--max-deploy", type=int, default=None, help="Optional cap on deployed operators per episode.")
+    p_tr.add_argument("--updates", type=int, default=40, help="Number of PPO updates.")
+    p_tr.add_argument("--episodes", type=int, default=36, help="Episodes collected per PPO update.")
+    p_tr.add_argument("--ppo-epochs", type=int, default=4, help="Optimization epochs per update.")
+    p_tr.add_argument("--minibatch", type=int, default=64, help="Minibatch size.")
+    p_tr.add_argument("--lr", type=float, default=2.5e-3, help="Initial AdamW learning rate.")
+    p_tr.add_argument("--ent-start", type=float, default=0.04, help="Initial entropy bonus coefficient.")
+    p_tr.add_argument("--ent-end", type=float, default=0.005, help="Final entropy bonus coefficient.")
+    p_tr.add_argument("--step-shaping", type=float, default=0.25, help="Danger-coverage step shaping weight.")
+    p_tr.add_argument("--dt", type=float, default=0.25, help="Simulator tick size in seconds.")
+    p_tr.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto", help="Simulator backend.")
+    p_tr.add_argument("--threads", type=int, default=2, help="PyTorch CPU thread count.")
+    p_tr.add_argument("--seed", type=int, default=42, help="Random seed.")
+    p_tr.add_argument("--name", default="tactical_tiny", help="Checkpoint / metric log run name.")
+    p_tr.add_argument("--ckpt-dir", default=str(CHECKPOINTS_DIR), help="Checkpoint output directory.")
+    p_tr.add_argument("--resume", default=None, help="Optional checkpoint `.pt` path to resume from.")
+    p_tr.add_argument("--log-every", type=int, default=2, help="Print metrics every N updates.")
+    p_tr.add_argument("--show-maps", action="store_true", help="Print ASCII deployment maps after training.")
+    p_tr.add_argument("--verify-python", action="store_true", help="Cross-verify best policy in full Python battle_sim.")
+    p_tr.set_defaults(func=_cmd_train)
+
+    p_ev = sub.add_parser("eval", help="Evaluate a trained TacticalTransformer checkpoint.")
+    p_ev.add_argument("checkpoint", help="Path to `.pt` checkpoint file.")
+    p_ev.add_argument("--stages", default="synth:all", help="Comma-separated stages or `synth:all`.")
+    p_ev.add_argument("--pool-size", type=int, default=12)
+    p_ev.add_argument("--pool-seed", type=int, default=0)
+    p_ev.add_argument("--max-tiles", type=int, default=40)
+    p_ev.add_argument("--max-deploy", type=int, default=None)
+    p_ev.add_argument("--dt", type=float, default=0.25)
+    p_ev.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
+    p_ev.add_argument("--threads", type=int, default=2)
+    p_ev.add_argument("--baselines", action="store_true", help="Also print random and greedy-danger baselines.")
+    p_ev.add_argument("--show-maps", action="store_true", help="Print ASCII deployment maps.")
+    p_ev.add_argument("--verify-python", action="store_true", help="Cross-verify in full Python battle_sim.")
+    p_ev.set_defaults(func=_cmd_eval)
+
+    p_bn = sub.add_parser("bench", help="Benchmark Python vs C++ simulator and Transformer throughput.")
+    p_bn.add_argument("--stage", default="synth:boss", help="Stage to benchmark.")
+    p_bn.add_argument("--preset", choices=("nano", "tiny", "small"), default="tiny")
+    p_bn.add_argument("--pool-size", type=int, default=12)
+    p_bn.add_argument("--dt", type=float, default=0.25)
+    p_bn.add_argument("--py-runs", type=int, default=5)
+    p_bn.add_argument("--cpp-runs", type=int, default=200)
+    p_bn.add_argument("--threads", type=int, default=2)
+    p_bn.add_argument("--auto-build", action="store_true", default=True)
+    p_bn.set_defaults(func=_cmd_bench)
 
     return parser
 
@@ -1077,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    return int(args.func(args))
 
 
 if __name__ == "__main__":

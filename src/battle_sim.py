@@ -18,7 +18,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-from src.active_learner import (
+from src.placement import (
     TilePlacementHint,
     can_place_loadout_on_cell,
     create_manual_placement_hint,
@@ -1482,6 +1482,8 @@ def simulate_stage_battle(
     dt: float = 0.20,
     snapshot_interval: float = 0.60,
     _schedule: StageBattleSchedule | None = None,
+    _danger_map: Any | None = None,
+    _enemy_threat_cache: dict[str, float] | None = None,
 ) -> BattleSimResult:
     """Run a 0.2s-tick tactical battle simulation with DP economy, deploy order, retreats, redeploy & skill timing."""
     if _schedule is not None:
@@ -1493,10 +1495,11 @@ def simulate_stage_battle(
 
     from src.danger_zone import compute_stage_danger_map, score_enemy_threat_weight
 
-    danger_map = compute_stage_danger_map(stage, level_json)
-    _enemy_threat_cache: dict[str, float] = {
-        en.enemy_id: score_enemy_threat_weight(en) for en in stage.enemies.entries
-    }
+    danger_map = _danger_map if _danger_map is not None else compute_stage_danger_map(stage, level_json)
+    if _enemy_threat_cache is None:
+        _enemy_threat_cache = {
+            en.enemy_id: score_enemy_threat_weight(en) for en in stage.enemies.entries
+        }
     _stage_ref_threat = max(3.2, max(_enemy_threat_cache.values(), default=2.0) * 1.35)
     _stage_rows = stage.tiles.rows
     _stage_cols = stage.tiles.cols
