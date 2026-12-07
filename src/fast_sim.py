@@ -2,6 +2,7 @@
 
 Pre-packs a `StageProfile` + `StageBattleSchedule` once into C arrays so each RL episode
 only packs the 0..K placed operators and runs the entire battle inside native AVX2 C++.
+Tracks gameplay complexity telemetry (`manual_skill_casts`, `min_ally_hp_ratio`, `peak_dp_wait_sec`).
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from src.battle_sim import StageBattleSchedule, extract_battle_schedule
-from src.combat import evaluate_loadout_cycle
 from src.config import FAST_SIM_SO, PROJECT_ROOT
 from src.loadout import OperatorLoadout
 from src.placement import TilePlacementHint
@@ -22,6 +22,11 @@ from src.roster import UserRoster, resolve_operator_spec
 from src.stage import StageProfile
 
 FAST_SIM_CPP = PROJECT_ROOT / "src" / "fast_sim.cpp"
+
+# Skill trigger encodings (must match src/fast_sim.cpp)
+TRIGGER_AUTO_OR_PASSIVE = 0  # S0, PASSIVE, or AUTO -> 0 manual clicks
+TRIGGER_MANUAL_INFINITE = 1  # MANUAL + infinite duration -> 1 click total
+TRIGGER_MANUAL_TIMED = 2     # MANUAL timed/instant -> +1 click per cast
 
 
 class CRouteStep(ctypes.Structure):
@@ -89,6 +94,7 @@ class CAllySpec(ctypes.Structure):
         ("sp_cost", ctypes.c_float),
         ("init_sp", ctypes.c_float),
         ("sp_mode", ctypes.c_int32),
+        ("skill_trigger", ctypes.c_int32),
         ("skill_duration", ctypes.c_float),
         ("skill_dp_gain", ctypes.c_float),
         ("hp_regen", ctypes.c_float),
@@ -97,6 +103,7 @@ class CAllySpec(ctypes.Structure):
         ("is_heal", ctypes.c_int32),
         ("skill_is_heal", ctypes.c_int32),
         ("reveals_stealth", ctypes.c_int32),
+        ("is_fast_redeploy", ctypes.c_int32),
         ("base_range_offset", ctypes.c_int32),
         ("base_range_len", ctypes.c_int32),
         ("skill_range_offset", ctypes.c_int32),
@@ -128,9 +135,13 @@ class CSimResult(ctypes.Structure):
         ("total_enemies", ctypes.c_int32),
         ("leaked_count", ctypes.c_int32),
         ("ally_deaths", ctypes.c_int32),
+        ("manual_skill_casts", ctypes.c_int32),
+        ("deployed_count", ctypes.c_int32),
         ("duration_sec", ctypes.c_float),
         ("damage_ratio", ctypes.c_float),
         ("total_dp_spent", ctypes.c_float),
+        ("min_ally_hp_ratio", ctypes.c_float),
+        ("peak_dp_wait_sec", ctypes.c_float),
     ]
 
 
@@ -144,16 +155,22 @@ class FastSimOutcome:
     total_enemies: int
     leaked_count: int
     ally_deaths: int
+    manual_skill_casts: int
+    deployed_count: int
     duration_sec: float
     damage_ratio: float
     total_dp_spent: float
+    min_ally_hp_ratio: float
+    peak_dp_wait_sec: float
 
 
 _LIB_CACHE: ctypes.CDLL | None = None
+_LIB_MTIME: float = 0.0
 
 
 def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_SO) -> Path:
     """Compile `src/fast_sim.cpp` into a native shared library using `g++ -O3 -march=native`."""
+    global _LIB_CACHE, _LIB_MTIME
     if not FAST_SIM_CPP.exists():
         raise FileNotFoundError(f"C++ simulator source missing: {FAST_SIM_CPP}")
     if (
@@ -170,6 +187,8 @@ def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_SO) -> Path:
         "-std=c++17",
         "-O3",
         "-march=native",
+        "-Wall",
+        "-Wextra",
         "-fno-exceptions",
         "-fno-rtti",
         "-shared",
@@ -179,21 +198,28 @@ def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_SO) -> Path:
         str(out_path),
     ]
     subprocess.run(cmd, check=True)
+    _LIB_CACHE = None
+    _LIB_MTIME = 0.0
     return out_path
 
 
 def load_fast_sim_lib(auto_build: bool = False) -> ctypes.CDLL | None:
-    """Load `libstonefish_sim.so` if available (optionally compiling it on first use)."""
-    global _LIB_CACHE
-    if _LIB_CACHE is not None:
-        return _LIB_CACHE
-    if not FAST_SIM_SO.exists():
+    """Load `libstonefish_sim.so` if available, rebuilding if stale when `auto_build=True`."""
+    global _LIB_CACHE, _LIB_MTIME
+    stale = (
+        not FAST_SIM_SO.exists()
+        or (FAST_SIM_CPP.exists() and FAST_SIM_SO.stat().st_mtime < FAST_SIM_CPP.stat().st_mtime)
+    )
+    if stale:
         if not auto_build:
             return None
         try:
-            compile_fast_sim()
+            compile_fast_sim(force=True)
         except Exception:
             return None
+    cur_mtime = FAST_SIM_SO.stat().st_mtime
+    if _LIB_CACHE is not None and cur_mtime == _LIB_MTIME:
+        return _LIB_CACHE
     lib = ctypes.CDLL(str(FAST_SIM_SO))
     lib.simulate_battle.argtypes = [
         ctypes.POINTER(CStageConfig),
@@ -211,6 +237,7 @@ def load_fast_sim_lib(auto_build: bool = False) -> ctypes.CDLL | None:
     ]
     lib.simulate_battle.restype = None
     _LIB_CACHE = lib
+    _LIB_MTIME = cur_mtime
     return lib
 
 
@@ -238,11 +265,25 @@ def _encode_sp_mode(raw: str) -> int:
     return 0
 
 
+def classify_skill_trigger(loadout: OperatorLoadout) -> int:
+    """Return skill trigger complexity tier: 0=AUTO/PASSIVE/S0, 1=MANUAL_INFINITE, 2=MANUAL_TIMED."""
+    sk = loadout.skill
+    if sk is None:
+        return TRIGGER_AUTO_OR_PASSIVE
+    stype = str(sk.skill_type or "MANUAL").upper()
+    if stype in ("AUTO", "PASSIVE") or sk.sp_cost <= 0:
+        return TRIGGER_AUTO_OR_PASSIVE
+    if sk.is_infinite or sk.duration < 0:
+        return TRIGGER_MANUAL_INFINITE
+    return TRIGGER_MANUAL_TIMED
+
+
 @dataclass(frozen=True)
 class PackedAllyTemplate:
-    """Immutable combat template for an `OperatorLoadout` (independent of tile/dir)."""
+    """Immutable combat + gameplay-complexity template for an `OperatorLoadout`."""
 
     cost: float
+    rarity: int
     max_hp: float
     defense: float
     res: float
@@ -261,6 +302,7 @@ class PackedAllyTemplate:
     sp_cost: float
     init_sp: float
     sp_mode: int
+    skill_trigger: int
     skill_duration: float
     skill_dp_gain: float
     hp_regen: float
@@ -269,13 +311,14 @@ class PackedAllyTemplate:
     is_heal: int
     skill_is_heal: int
     reveals_stealth: int
+    is_fast_redeploy: int
 
 
 def pack_loadout_template(
     loadout: OperatorLoadout,
     roster: UserRoster | None = None,
 ) -> PackedAllyTemplate:
-    """Convert an `OperatorLoadout` into a compact C-ready combat template using `src.combat`."""
+    """Convert an `OperatorLoadout` into a compact C-ready combat template using cached `loadout.cycle`."""
     op = loadout.operator
     f = loadout.features
     spec = resolve_operator_spec(op, roster) if roster is not None else None
@@ -294,10 +337,15 @@ def pack_loadout_template(
         is_ranged
         or f.get("can_hit_air", 0.0) >= 0.5
         or f.get("air_priority", 0.0) >= 0.5
-        or sub in ("lord", "agent", "tactician", "hunter", "skybreaker")
+        or sub in ("lord", "agent", "tactician", "hunter", "skybreaker", "skywalker")
     )
     air_prio = int(f.get("air_priority", 0.0) >= 0.5 or sub in ("fastshot", "hunter"))
     reveals_stealth = int(f.get("cap_stealth_reveal", 0.0) >= 0.5)
+    is_fast_redeploy = int(
+        f.get("cap_fast_redeploy", 0.0) >= 0.5
+        or sub in ("executor", "merchant", "agent")
+        or op.respawn_time <= 35
+    )
 
     base_splash = 1.0 if sub in ("splashcaster", "aoesniper", "fortress", "bombarder") else 0.0
     skill_splash = max(base_splash, 1.1 if f.get("cap_aoe", 0.0) >= 0.5 and act.max_targets >= 3 else 0.0)
@@ -307,9 +355,10 @@ def pack_loadout_template(
     sp_cost = float(sk.sp_cost) if sk is not None else 0.0
     init_sp = float(sk.init_sp) if sk is not None else 0.0
     sp_mode = _encode_sp_mode(sk.sp_type) if sk is not None else 3
+    skill_trigger = classify_skill_trigger(loadout)
     sk_dur = float(sk.duration) if sk is not None and sk.duration > 0 else 0.0
     if sk is not None and (sk.is_infinite or sk.duration < 0):
-        sk_dur = 999.0  # Infinite duration toggle once charged
+        sk_dur = 999.0
 
     dp_gain = 0.0
     if sk is not None and f.get("cap_dp_gen", 0.0) >= 0.5:
@@ -333,6 +382,7 @@ def pack_loadout_template(
 
     return PackedAllyTemplate(
         cost=max(1.0, float(op.cost)),
+        rarity=int(op.rarity),
         max_hp=max(100.0, float(inact.inactive_hp or op.effective_hp) * hp_scale),
         defense=max(0.0, float(inact.inactive_def or op.effective_def) * def_scale),
         res=max(0.0, float(inact.inactive_res or op.effective_magic_resistance)),
@@ -351,6 +401,7 @@ def pack_loadout_template(
         sp_cost=sp_cost,
         init_sp=init_sp,
         sp_mode=sp_mode,
+        skill_trigger=skill_trigger,
         skill_duration=sk_dur,
         skill_dp_gain=dp_gain,
         hp_regen=max(0.0, float(inact.trait_self_hps)),
@@ -359,6 +410,7 @@ def pack_loadout_template(
         is_heal=int(inact.damage_type == "HEAL" or op.profession == "MEDIC"),
         skill_is_heal=int(act.damage_type == "HEAL" or op.profession == "MEDIC"),
         reveals_stealth=reveals_stealth,
+        is_fast_redeploy=is_fast_redeploy,
     )
 
 
@@ -378,7 +430,6 @@ class PackedStageSim:
         self.cols = max(1, int(stage.tiles.cols))
         self.dt = float(dt)
 
-        # Flatten routes into contiguous C arrays with remapped dense route indices.
         route_steps_list: list[CRouteStep] = []
         route_meta_list: list[CRouteMeta] = []
         ridx_map: dict[int, int] = {}
@@ -422,16 +473,16 @@ class PackedStageSim:
                     attack_interval=max(0.25, float(en.base_attack_time or 2.0)),
                     range_radius=rr if is_rng else 0.0,
                     block_cost=max(0, int(en.block_cost)),
-                    lp_reduce=max(1, int(getattr(en, "life_point_reduce", 1) or 1)),
+                    lp_reduce=max(1, int(en.life_point_reduce or 1)),
                     dmg_type=dmg_t,
                     is_aerial=is_air,
                     is_stealth=1 if en.is_stealth else 0,
                     is_ranged=is_rng,
                     has_revive=1 if en.has_phase_revive else 0,
                     revive_hp_ratio=float(getattr(en, "phase_revive_hp_ratio", 1.0) or 1.0),
-                    revive_invuln=float(getattr(en, "phase_revive_duration", 3.0) or 3.0),
+                    revive_invuln=float(en.phase_revive_duration or 3.0),
                     splash_radius=float(en.splash_radius or 0.0),
-                    hp_regen=float(getattr(en, "hp_recovery_per_sec", 0.0) or 0.0),
+                    hp_regen=float(en.hp_recovery_per_sec or 0.0),
                 )
             )
 
@@ -503,6 +554,7 @@ class PackedStageSim:
                     sp_cost=tpl.sp_cost,
                     init_sp=tpl.init_sp,
                     sp_mode=tpl.sp_mode,
+                    skill_trigger=tpl.skill_trigger,
                     skill_duration=tpl.skill_duration,
                     skill_dp_gain=tpl.skill_dp_gain,
                     hp_regen=tpl.hp_regen,
@@ -511,6 +563,7 @@ class PackedStageSim:
                     is_heal=tpl.is_heal,
                     skill_is_heal=tpl.skill_is_heal,
                     reveals_stealth=tpl.reveals_stealth,
+                    is_fast_redeploy=tpl.is_fast_redeploy,
                     base_range_offset=boff,
                     base_range_len=blen,
                     skill_range_offset=soff,
@@ -544,9 +597,13 @@ class PackedStageSim:
             total_enemies=int(out.total_enemies),
             leaked_count=int(out.leaked_count),
             ally_deaths=int(out.ally_deaths),
+            manual_skill_casts=int(out.manual_skill_casts),
+            deployed_count=int(out.deployed_count),
             duration_sec=float(out.duration_sec),
             damage_ratio=float(out.damage_ratio),
             total_dp_spent=float(out.total_dp_spent),
+            min_ally_hp_ratio=float(out.min_ally_hp_ratio),
+            peak_dp_wait_sec=float(out.peak_dp_wait_sec),
         )
 
     def run_hints(

@@ -1,5 +1,5 @@
 // Lightweight C++17 tactical Arknights rollout simulator for Stonefish RL.
-// Compiled with: g++ -O3 -march=native -shared -fPIC src/fast_sim.cpp -o src/libstonefish_sim.so
+// Compiled with: g++ -std=c++17 -O3 -march=native -fno-exceptions -fno-rtti -shared -fPIC src/fast_sim.cpp -o src/libstonefish_sim.so
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +10,7 @@ extern "C" {
 
 // dmg_type encoding: 0 = PHYS, 1 = ARTS, 2 = TRUE
 // sp_mode encoding: 0 = TIME, 1 = ATTACK, 2 = DEFENSIVE, 3 = PASSIVE
+// skill_trigger encoding: 0 = AUTO_OR_PASSIVE (0 clicks), 1 = MANUAL_INFINITE (1 click), 2 = MANUAL_TIMED
 
 struct CRouteStep {
     float col;
@@ -69,6 +70,7 @@ struct CAllySpec {
     float sp_cost;
     float init_sp;
     int32_t sp_mode;
+    int32_t skill_trigger;
     float skill_duration;
     float skill_dp_gain;
     float hp_regen;
@@ -77,6 +79,7 @@ struct CAllySpec {
     int32_t is_heal;
     int32_t skill_is_heal;
     int32_t reveals_stealth;
+    int32_t is_fast_redeploy;
     int32_t base_range_offset;
     int32_t base_range_len;
     int32_t skill_range_offset;
@@ -104,9 +107,13 @@ struct CSimResult {
     int32_t total_enemies;
     int32_t leaked_count;
     int32_t ally_deaths;
+    int32_t manual_skill_casts;
+    int32_t deployed_count;
     float duration_sec;
     float damage_ratio;
     float total_dp_spent;
+    float min_ally_hp_ratio;
+    float peak_dp_wait_sec;
 };
 
 static inline float calc_damage(float atk, int32_t dmg_type, float target_def, float target_res) {
@@ -123,12 +130,13 @@ struct AllyState {
     int32_t spec_idx;
     int32_t deploy_seq;
     bool alive;
+    bool inf_active;
+    bool power_strike_ready;
     float hp;
     float atk_cd;
     float sp;
     float skill_left;
     int32_t used_block;
-    int32_t range_mask_row_stride;
 };
 
 struct EnemyState {
@@ -222,9 +230,13 @@ void simulate_battle(
     int32_t killed = 0;
     int32_t leaked = 0;
     int32_t ally_deaths = 0;
+    int32_t manual_casts = 0;
     float dp = cfg->initial_dp;
     float total_dp_spent = 0.0f;
     float damage_dealt = 0.0f;
+    float min_hp_ratio = 1.0f;
+    float cur_dp_wait = 0.0f;
+    float peak_dp_wait = 0.0f;
     float t = 0.0f;
 
     float last_spawn_t = (num_spawns > 0) ? spawns[num_spawns - 1].spawn_time : 0.0f;
@@ -263,7 +275,9 @@ void simulate_battle(
         const CAllySpec& as = allies[a.spec_idx];
         float d = calc_damage(raw_atk, dmg_type, as.defense, as.res);
         a.hp -= d;
-        if (as.sp_mode == 2 && a.skill_left <= 0.0f && as.sp_cost > 0.0f) {
+        float ratio = std::max(0.0f, a.hp / std::max(1.0f, as.max_hp));
+        if (ratio < min_hp_ratio) min_hp_ratio = ratio;
+        if (as.sp_mode == 2 && a.skill_left <= 0.0f && !a.inf_active && !a.power_strike_ready && as.sp_cost > 0.0f) {
             a.sp = std::min(as.sp_cost, a.sp + 1.0f);
         }
         if (a.hp <= 0.0f) {
@@ -271,6 +285,7 @@ void simulate_battle(
             a.used_block = 0;
             active_allies--;
             ally_deaths++;
+            min_hp_ratio = 0.0f;
             for (auto& e : enemies) {
                 if (e.alive && e.blocked_by == uid) {
                     e.blocked_by = -1;
@@ -292,6 +307,7 @@ void simulate_battle(
         dp = std::min(cfg->max_dp, dp + cfg->dp_rate * dt);
 
         // 1. Deploy queued allies in order when DP & char_limit permit.
+        bool deployed_any_this_tick = false;
         while (next_deploy < num_allies && active_allies < char_limit) {
             const CAllySpec& as = allies[next_deploy];
             if (dp + 1e-4f < as.cost) break;
@@ -301,6 +317,8 @@ void simulate_battle(
             st.spec_idx = next_deploy;
             st.deploy_seq = deploy_seq++;
             st.alive = true;
+            st.inf_active = false;
+            st.power_strike_ready = false;
             st.hp = std::max(1.0f, as.max_hp);
             st.atk_cd = 0.0f;
             st.sp = std::clamp(as.init_sp, 0.0f, std::max(0.0f, as.sp_cost));
@@ -309,6 +327,13 @@ void simulate_battle(
             deployed.push_back(st);
             active_allies++;
             next_deploy++;
+            deployed_any_this_tick = true;
+        }
+        if (deployed_any_this_tick) {
+            cur_dp_wait = 0.0f;
+        } else if (next_deploy < num_allies && active_allies < char_limit) {
+            cur_dp_wait += dt;
+            if (cur_dp_wait > peak_dp_wait) peak_dp_wait = cur_dp_wait;
         }
 
         // 2. Spawn enemies due at time t.
@@ -347,7 +372,8 @@ void simulate_battle(
                 if (!a.alive) continue;
                 const CAllySpec& as = allies[a.spec_idx];
                 if (!as.reveals_stealth) continue;
-                const uint8_t* m = (a.skill_left > 0.0f ? skill_mask.data() : base_mask.data())
+                const bool sk_on = (a.skill_left > 0.0f || a.inf_active);
+                const uint8_t* m = (sk_on ? skill_mask.data() : base_mask.data())
                                    + static_cast<size_t>(a.spec_idx) * grid_size;
                 for (int32_t c = 0; c < grid_size; ++c) stealth_reveal_grid[c] |= m[c];
             }
@@ -375,7 +401,7 @@ void simulate_battle(
                     const AllyState& a = deployed[u];
                     if (!a.alive) continue;
                     const CAllySpec& as = allies[a.spec_idx];
-                    int32_t cap = (a.skill_left > 0.0f) ? as.skill_block_cnt : as.block_cnt;
+                    int32_t cap = (a.skill_left > 0.0f || a.inf_active) ? as.skill_block_cnt : as.block_cnt;
                     if (a.used_block + sp.block_cost > cap) continue;
                     float dc = e.col - static_cast<float>(as.col);
                     float dr = e.row - static_cast<float>(as.row);
@@ -444,7 +470,7 @@ void simulate_battle(
             break;
         }
 
-        // 5. Ally SP, skill activation, regen, and attack/heal actions.
+        // 5. Ally SP, skill activation (tracking manual clicks), regen, and attack/heal actions.
         for (int32_t u = 0; u < static_cast<int32_t>(deployed.size()); ++u) {
             AllyState& a = deployed[u];
             if (!a.alive) continue;
@@ -455,24 +481,43 @@ void simulate_battle(
             }
 
             if (a.skill_left > 0.0f) {
-                if (as.skill_dp_gain > 0.0f && as.skill_duration > 0.0f) {
+                if (as.skill_dp_gain > 0.0f && as.skill_duration > 0.0f && !a.inf_active) {
                     dp = std::min(cfg->max_dp, dp + (as.skill_dp_gain / as.skill_duration) * dt);
                 }
                 a.skill_left = std::max(0.0f, a.skill_left - dt);
-            } else if (as.sp_cost > 0.0f && as.sp_mode != 3) {
+            } else if (!a.inf_active && !a.power_strike_ready && as.sp_cost > 0.0f && as.sp_mode != 3) {
                 if (as.sp_mode == 0) {
                     a.sp = std::min(as.sp_cost, a.sp + dt);
                 }
                 if (a.sp + 1e-4f >= as.sp_cost) {
-                    // Activate immediately for DP skills, or when enemy/injured ally is active.
-                    bool should_fire = (as.skill_dp_gain > 0.0f) || (alive_enemies > 0);
-                    if (should_fire) {
-                        a.sp = 0.0f;
-                        if (as.skill_duration > 0.0f) {
-                            a.skill_left = as.skill_duration;
-                        } else if (as.skill_dp_gain > 0.0f) {
-                            dp = std::min(cfg->max_dp, dp + as.skill_dp_gain);
+                    if (as.skill_trigger == 1) {
+                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
+                            a.sp = 0.0f;
+                            a.inf_active = true;
+                            manual_casts++;
                         }
+                    } else if (as.skill_duration >= 900.0f) {
+                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
+                            a.sp = 0.0f;
+                            a.inf_active = true;
+                        }
+                    } else if (as.skill_duration > 0.0f) {
+                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
+                            a.sp = 0.0f;
+                            a.skill_left = as.skill_duration;
+                            if (as.skill_trigger == 2) manual_casts++;
+                        }
+                    } else if (as.skill_dp_gain > 0.0f) {
+                        // Instant DP-generation skill (e.g., Fang/Scavenger/Courier S1/S2)
+                        a.sp = 0.0f;
+                        dp = std::min(cfg->max_dp, dp + as.skill_dp_gain);
+                        if (as.skill_trigger == 2) manual_casts++;
+                        if (as.skill_atk > as.base_atk * 1.05f || as.skill_targets > as.base_targets) {
+                            a.power_strike_ready = true;
+                        }
+                    } else {
+                        // Power-strike / instant nuke / instant heal: hold charge until actual strike
+                        a.power_strike_ready = true;
                     }
                 }
             }
@@ -480,10 +525,11 @@ void simulate_battle(
             a.atk_cd -= dt;
             if (a.atk_cd > 0.0f) continue;
 
-            const bool sk_on = (a.skill_left > 0.0f);
+            const bool use_ps = a.power_strike_ready;
+            const bool sk_on = (a.skill_left > 0.0f || a.inf_active || use_ps);
             const bool healing = sk_on ? (as.skill_is_heal != 0) : (as.is_heal != 0);
             const float atk = sk_on ? as.skill_atk : as.base_atk;
-            const float interval = std::max(0.15f, sk_on ? as.skill_interval : as.base_interval);
+            const float interval = std::max(0.15f, (a.skill_left > 0.0f || a.inf_active) ? as.skill_interval : as.base_interval);
             const int32_t max_tgt = std::max(1, sk_on ? as.skill_targets : as.base_targets);
             const int32_t dmg_type = sk_on ? as.skill_dmg_type : as.base_dmg_type;
             const float splash = sk_on ? as.skill_splash : as.base_splash;
@@ -512,7 +558,11 @@ void simulate_battle(
                         al.hp = std::min(allies[al.spec_idx].max_hp, al.hp + atk);
                     }
                     a.atk_cd = interval;
-                    if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
+                    if (use_ps) {
+                        a.power_strike_ready = false;
+                        a.sp = 0.0f;
+                        if (as.skill_trigger == 2 && as.skill_dp_gain <= 0.0f) manual_casts++;
+                    } else if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
                         a.sp = std::min(as.sp_cost, a.sp + 1.0f);
                     }
                 } else {
@@ -577,7 +627,11 @@ void simulate_battle(
                         }
                     }
                     a.atk_cd = interval;
-                    if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
+                    if (use_ps) {
+                        a.power_strike_ready = false;
+                        a.sp = 0.0f;
+                        if (as.skill_trigger == 2 && as.skill_dp_gain <= 0.0f) manual_casts++;
+                    } else if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
                         a.sp = std::min(as.sp_cost, a.sp + 1.0f);
                     }
                 } else {
@@ -652,9 +706,13 @@ void simulate_battle(
     out->total_enemies = num_spawns;
     out->leaked_count = leaked;
     out->ally_deaths = ally_deaths;
+    out->manual_skill_casts = manual_casts;
+    out->deployed_count = static_cast<int32_t>(deployed.size());
     out->duration_sec = t;
     out->damage_ratio = (total_enemy_hp > 0.0f) ? std::clamp(damage_dealt / total_enemy_hp, 0.0f, 1.0f) : 1.0f;
     out->total_dp_spent = total_dp_spent;
+    out->min_ally_hp_ratio = deployed.empty() ? 0.0f : std::clamp(min_hp_ratio, 0.0f, 1.0f);
+    out->peak_dp_wait_sec = peak_dp_wait;
 }
 
 }  // extern "C"
