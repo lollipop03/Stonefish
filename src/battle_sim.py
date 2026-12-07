@@ -1479,6 +1479,7 @@ def simulate_stage_battle(
     skill_timings: dict[tuple[int, int], str] | None = None,
     redeploy_targets: dict[tuple[int, int], TilePlacementHint] | None = None,
     pre_deployed_rcs: set[tuple[int, int]] | None = None,
+    scripted_events: Sequence[dict[str, Any]] | None = None,
     dt: float = 0.20,
     snapshot_interval: float = 0.60,
     _schedule: StageBattleSchedule | None = None,
@@ -1562,6 +1563,20 @@ def simulate_stage_battle(
 
     # Squad-wide passive respawn reduction (e.g., SilverAsh T2: -10%/-12% to ALL allies in squad)
     squad_respawn_mult = min((u.squad_respawn_mult for u in allies if not u.is_token), default=1.0)
+    _script_mode = scripted_events is not None
+    _script_queue: list[dict[str, Any]] = (
+        sorted((dict(ev) for ev in scripted_events), key=lambda ev: float(ev.get("time_sec", 0.0)))
+        if scripted_events is not None
+        else []
+    )
+    _script_manual_uids: set[int] = set()
+    if _script_mode:
+        for u in allies:
+            sk = u.hint.loadout.skill
+            if sk is not None and sk.sp_cost > 0:
+                st_str = str(sk.skill_type or "MANUAL").upper()
+                if st_str not in ("AUTO", "PASSIVE"):
+                    _script_manual_uids.add(u.uid)
 
     first_arrival, last_presence = _estimate_unit_wave_windows(allies, schedule)
     valid_arrs = [v for v in first_arrival.values() if v < 9000.0]
@@ -2032,6 +2047,76 @@ def simulate_stage_battle(
         live_enemies = [e for e in enemies if e.alive]
         enemy_by_eid = {e.eid: e for e in live_enemies}
 
+        # 2.4) Optional exact scripted interactive timeline replay (DEPLOY / RETREAT / REDEPLOY / SKILL)
+        _script_skill_fire: set[int] = set()
+        if _script_mode and _script_queue:
+            occupied_sc = {(al.hint.row, al.hint.col) for al in allies if al.deployed and not al.is_trap}
+            next_q: list[dict[str, Any]] = []
+            for ev in _script_queue:
+                ev_t = float(ev.get("time_sec", 0.0))
+                if ev_t > t + 1e-4:
+                    next_q.append(ev)
+                    continue
+                kind = str(ev.get("kind", "")).upper()
+                uid = int(ev.get("uid", -1))
+                if not (0 <= uid < len(allies)):
+                    continue
+                u = allies[uid]
+                if kind == "RETREAT":
+                    if u.deployed:
+                        occupied_sc.discard((u.hint.row, u.hint.col))
+                        _dismiss_unit(u, enemy_by_eid, voluntary=True, reason="RL 전술 퇴각", cur_t=t)
+                        u.permanently_retired = False
+                elif kind == "DEPLOY":
+                    if u.deployed:
+                        continue
+                    hint_ev = ev.get("hint")
+                    tgt_rc = (hint_ev.row, hint_ev.col) if hint_ev is not None else (u.hint.row, u.hint.col)
+                    req_cost = u.current_deploy_cost()
+                    slot_ok = (not u.uses_deploy_limit) or (_active_deploy_used() < char_limit)
+                    if u.cooldown_left <= 1e-4 and dp + 1e-4 >= req_cost and slot_ok and tgt_rc not in occupied_sc:
+                        if hint_ev is not None:
+                            _relocate_ally_to_hint(u, hint_ev, stage)
+                        dp = max(0.0, dp - req_cost)
+                        u.deployed = True
+                        occupied_sc.add((u.hint.row, u.hint.col))
+                        u.last_paid_cost = req_cost
+                        u.deploy_count += 1
+                        u.deployed_at_sec = t
+                        u.has_cast_skill = False
+                        if u.skill_hp_applied > 0.0:
+                            u.max_hp = max(300.0, u.max_hp - u.skill_hp_applied)
+                            u.skill_hp_applied = 0.0
+                        u.hp = u.max_hp
+                        u.sp = u.init_sp
+                        u.skill_left = 0.0
+                        u.ammo_left = 0
+                        u.infinite_on = False
+                        u.shield_stacks = u.shield_init_stacks
+                        u.shield_timer = u.shield_interval
+                        u.barrier_hp = u.max_hp * u.barrier_on_deploy_ratio if u.barrier_on_deploy_ratio > 0.0 else 0.0
+                        u.kill_aspd_stacks = 0
+                        u.undying_left = 0.0
+                        u.undying_triggered = False
+                        u.skill_invuln_left = 0.0
+                        u.stun_left = 0.0
+                        if not u.is_token and not u.is_trap and u.sp_cost <= 0.0 and (u.duration > 0.0 or u.is_fast_redeploy):
+                            u.skill_left = u.duration if u.duration > 0.0 else 6.0
+                            u.has_cast_skill = True
+                        u.atk_cd = 0.0
+                        u.blocked_enemy_ids.clear()
+                        deploy_counter += 1
+                        u.deploy_order = deploy_counter
+                    elif t - ev_t <= 20.0:
+                        next_q.append(ev)
+                elif kind == "SKILL":
+                    if u.deployed and u.skill_left <= 0.0 and not u.infinite_on and u.sp_cost > 0.0:
+                        if u.sp + 1e-4 >= u.sp_cost:
+                            _script_skill_fire.add(uid)
+                        elif t - ev_t <= 10.0:
+                            next_q.append(ev)
+            _script_queue = next_q
+
         # 2.5) Tactical Retreats (helldrop cycle, Phase-2 redeploy relocation, lane-finished DP refund, vanguard swap-out)
         def _finish_tactical_retreat(u_ret: _AllyUnit, reason_txt: str, *, allow_retire: bool = True) -> None:
             _dismiss_unit(u_ret, enemy_by_eid, voluntary=True, reason=reason_txt, cur_t=t)
@@ -2042,7 +2127,7 @@ def simulate_stage_battle(
             elif allow_retire:
                 u_ret.permanently_retired = True
 
-        for a in list(allies):
+        for a in ([] if _script_mode else list(allies)):
             if not a.deployed or a.is_trap or a.is_token or a.retreat_policy == "keep":
                 continue
             on_field_a = t - a.deployed_at_sec
@@ -2101,7 +2186,7 @@ def simulate_stage_battle(
                         continue
 
         # (D) Lane-finished DP-funding & Vanguard swap-out retreat when queued operator needs deploy slot or DP
-        for _ret_iter in range(len(allies)):
+        for _ret_iter in ([] if _script_mode else range(len(allies))):
             waiting_op = _next_waiting_unit()
             if waiting_op is None or waiting_op.is_token:
                 break
@@ -2164,7 +2249,7 @@ def simulate_stage_battle(
             )
 
         occupied_now = {(a.hint.row, a.hint.col) for a in allies if a.deployed and not a.is_trap}
-        for u in cur_order:
+        for u in ([] if _script_mode else cur_order):
             if u.deployed or u.permanently_retired or u.cooldown_left > 0.0:
                 continue
             if u.is_trap and u.trap_stock <= 0:
@@ -2424,7 +2509,9 @@ def simulate_stage_battle(
                     # Tactical skill activation timing: DP-gen/infinite immediate; heal/tank/DPS honor `skill_timing`
                     should_cast = False
                     timing = a.skill_timing
-                    if a.dp_gen_amount > 0.0 or a.is_infinite:
+                    if _script_mode and a.uid in _script_manual_uids:
+                        should_cast = a.uid in _script_skill_fire
+                    elif a.dp_gen_amount > 0.0 or a.is_infinite:
                         should_cast = True
                     elif a.is_pure_heal:
                         healables = [

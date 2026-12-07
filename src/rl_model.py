@@ -1,35 +1,24 @@
-"""Lightweight Spatial-Bias Factorized Tactical Transformer (v2) for Arknights RL.
+"""Lightweight Real-Time Spatial-Bias Tactical Transformer (v3) for Arknights RL.
 
-Designed for fast low-RAM CPU training across many real maps and diverse low-rarity operators:
-- **Pre-Norm RMSNorm + Fused-QKV SDPA** (`SpatialEncoderBlock`) with **2D ALiBi distance bias**
-  (`-softplus(slope_h) * dist(i, j)` over normalized map `(row, col)` coordinates of tiles and
-  deployed units — only `n_heads` scalar parameters per layer, enabling zero-shot transfer across
-  arbitrary grid dimensions!).
-- **Low-Complexity & Economy-Aware Token Schema**:
-    - `[CLS]` (`META_DIM = 16`): stage DP economy, LP, deploy limit, wave composition, progress,
-      damage/heal coverage, estimated DP budget.
-    - `TILE`  (`TILE_DIM = 17`): static geometry/threat/exposure/chokepoint + separated dynamic
-      channels `(is_occupied, dmg_cov, heal_cov, ally_block)`.
-    - `UNIT`  (`UNIT_DIM = 28`): combat stats + rarity, skill trigger type
-      `(auto/passive, manual_infinite, manual_timed)`, fast-redeploy flag, dynamic DP affordability,
-      and deployment coordinates.
-    - `ENEMY` (`ENEMY_DIM = 12`): top unique wave threat profiles.
-- **Factorized Autoregressive Pointer Policy with Exact Range-Projection Residuals**:
-    1. `unit` in `[0..N_u]` (`N_u` = STOP deploying), gated by global stage/coverage context.
-    2. `tile` in `[0..N_t)` combining pointer attention `dot(q(cls, unit), k(tile))` **plus** a
-       unit-conditioned residual over exact per-tile range coverage (`PAIR_TILE_FEAT_DIM = 6`),
-       so unseen low-star operators with arbitrary ranges generalize immediately to unseen maps.
-    3. `dir`  in `[0..3]` combining `[h_cls, h_unit, h_tile]` with exact 4-direction coverage
-       (`DIR_FEAT_DIM = 4`).
-- **Multi-Pool Value Head (`V(s)`)**: pools `[h_cls, mean(h_tile), mean(h_unit), mean(h_enemy)]`
-  for stable return estimation across 30+ heterogeneous maps.
-- **Batched Lockstep Rollouts (`act_batch`)**: steps `B` environments per PyTorch call (~7x faster
-  with `threads=1` on 1-core / 2-thread CPUs).
+Decides live timing for ALL core Arknights player controls with ZERO operator-ID embeddings
+(generalizing flexibly across arbitrary limited `<= 4★` rosters, unseen maps, and future 5–6★ fine-tuning):
+  - **Primary factorized action (`3 * Nu + 2` masked logits):**
+      - `[0 .. Nu)`        : `DEPLOY(u)` (initial deploy OR redeploy after respawn cooldown) -> `tile` -> `dir`
+      - `[Nu .. 2*Nu)`     : `SKILL(u)`  (activate manual skill RIGHT NOW when SP is full)
+      - `[2*Nu .. 3*Nu)`   : `RETREAT(u)` (voluntary tactical retreat: DP refund + save 3★ from ally death!)
+      - `3 * Nu`           : `WAIT`      (advance live battle to the next tactical event/window)
+      - `3 * Nu + 1`       : `HOLD`      (hands-free AFK finish to battle end)
+  - **SpatialEncoderBlock**: Pre-Norm `RMSNorm` + fused-QKV PyTorch SDPA + **2D ALiBi distance bias**
+    (`-softplus(slope_h) * dist(i, j)` over normalized map `(row, col)` of tiles and deployed units),
+    supporting both `gelu` and `swiglu` FFNs.
+  - **Dual Critic (`V(s)` + auxiliary `P(3★ | s)` head)** to strongly sharpen encoder representations
+    around preserving 0-leak / 0-death 3★ clears.
 
 Presets:
-  - `nano` : d=32, heads=2, layers=1, ff=64   (~22K params,  ~88 KB fp32)
-  - `tiny` : d=48, heads=4, layers=2, ff=96   (~70K params, ~275 KB fp32)  [default]
-  - `small`: d=64, heads=4, layers=2, ff=128  (~121K params, ~475 KB fp32)
+  - `nano` : d=32, heads=2, layers=1, ff=64
+  - `micro`: d=40, heads=4, layers=2, ff=80
+  - `tiny` : d=48, heads=4, layers=2, ff=96  [default]
+  - `small`: d=64, heads=4, layers=2, ff=128
 """
 
 from __future__ import annotations
@@ -43,18 +32,43 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-META_DIM = 16
-TILE_DIM = 17
-UNIT_DIM = 28
-ENEMY_DIM = 12
-PAIR_TILE_FEAT_DIM = 6  # (max_danger, max_new_danger, max_route, max_heal_ally, tile_exposure, is_ground_route)
-DIR_FEAT_DIM = 4        # (danger_cov, new_danger_cov, route_cov, ally_heal_cov)
+META_DIM = 28             # 12 static + 12 live C++ meta_dyn + 4 env coverage/progress scalars
+TILE_DIM = 24             # 13 static + 11 live C++ tile_dyn
+UNIT_STATIC_DIM = 24
+UNIT_DYN_DIM = 20
+UNIT_DIM = UNIT_STATIC_DIM + UNIT_DYN_DIM  # 44
+ENEMY_DIM = 16            # 12 static + 4 live C++ enemy_dyn
+PAIR_TILE_FEAT_DIM = 8    # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov, up_cov)
+DIR_FEAT_DIM = 6          # (st_dng, new_st_dng, st_rt, heal_ally, live_cov, up_cov)
+
+# Canonical column indices inside UNIT token (avoid magic numbers across env/model)
+UNIT_COL_DP_GEN = 15
+UNIT_COL_IS_INF = 20
+UNIT_COL_REFUND_RATIO = 23
+UNIT_COL_IS_READY = UNIT_STATIC_DIM + 0
+UNIT_COL_IS_DEPLOYED = UNIT_STATIC_DIM + 1
+UNIT_COL_IS_COOLDOWN = UNIT_STATIC_DIM + 2
+UNIT_COL_HP_RATIO = UNIT_STATIC_DIM + 6
+UNIT_COL_RECENT_DMG = UNIT_STATIC_DIM + 7
+UNIT_COL_SKILL_READY = UNIT_STATIC_DIM + 9
+UNIT_COL_ENEMIES_IN_RNG = UNIT_STATIC_DIM + 12
+UNIT_COL_HP_IN_RNG = UNIT_STATIC_DIM + 13
+UNIT_COL_INJURED_IN_RNG = UNIT_STATIC_DIM + 14
+UNIT_COL_DEP_ROW = UNIT_STATIC_DIM + 15
+UNIT_COL_DEP_COL = UNIT_STATIC_DIM + 16
+UNIT_COL_DEP_DIR = UNIT_STATIC_DIM + 17
+UNIT_COL_DEP_COUNT = UNIT_STATIC_DIM + 18
+UNIT_COL_TIME_ON_FIELD = UNIT_STATIC_DIM + 19
+
+META_COL_ACTIVE_FRAC = 12 + 6  # active_deploy_used / char_limit
 
 NUM_SEGMENTS = 4  # 0=CLS, 1=TILE, 2=UNIT, 3=ENEMY
 NUM_DIRS = 4
+CHECKPOINT_FORMAT = "stonefish-rl-transformer-v3"
 
-MODEL_PRESETS: dict[str, dict[str, int]] = {
+MODEL_PRESETS: dict[str, dict[str, Any]] = {
     "nano": {"d_model": 32, "n_heads": 2, "n_layers": 1, "dim_ff": 64},
+    "micro": {"d_model": 40, "n_heads": 4, "n_layers": 2, "dim_ff": 80},
     "tiny": {"d_model": 48, "n_heads": 4, "n_layers": 2, "dim_ff": 96},
     "small": {"d_model": 64, "n_heads": 4, "n_layers": 2, "dim_ff": 128},
 }
@@ -73,6 +87,7 @@ class TransformerConfig:
     pair_tile_dim: int = PAIR_TILE_FEAT_DIM
     dir_feat_dim: int = DIR_FEAT_DIM
     spatial_bias: bool = True
+    ffn_type: str = "gelu"  # "gelu" | "swiglu"
 
     @classmethod
     def from_preset(cls, preset: str = "tiny", **overrides: Any) -> "TransformerConfig":
@@ -86,7 +101,7 @@ class TransformerConfig:
 
 
 class RMSNorm(nn.Module):
-    """Lightweight Root-Mean-Square Layer Normalization (fewer ops than LayerNorm on CPU)."""
+    """Lightweight Root-Mean-Square Layer Normalization."""
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -99,63 +114,80 @@ class RMSNorm(nn.Module):
 
 
 class SpatialEncoderBlock(nn.Module):
-    """Pre-Norm bidirectional Transformer encoder block with fused QKV, SDPA & 2D ALiBi bias."""
+    """Pre-Norm bidirectional Transformer block with fused QKV, SDPA & 2D ALiBi distance bias."""
 
-    def __init__(self, d_model: int, n_heads: int, dim_ff: int, *, use_spatial_bias: bool = True) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        dim_ff: int,
+        *,
+        use_spatial_bias: bool = True,
+        ffn_type: str = "gelu",
+    ) -> None:
         super().__init__()
         if d_model % n_heads != 0:
             raise ValueError(f"d_model ({d_model}) must be divisible by n_heads ({n_heads}).")
         self.n_heads = n_heads
         self.head_dim = d_model // n_heads
         self.use_spatial_bias = use_spatial_bias
+        self.ffn_type = ffn_type
 
         self.norm1 = RMSNorm(d_model)
         self.qkv = nn.Linear(d_model, d_model * 3, bias=False)
         self.out_proj = nn.Linear(d_model, d_model, bias=False)
 
         if use_spatial_bias:
-            # Diverse initial distance decay slopes across heads (local + global heads)
-            init_vals = torch.linspace(-1.5, 1.0, n_heads)
-            self.raw_slopes = nn.Parameter(init_vals)
+            self.raw_slopes = nn.Parameter(torch.linspace(-1.5, 1.0, n_heads))
         else:
             self.register_parameter("raw_slopes", None)
 
         self.norm2 = RMSNorm(d_model)
-        self.ff1 = nn.Linear(d_model, dim_ff, bias=False)
-        self.ff2 = nn.Linear(dim_ff, d_model, bias=False)
+        if ffn_type == "swiglu":
+            # Keep param count comparable to standard 2-matrix GELU FFN (~2/3 width)
+            hid = max(16, int(round(dim_ff * 2.0 / 3.0 / 8.0)) * 8)
+            self.ff1 = nn.Linear(d_model, hid * 2, bias=False)
+            self.ff2 = nn.Linear(hid, d_model, bias=False)
+        else:
+            self.ff1 = nn.Linear(d_model, dim_ff, bias=False)
+            self.ff2 = nn.Linear(dim_ff, d_model, bias=False)
 
     def forward(
         self,
         x: torch.Tensor,
-        valid_mask: torch.Tensor,           # (B, L) bool, True = keep
-        dist_matrix: torch.Tensor | None = None,  # (B, L, L) float >= 0 (0 for non-spatial pairs)
+        valid_mask: torch.Tensor,                 # (B, L) bool
+        dist_matrix: torch.Tensor | None = None,  # (B, L, L) float >= 0
     ) -> torch.Tensor:
         bsz, seq_len, dim = x.shape
         h = self.norm1(x)
         qkv = self.qkv(h).view(bsz, seq_len, 3, self.n_heads, self.head_dim)
         q, k, v = qkv.unbind(dim=2)
-        q = q.transpose(1, 2)  # (B, H, L, Dk)
+        q = q.transpose(1, 2)
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
 
         if self.use_spatial_bias and self.raw_slopes is not None and dist_matrix is not None:
             slopes = F.softplus(self.raw_slopes).view(1, self.n_heads, 1, 1)
-            attn_bias = -slopes * dist_matrix.unsqueeze(1)  # (B, H, L, L)
+            attn_bias = (-slopes) * dist_matrix.unsqueeze(1)
             attn_bias = attn_bias.masked_fill(~valid_mask[:, None, None, :], -1e9)
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, dropout_p=0.0)
         else:
-            attn_mask = valid_mask[:, None, None, :]
-            out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0)
+            out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=valid_mask[:, None, None, :], dropout_p=0.0
+            )
 
         out = out.transpose(1, 2).contiguous().view(bsz, seq_len, dim)
         x = x + self.out_proj(out)
 
-        ff_h = F.gelu(self.ff1(self.norm2(x)))
-        x = x + self.ff2(ff_h)
+        nh = self.norm2(x)
+        if self.ffn_type == "swiglu":
+            a, b = self.ff1(nh).chunk(2, dim=-1)
+            x = x + self.ff2(F.silu(a) * b)
+        else:
+            x = x + self.ff2(F.gelu(self.ff1(nh)))
         return x
 
 
-# Backwards-compatible alias
 FastEncoderBlock = SpatialEncoderBlock
 
 
@@ -163,20 +195,22 @@ def _masked_logits(logits: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tens
     return logits.masked_fill(~valid_mask, -1e9)
 
 
-def _safe_categorical(logits: torch.Tensor, valid_mask: torch.Tensor) -> torch.distributions.Categorical:
-    return torch.distributions.Categorical(logits=_masked_logits(logits, valid_mask))
+def _safe_categorical(
+    logits: torch.Tensor, valid_mask: torch.Tensor, temperature: float = 1.0
+) -> torch.distributions.Categorical:
+    scaled = logits if temperature == 1.0 else (logits / max(0.05, temperature))
+    return torch.distributions.Categorical(logits=_masked_logits(scaled, valid_mask))
 
 
 def _masked_mean(x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     mf = mask.float().unsqueeze(-1)
-    denom = mf.sum(dim=1).clamp(min=1.0)
-    return (x * mf).sum(dim=1) / denom
+    return (x * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0)
 
 
 def _build_spatial_distances(
     tiles: torch.Tensor,       # (B, Nt, TILE_DIM) — cols 0,1 are (row_norm, col_norm)
     tile_valid: torch.Tensor,  # (B, Nt) bool
-    units: torch.Tensor,       # (B, Nu, UNIT_DIM) — col 24 is is_deployed, cols 25,26 are (row_norm, col_norm)
+    units: torch.Tensor,       # (B, Nu, UNIT_DIM)
     unit_valid: torch.Tensor,  # (B, Nu) bool
     num_enemies: int,
 ) -> torch.Tensor:
@@ -193,18 +227,18 @@ def _build_spatial_distances(
     coords[:, 1 : 1 + nt, :] = tiles[:, :, :2]
     has_pos[:, 1 : 1 + nt] = tile_valid
 
-    dep_mask = unit_valid & (units[:, :, 24] > 0.5)
-    coords[:, 1 + nt : 1 + nt + nu, :] = units[:, :, 25:27]
+    dep_mask = unit_valid & (units[:, :, UNIT_COL_IS_DEPLOYED] > 0.5)
+    coords[:, 1 + nt : 1 + nt + nu, 0] = units[:, :, UNIT_COL_DEP_ROW]
+    coords[:, 1 + nt : 1 + nt + nu, 1] = units[:, :, UNIT_COL_DEP_COL]
     has_pos[:, 1 + nt : 1 + nt + nu] = dep_mask
 
-    diff = coords.unsqueeze(2) - coords.unsqueeze(1)  # (B, L, L, 2)
-    dist = torch.sqrt(diff.pow(2).sum(dim=-1) + 1e-8)
+    dist = torch.cdist(coords, coords, p=2.0)
     pair_spatial = has_pos.unsqueeze(2) & has_pos.unsqueeze(1)
-    return torch.where(pair_spatial, dist, torch.zeros_like(dist))
+    return dist.masked_fill(~pair_spatial, 0.0)
 
 
 class TacticalTransformer(nn.Module):
-    """Minimal spatial-bias pointer-attention Actor-Critic Transformer (v2)."""
+    """Real-time interactive spatial-bias pointer-attention Actor-Critic Transformer (v3)."""
 
     def __init__(self, cfg: TransformerConfig | None = None) -> None:
         super().__init__()
@@ -212,7 +246,7 @@ class TacticalTransformer(nn.Module):
         d = self.cfg.d_model
         self.scale = 1.0 / math.sqrt(d)
 
-        # Role-specific linear input projections + segment embedding
+        # Role-specific projections + segment embedding
         self.meta_proj = nn.Linear(self.cfg.meta_dim, d)
         self.tile_proj = nn.Linear(self.cfg.tile_dim, d)
         self.unit_proj = nn.Linear(self.cfg.unit_dim, d)
@@ -220,38 +254,54 @@ class TacticalTransformer(nn.Module):
         self.segment_emb = nn.Embedding(NUM_SEGMENTS, d)
         self.in_norm = RMSNorm(d)
 
-        # Bidirectional encoder stack with 2D ALiBi spatial distance bias
+        # Bidirectional spatial encoder
         self.blocks = nn.ModuleList(
             [
                 SpatialEncoderBlock(
-                    d, self.cfg.n_heads, self.cfg.dim_ff, use_spatial_bias=self.cfg.spatial_bias
+                    d,
+                    self.cfg.n_heads,
+                    self.cfg.dim_ff,
+                    use_spatial_bias=self.cfg.spatial_bias,
+                    ffn_type=self.cfg.ffn_type,
                 )
                 for _ in range(self.cfg.n_layers)
             ]
         )
         self.out_norm = RMSNorm(d)
 
-        # 1) Unit pointer head (+ learnable STOP conditioned on pooled stage state)
-        self.unit_q = nn.Linear(d * 2, d, bias=False)
-        self.unit_k = nn.Linear(d, d, bias=False)
-        self.stop_head = nn.Linear(d * 2, 1)
+        # 1) Unified primary interactive action heads -> [DEPLOY(0..Nu), SKILL(0..Nu), RETREAT(0..Nu), WAIT, HOLD]
+        self.deploy_q = nn.Linear(d * 2, d, bias=False)
+        self.deploy_k = nn.Linear(d, d, bias=False)
+        self.deploy_bias = nn.Parameter(torch.tensor(0.25))
 
-        # 2) Tile pointer head + unit-conditioned pairwise range-coverage residual
+        self.skill_q = nn.Linear(d * 2, d, bias=False)
+        self.skill_k = nn.Linear(d, d, bias=False)
+        self.skill_feat_w = nn.Linear(6, 1)  # [enemies_in_rng, hp_in_rng, injured_in_rng, hp_ratio, dp_gen, is_inf]
+
+        self.retreat_q = nn.Linear(d * 2, d, bias=False)
+        self.retreat_k = nn.Linear(d, d, bias=False)
+        self.retreat_feat_w = nn.Linear(6, 1)  # [low_hp, recent_dmg, idle, time_on_field, refund_ratio, active_full]
+
+        self.wait_head = nn.Linear(d * 2, 1)
+        self.hold_head = nn.Linear(d * 2, 1)
+
+        # 2) Tile pointer head + unit-gated exact pairwise range-coverage residual (for DEPLOY/REDEPLOY)
         self.tile_q = nn.Linear(d * 2, d, bias=False)
         self.tile_k = nn.Linear(d, d, bias=False)
         self.pair_gate = nn.Linear(d, self.cfg.pair_tile_dim)
 
-        # 3) Facing direction head (4 dirs) conditioned on [h_cls, h_unit, h_tile] + 4-dir coverage
+        # 3) Facing direction head (4 dirs) conditioned on [h_cls, h_unit, h_tile] + exact 6-dim dir coverage
         self.dir_ctx = nn.Linear(d * 3, d)
         self.dir_feat_proj = nn.Linear(self.cfg.dir_feat_dim, d)
         self.dir_score = nn.Linear(d, 1)
 
-        # 4) Multi-pool Value head over [h_cls, mean(h_tile), mean(h_unit), mean(h_enemy)]
-        self.value_head = nn.Sequential(
+        # 4) Multi-pool Value head + auxiliary P(3★ | s) classifier head
+        self.val_trunk = nn.Sequential(
             nn.Linear(d * 4, d),
             nn.GELU(),
-            nn.Linear(d, 1),
         )
+        self.value_out = nn.Linear(d, 1)
+        self.star3_out = nn.Linear(d, 1)
 
         self._init_weights()
 
@@ -263,22 +313,32 @@ class TacticalTransformer(nn.Module):
                     nn.init.zeros_(mod.bias)
             elif isinstance(mod, nn.Embedding):
                 nn.init.normal_(mod.weight, mean=0.0, std=0.02)
-        # Small initial STOP negative bias so early rollouts actually explore deploying units
-        nn.init.orthogonal_(self.stop_head.weight, gain=0.15)
-        nn.init.constant_(self.stop_head.bias, -0.6)
-        # Mild positive prior on new danger coverage (col 1) & heal ally coverage (col 3)
+
+        # Sensible mild tactical priors (easily overridden by PPO/BC)
+        nn.init.orthogonal_(self.wait_head.weight, gain=0.15)
+        nn.init.constant_(self.wait_head.bias, -0.20)
+        nn.init.orthogonal_(self.hold_head.weight, gain=0.15)
+        nn.init.constant_(self.hold_head.bias, -1.60)
+
+        with torch.no_grad():
+            # Skill prior: prefer firing when enemies/injured allies are in range, DP skill, or infinite skill
+            self.skill_feat_w.weight.copy_(torch.tensor([[0.65, 0.35, 0.85, -0.25, 0.80, 0.70]]))
+            self.skill_feat_w.bias.fill_(-0.25)
+            # Retreat prior: avoid pointless retreats on healthy units, gently favor saving critical-HP allies
+            self.retreat_feat_w.weight.copy_(torch.tensor([[1.40, 0.80, 0.10, 0.05, 0.15, 0.15]]))
+            self.retreat_feat_w.bias.fill_(-2.30)
+
         nn.init.orthogonal_(self.pair_gate.weight, gain=0.15)
         with torch.no_grad():
             self.pair_gate.bias.zero_()
-            if self.cfg.pair_tile_dim >= 4:
-                self.pair_gate.bias[0] = 0.25
-                self.pair_gate.bias[1] = 0.60
-                self.pair_gate.bias[2] = 0.15
-                self.pair_gate.bias[3] = 0.35
-        last_val = self.value_head[-1]
-        assert isinstance(last_val, nn.Linear)
-        nn.init.orthogonal_(last_val.weight, gain=0.1)
-        nn.init.zeros_(last_val.bias)
+            if self.cfg.pair_tile_dim >= 8:
+                # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov, up_cov)
+                self.pair_gate.bias.copy_(torch.tensor([0.25, 0.55, 0.15, 0.40, -0.10, 0.10, 0.45, 0.30]))
+
+        nn.init.orthogonal_(self.value_out.weight, gain=0.1)
+        nn.init.zeros_(self.value_out.bias)
+        nn.init.orthogonal_(self.star3_out.weight, gain=0.1)
+        nn.init.zeros_(self.star3_out.bias)
         nn.init.orthogonal_(self.dir_score.weight, gain=0.2)
         nn.init.zeros_(self.dir_score.bias)
 
@@ -295,13 +355,13 @@ class TacticalTransformer(nn.Module):
         unit_valid: torch.Tensor,   # (B, Nu) bool
         enemies: torch.Tensor,      # (B, Ne, ENEMY_DIM)
         enemy_valid: torch.Tensor,  # (B, Ne) bool
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return `(h_cls, h_tile, h_unit, h_ctx, value)`."""
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return `(h_cls, h_tile, h_unit, h_ctx, value, star3_logit)`."""
         bsz = meta.size(0)
         nt = tiles.size(1)
         nu = units.size(1)
         ne = enemies.size(1)
-        seg = self.segment_emb.weight  # (4, d)
+        seg = self.segment_emb.weight
 
         h_cls = self.meta_proj(meta).unsqueeze(1) + seg[0]
         h_tile = self.tile_proj(tiles) + seg[1]
@@ -330,18 +390,62 @@ class TacticalTransformer(nn.Module):
         pool_unit = _masked_mean(out_unit, unit_valid)
         pool_enemy = _masked_mean(out_enemy, enemy_valid)
 
-        h_ctx = torch.cat([out_cls, pool_enemy], dim=-1)  # (B, 2d)
-        val_in = torch.cat([out_cls, pool_tile, pool_unit, pool_enemy], dim=-1)  # (B, 4d)
-        value = self.value_head(val_in).squeeze(-1)
-        return out_cls, out_tile, out_unit, h_ctx, value
+        h_ctx = torch.cat([out_cls, pool_enemy], dim=-1)
+        vh = self.val_trunk(torch.cat([out_cls, pool_tile, pool_unit, pool_enemy], dim=-1))
+        value = self.value_out(vh).squeeze(-1)
+        star3_logit = self.star3_out(vh).squeeze(-1)
+        return out_cls, out_tile, out_unit, h_ctx, value, star3_logit
 
-    def unit_logits(self, h_ctx: torch.Tensor, h_unit: torch.Tensor) -> torch.Tensor:
-        """Return `(B, Nu + 1)` logits where index `Nu` is STOP."""
-        q = self.unit_q(h_ctx)  # (B, d)
-        k = self.unit_k(h_unit)  # (B, Nu, d)
-        scores = torch.einsum("bd,bnd->bn", q, k) * self.scale
-        stop_score = self.stop_head(h_ctx)  # (B, 1)
-        return torch.cat([scores, stop_score], dim=-1)
+    def primary_logits(
+        self,
+        h_ctx: torch.Tensor,   # (B, 2d)
+        h_unit: torch.Tensor,  # (B, Nu, d)
+        meta: torch.Tensor,    # (B, META_DIM)
+        units: torch.Tensor,   # (B, Nu, UNIT_DIM)
+    ) -> torch.Tensor:
+        """Return `(B, 3*Nu + 2)` logits: `[DEPLOY(0..Nu), SKILL(0..Nu), RETREAT(0..Nu), WAIT, HOLD]`."""
+        dep_sc = torch.einsum("bd,bnd->bn", self.deploy_q(h_ctx), self.deploy_k(h_unit)) * self.scale
+        dep_sc = dep_sc + self.deploy_bias
+
+        sk_f = torch.stack(
+            [
+                units[:, :, UNIT_COL_ENEMIES_IN_RNG],
+                units[:, :, UNIT_COL_HP_IN_RNG],
+                units[:, :, UNIT_COL_INJURED_IN_RNG],
+                units[:, :, UNIT_COL_HP_RATIO],
+                units[:, :, UNIT_COL_DP_GEN],
+                units[:, :, UNIT_COL_IS_INF],
+            ],
+            dim=-1,
+        )
+        sk_sc = (
+            torch.einsum("bd,bnd->bn", self.skill_q(h_ctx), self.skill_k(h_unit)) * self.scale
+            + self.skill_feat_w(sk_f).squeeze(-1)
+        )
+
+        nu = units.size(1)
+        active_full = meta[:, META_COL_ACTIVE_FRAC : META_COL_ACTIVE_FRAC + 1].expand(-1, nu)
+        low_hp = (1.0 - units[:, :, UNIT_COL_HP_RATIO]).clamp(0.0, 1.0)
+        idle = (1.0 - units[:, :, UNIT_COL_ENEMIES_IN_RNG].clamp(0.0, 1.0))
+        ret_f = torch.stack(
+            [
+                low_hp,
+                units[:, :, UNIT_COL_RECENT_DMG],
+                idle,
+                units[:, :, UNIT_COL_TIME_ON_FIELD],
+                units[:, :, UNIT_COL_REFUND_RATIO],
+                active_full,
+            ],
+            dim=-1,
+        )
+        ret_sc = (
+            torch.einsum("bd,bnd->bn", self.retreat_q(h_ctx), self.retreat_k(h_unit)) * self.scale
+            + self.retreat_feat_w(ret_f).squeeze(-1)
+        )
+
+        wait_sc = self.wait_head(h_ctx)  # (B, 1)
+        hold_sc = self.hold_head(h_ctx)  # (B, 1)
+        return torch.cat([dep_sc, sk_sc, ret_sc, wait_sc, hold_sc], dim=-1)
 
     def tile_logits(
         self,
@@ -350,25 +454,21 @@ class TacticalTransformer(nn.Module):
         h_tile: torch.Tensor,           # (B, Nt, d)
         tile_pair_feats: torch.Tensor,  # (B, Nt, PAIR_TILE_FEAT_DIM)
     ) -> torch.Tensor:
-        """Return `(B, Nt)` pointer logits + unit-gated exact range-coverage residual."""
         q = self.tile_q(torch.cat([h_cls, h_unit_sel], dim=-1))
         k = self.tile_k(h_tile)
         ptr = torch.einsum("bd,btd->bt", q, k) * self.scale
-        pair_w = self.pair_gate(h_unit_sel)  # (B, Fp)
-        pair_bias = torch.einsum("bf,btf->bt", pair_w, tile_pair_feats)
-        return ptr + pair_bias
+        pair_w = self.pair_gate(h_unit_sel)
+        return ptr + torch.einsum("bf,btf->bt", pair_w, tile_pair_feats)
 
     def dir_logits(
         self,
-        h_cls: torch.Tensor,       # (B, d)
-        h_unit_sel: torch.Tensor,  # (B, d)
-        h_tile_sel: torch.Tensor,  # (B, d)
-        dir_feats: torch.Tensor,   # (B, 4, DIR_FEAT_DIM)
+        h_cls: torch.Tensor,
+        h_unit_sel: torch.Tensor,
+        h_tile_sel: torch.Tensor,
+        dir_feats: torch.Tensor,  # (B, 4, DIR_FEAT_DIM)
     ) -> torch.Tensor:
-        """Return `(B, 4)` facing direction logits combining context and exact 4-dir coverage."""
         ctx = self.dir_ctx(torch.cat([h_cls, h_unit_sel, h_tile_sel], dim=-1)).unsqueeze(1)
-        df = self.dir_feat_proj(dir_feats)
-        return self.dir_score(F.gelu(ctx + df)).squeeze(-1)
+        return self.dir_score(F.gelu(ctx + self.dir_feat_proj(dir_feats))).squeeze(-1)
 
     @torch.inference_mode()
     def act_batch(
@@ -378,10 +478,17 @@ class TacticalTransformer(nn.Module):
         dir_feat_fns: list[Callable[[int, int], torch.Tensor]],
         *,
         deterministic: bool = False,
+        temperature: float = 1.0,
     ) -> list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]]:
-        """Select actions for a batch of `B` active environments in one encoder forward pass.
+        """Select interactive actions for `B` active envs in one batched forward pass.
 
-        Returns per-env `(unit_idx, tile_idx, dir_idx, log_prob, value, tile_pair_feats[Nt,Fp], dir_feats[4,Fd])`.
+        Returns per-env `(act_id, tile_idx, dir_idx, log_prob, value, tile_pair_feats[Nt,Fp], dir_feats[4,Fd])`.
+        `act_id` lies in `[0 .. 3*Nu + 1]`:
+          - `< Nu`            : DEPLOY(u = act_id) at `(tile_idx, dir_idx)`
+          - `[Nu, 2*Nu)`      : SKILL(u = act_id - Nu)
+          - `[2*Nu, 3*Nu)`    : RETREAT(u = act_id - 2*Nu)
+          - `3*Nu`            : WAIT
+          - `3*Nu + 1`        : HOLD
         """
         bsz = len(obs_list)
         meta = torch.stack([o["meta"] for o in obs_list])
@@ -391,74 +498,79 @@ class TacticalTransformer(nn.Module):
         unit_valid = torch.stack([o["unit_valid"] for o in obs_list])
         enemies = torch.stack([o["enemies"] for o in obs_list])
         enemy_valid = torch.stack([o["enemy_valid"] for o in obs_list])
-        u_mask = torch.stack([o["unit_action_mask"] for o in obs_list])
+        act_mask = torch.stack([o["action_mask"] for o in obs_list])
 
         nt = tiles.size(1)
         nu = units.size(1)
-        h_cls, h_tile, h_unit, h_ctx, values = self.encode(
+        h_cls, h_tile, h_unit, h_ctx, values, _ = self.encode(
             meta, tiles, tile_valid, units, unit_valid, enemies, enemy_valid
         )
 
-        u_logits = self.unit_logits(h_ctx, h_unit)
-        u_dist = _safe_categorical(u_logits, u_mask)
+        p_logits = self.primary_logits(h_ctx, h_unit, meta, units)
+        p_dist_eval = _safe_categorical(p_logits, act_mask, temperature=1.0)
         if deterministic:
-            u_t = _masked_logits(u_logits, u_mask).argmax(dim=-1)
+            a_t = _masked_logits(p_logits, act_mask).argmax(dim=-1)
+        elif temperature != 1.0:
+            a_t = _safe_categorical(p_logits, act_mask, temperature=temperature).sample()
         else:
-            u_t = u_dist.sample()
-        lp = u_dist.log_prob(u_t)
+            a_t = p_dist_eval.sample()
+        lp = p_dist_eval.log_prob(a_t)
 
-        u_list = u_t.tolist()
+        a_list = a_t.tolist()
         lp_list = lp.tolist()
         val_list = values.tolist()
 
         zero_pf = torch.zeros((nt, self.cfg.pair_tile_dim), dtype=torch.float32)
         zero_df = torch.zeros((NUM_DIRS, self.cfg.dir_feat_dim), dtype=torch.float32)
         results: list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]] = [
-            (u_list[i], 0, 0, float(lp_list[i]), float(val_list[i]), zero_pf, zero_df)
+            (a_list[i], 0, 0, float(lp_list[i]), float(val_list[i]), zero_pf, zero_df)
             for i in range(bsz)
         ]
 
-        dep_indices = [i for i, ui in enumerate(u_list) if ui < nu]
+        dep_indices = [i for i, ai in enumerate(a_list) if ai < nu]
         if not dep_indices:
             return results
 
         dep_t = torch.tensor(dep_indices, dtype=torch.long)
-        sel_u = torch.tensor([u_list[i] for i in dep_indices], dtype=torch.long)
+        sel_u = torch.tensor([a_list[i] for i in dep_indices], dtype=torch.long)
         h_cls_d = h_cls[dep_t]
         h_tile_d = h_tile[dep_t]
         h_u_d = h_unit[dep_t, sel_u]
-        t_mask_d = torch.stack([obs_list[i]["tile_action_mask"][u_list[i]] for i in dep_indices])
-        pf_list = [pair_feat_fns[i](u_list[i]) for i in dep_indices]
+        t_mask_d = torch.stack([obs_list[i]["tile_action_mask"][a_list[i]] for i in dep_indices])
+        pf_list = [pair_feat_fns[i](a_list[i]) for i in dep_indices]
         pf_d = torch.stack(pf_list)
 
         t_logits = self.tile_logits(h_cls_d, h_u_d, h_tile_d, pf_d)
-        t_dist = _safe_categorical(t_logits, t_mask_d)
+        t_dist_eval = _safe_categorical(t_logits, t_mask_d, temperature=1.0)
         if deterministic:
             t_t = _masked_logits(t_logits, t_mask_d).argmax(dim=-1)
+        elif temperature != 1.0:
+            t_t = _safe_categorical(t_logits, t_mask_d, temperature=temperature).sample()
         else:
-            t_t = t_dist.sample()
-        t_lp = t_dist.log_prob(t_t).tolist()
+            t_t = t_dist_eval.sample()
+        t_lp = t_dist_eval.log_prob(t_t).tolist()
         t_list = t_t.tolist()
 
-        df_list = [dir_feat_fns[env_i](u_list[env_i], ti) for env_i, ti in zip(dep_indices, t_list)]
+        df_list = [dir_feat_fns[env_i](a_list[env_i], ti) for env_i, ti in zip(dep_indices, t_list)]
         df_d = torch.stack(df_list)
         h_t_d = h_tile_d[torch.arange(len(dep_indices)), t_t]
         d_logits = self.dir_logits(h_cls_d, h_u_d, h_t_d, df_d)
-        d_dist = torch.distributions.Categorical(logits=d_logits)
+        d_dist_eval = torch.distributions.Categorical(logits=d_logits)
         if deterministic:
             d_t = d_logits.argmax(dim=-1)
+        elif temperature != 1.0:
+            d_t = torch.distributions.Categorical(logits=d_logits / max(0.05, temperature)).sample()
         else:
-            d_t = d_dist.sample()
-        d_lp = d_dist.log_prob(d_t).tolist()
+            d_t = d_dist_eval.sample()
+        d_lp = d_dist_eval.log_prob(d_t).tolist()
         d_list = d_t.tolist()
 
         for k, env_i in enumerate(dep_indices):
-            total_lp = float(lp_list[env_i]) + float(t_lp[k]) + float(d_lp[k])
             results[env_i] = (
-                u_list[env_i],
+                int(a_list[env_i]),
                 int(t_list[k]),
                 int(d_list[k]),
-                total_lp,
+                float(lp_list[env_i]) + float(t_lp[k]) + float(d_lp[k]),
                 float(val_list[env_i]),
                 pf_list[k],
                 df_list[k],
@@ -473,16 +585,20 @@ class TacticalTransformer(nn.Module):
         dir_feat_fn: Callable[[int, int], torch.Tensor],
         *,
         deterministic: bool = False,
+        temperature: float = 1.0,
     ) -> tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]:
-        """Single-environment convenience wrapper over `act_batch`."""
-        return self.act_batch([obs], [pair_feat_fn], [dir_feat_fn], deterministic=deterministic)[0]
+        return self.act_batch(
+            [obs], [pair_feat_fn], [dir_feat_fn], deterministic=deterministic, temperature=temperature
+        )[0]
 
     def evaluate_actions(
         self,
         batch: dict[str, torch.Tensor],
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Compute `(log_prob, entropy, value)` for a padded minibatch of rollout transitions."""
-        h_cls, h_tile, h_unit, h_ctx, value = self.encode(
+        *,
+        return_star3_logit: bool = False,
+    ) -> tuple[torch.Tensor, ...]:
+        """Compute `(log_prob, entropy, value)` (plus `star3_logit` if requested) for a padded minibatch."""
+        h_cls, h_tile, h_unit, h_ctx, value, star3_logit = self.encode(
             batch["meta"],
             batch["tiles"],
             batch["tile_valid"],
@@ -495,18 +611,18 @@ class TacticalTransformer(nn.Module):
         nu = h_unit.size(1)
         b_idx = torch.arange(bsz, device=h_cls.device)
 
-        u_act = batch["u_act"]  # (B,) in [0..Nu]
-        t_act = batch["t_act"]  # (B,) in [0..Nt)
-        d_act = batch["d_act"]  # (B,) in [0..3]
-        is_deploy = u_act < nu
+        act_id = batch["act_id"]  # (B,) in [0 .. 3*Nu + 1]
+        t_act = batch["t_act"]
+        d_act = batch["d_act"]
+        is_deploy = act_id < nu
 
-        u_logits = self.unit_logits(h_ctx, h_unit)
-        u_dist = _safe_categorical(u_logits, batch["unit_action_mask"])
-        log_prob = u_dist.log_prob(u_act)
-        entropy = u_dist.entropy()
+        p_logits = self.primary_logits(h_ctx, h_unit, batch["meta"], batch["units"])
+        p_dist = _safe_categorical(p_logits, batch["action_mask"])
+        log_prob = p_dist.log_prob(act_id)
+        entropy = p_dist.entropy()
 
         if bool(is_deploy.any().item()):
-            safe_u = u_act.clamp(max=max(0, nu - 1))
+            safe_u = act_id.clamp(max=max(0, nu - 1))
             h_u = h_unit[b_idx, safe_u]
             t_mask = batch["tile_action_mask"]
             fallback = torch.zeros_like(t_mask)
@@ -523,12 +639,14 @@ class TacticalTransformer(nn.Module):
             log_prob = log_prob + dep_f * (t_dist.log_prob(t_act) + d_dist.log_prob(d_act))
             entropy = entropy + dep_f * (t_dist.entropy() + d_dist.entropy())
 
+        if return_star3_logit:
+            return log_prob, entropy, value, star3_logit
         return log_prob, entropy, value
 
     def save_checkpoint(self, path: Path, extra: dict[str, Any] | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
-            "format": "stonefish-rl-transformer-v2",
+            "format": CHECKPOINT_FORMAT,
             "config": asdict(self.cfg),
             "state_dict": self.state_dict(),
         }
@@ -540,9 +658,9 @@ class TacticalTransformer(nn.Module):
     def load_checkpoint(cls, path: Path) -> tuple["TacticalTransformer", dict[str, Any]]:
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
         fmt = ckpt.get("format", "")
-        if fmt != "stonefish-rl-transformer-v2":
+        if fmt != CHECKPOINT_FORMAT:
             raise ValueError(
-                f"Incompatible checkpoint format '{fmt}' (expected 'stonefish-rl-transformer-v2'). Retrain with the revised model."
+                f"Incompatible checkpoint format '{fmt}' (expected '{CHECKPOINT_FORMAT}'). Retrain with the v3 model."
             )
         cfg = TransformerConfig(**ckpt["config"])
         model = cls(cfg)

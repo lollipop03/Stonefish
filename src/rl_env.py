@@ -1,18 +1,22 @@
-"""Sequential Arknights Tactical Deployment MDP, Low-Rarity Catalog & Multi-Map Suite (v2).
+"""Real-Time Interactive Arknights Tactical MDP, Low-Rarity Catalog & Multi-Map Suite (v3).
 
-Key upgrades for multi-map generalization, low-rarity (`<= 4*`) operators, and low-complexity 3★ play:
-  - `UnitCatalog`: pre-packs all loadouts matching `[min_rarity, max_rarity]` once globally (~155
-    loadouts / 94 operators for `<= 4*`), supporting deterministic canonical pools AND fast
-    per-episode role-stratified pool randomization (max 1 loadout per `char_id`).
-  - `PreparedStage`: decouples stage geometry/waves from any fixed operator list and caches exact
-    range projections by unique offset shape (~20 shapes total), enabling O(1) pool swapping across
-    dozens of real Arknights maps with minimal RAM.
-  - `STAGE_PRESETS`: curated train (`real:lowstar-train`, 45 stages) & unseen held-out validation
-    (`real:lowstar-val`, 12 stages) splits across Ch.0-Ch.3, Sub S3, and Daily supply/chip maps,
-    plus `real:auto:<N>` and offline `synth:all` (6 stages).
-  - `compute_rl_reward` + `compute_complexity_score`: strict `fail < 1★ < 2★ < 3★` hierarchy with
-    strong low-complexity bonuses on 3★ clears (fewer operators, 0-click auto/passive skills,
-    fewer fast-redeploy micro units, safer ally HP margin, lower rarity, faster clear).
+Upgrade over v2:
+  - **Live Event-Driven Interactive Actions (`TacticalDeploymentEnv`):**
+      - `DEPLOY(u, tile, dir)` (initial deploy OR redeploy after `respawn_time` with `1.0x -> 1.5x -> 2.0x` cost)
+      - `SKILL(u)` (activate manual skill at the exact chosen moment when SP is full; `AUTO`/`PASSIVE` stay 0-click)
+      - `RETREAT(u)` (voluntary tactical retreat: 50% / 100% Charger DP refund, frees deploy slot, prevents ally death!)
+      - `WAIT` (advance live battle in C++17 `SimSession` to next tactical event/window)
+      - `HOLD` (hands-free AFK finish to battle completion)
+  - **Strictly 3★-Dominant Reward + Dense Event Feedback:**
+      - Massive 3★ cliff (`0★=0`, `1★=+0.5`, `2★=+1.2`, **`3★=+6.5`**) plus immediate per-step blame for leaks
+        (`-1.5` first, `-0.7` extra) and ally deaths (`-1.8`), so voluntary emergency retreat & defensive/heal
+        skill timing are rewarded directly at the tick they save a 3★ clear!
+      - Low-complexity bonus (up to `+1.8 * complexity_weight`) is ONLY unlocked on 3★ clears.
+  - **Zero-ID Limited-Roster Flexibility (`UnitCatalog`):**
+      - Supports any rarity window (default `1..4★`: 94 ops / 155 loadouts), optional `--roster` user box,
+        and optional `--auto-only` 0/1-click skill filtering, with per-episode role-stratified sampling.
+  - **Exact Python Timeline Verification:**
+      - Replays recorded `(time_sec, DEPLOY/RETREAT/REDEPLOY/SKILL)` events inside `src/battle_sim.py`.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from src.fast_sim import (
     TRIGGER_MANUAL_INFINITE,
     TRIGGER_MANUAL_TIMED,
     FastSimOutcome,
+    InteractiveSimSession,
     PackedAllyTemplate,
     PackedStageSim,
     pack_loadout_template,
@@ -49,7 +54,6 @@ from src.loadout import LoadoutSimilarityEngine, OperatorLoadout
 from src.placement import (
     DIR_ARROWS,
     TilePlacementHint,
-    can_place_loadout_on_cell,
     classify_unit_role,
     route_passes_cell,
 )
@@ -62,6 +66,8 @@ from src.rl_model import (
     PAIR_TILE_FEAT_DIM,
     TILE_DIM,
     UNIT_DIM,
+    UNIT_DYN_DIM,
+    UNIT_STATIC_DIM,
 )
 from src.roster import UserRoster
 from src.stage import (
@@ -105,7 +111,7 @@ REAL_LOWSTAR_VAL_STAGES: tuple[str, ...] = (
     "S3-2", "LS-3", "CE-3", "SK-3",
 )
 
-# Compact 18-stage quick split for fast iteration
+# Compact 18-stage quick split for fast controlled ablations
 REAL_LOWSTAR_QUICK_STAGES: tuple[str, ...] = (
     "0-1", "0-4", "0-8", "0-10",
     "1-1", "1-5", "1-7", "1-8",
@@ -123,6 +129,21 @@ STAGE_PRESETS: dict[str, tuple[str, ...]] = {
 
 
 @dataclass(frozen=True)
+class TimelineEvent:
+    """Single timestamped interactive player command recorded during a battle."""
+
+    time_sec: float
+    kind: Literal["DEPLOY", "REDEPLOY", "RETREAT", "SKILL", "HOLD"]
+    pool_u_idx: int
+    label: str
+    row: int = -1
+    col: int = -1
+    direction: int = 0
+    note: str = ""
+    hint: TilePlacementHint | None = None
+
+
+@dataclass(frozen=True)
 class EpisodeOutcome:
     stage_code: str
     backend: str
@@ -136,7 +157,11 @@ class EpisodeOutcome:
     ally_deaths: int
     duration_sec: float
     damage_ratio: float
-    num_deployed: int
+    num_deployed: int             # unique operators deployed
+    total_deploys: int            # initial deploys + redeploys
+    retreat_count: int
+    redeploy_count: int
+    save_retreat_count: int
     total_dp_cost: float
     manual_skill_casts: int
     auto_unit_ratio: float
@@ -144,9 +169,11 @@ class EpisodeOutcome:
     avg_rarity: float
     min_ally_hp_ratio: float
     peak_dp_wait_sec: float
-    complexity_score: float  # lower in [0, 1] = simpler / more AFK-friendly clear
+    decision_steps: int
+    complexity_score: float       # lower in [0, 1] = simpler / more AFK-friendly clear
     reward: float
     placements: tuple[TilePlacementHint, ...]
+    timeline: tuple[TimelineEvent, ...] = ()
 
 
 def compute_complexity_score(
@@ -156,15 +183,64 @@ def compute_complexity_score(
     manual_skill_casts: int,
     fast_redeploy_count: int,
     min_ally_hp_ratio: float,
+    retreat_count: int = 0,
+    redeploy_count: int = 0,
 ) -> float:
     """Return an interpretable gameplay complexity score in `[0, 1]` (lower = simpler / more AFK)."""
     if num_deployed <= 0:
         return 0.0
     slot_frac = min(1.0, num_deployed / max(1, max_deploy))
     click_frac = min(1.0, manual_skill_casts / (2.5 * max(1, num_deployed)))
-    micro_frac = min(1.0, fast_redeploy_count / max(1, num_deployed))
+    micro_frac = min(1.0, (retreat_count + redeploy_count + 0.5 * fast_redeploy_count) / max(2, num_deployed))
     fragility = 1.0 - float(np.clip(min_ally_hp_ratio, 0.0, 1.0))
-    return float(0.40 * slot_frac + 0.35 * click_frac + 0.15 * micro_frac + 0.10 * fragility)
+    return float(0.35 * slot_frac + 0.30 * click_frac + 0.25 * micro_frac + 0.10 * fragility)
+
+
+def compute_terminal_star_bonus(
+    *,
+    cleared: bool,
+    stars: int,
+    num_deployed: int,
+    max_deploy: int,
+    manual_skill_casts: int,
+    auto_unit_ratio: float,
+    fast_redeploy_count: int,
+    retreat_count: int,
+    redeploy_count: int,
+    avg_rarity: float,
+    min_ally_hp_ratio: float,
+    duration_sec: float,
+    last_spawn_time: float,
+    complexity_weight: float = 1.0,
+) -> float:
+    """Terminal 3★-dominant bonus (paired with dense kill/leak/death rewards during interactive stepping)."""
+    if cleared and stars == 3:
+        n_dep = max(1, num_deployed)
+        saved_slots = max(0, max_deploy - num_deployed) / max(1, max_deploy)
+        click_ease = 1.0 - min(1.0, manual_skill_casts / (2.0 * n_dep))
+        auto_bonus = 0.5 * click_ease + 0.5 * float(np.clip(auto_unit_ratio, 0.0, 1.0))
+        low_micro = max(0.0, 1.0 - (retreat_count + redeploy_count + 0.5 * fast_redeploy_count) / max(3.0, float(n_dep)))
+        hp_safety = float(np.clip(min_ally_hp_ratio, 0.0, 1.0))
+        rarity_bonus = float(np.clip((5.0 - avg_rarity) / 4.0, 0.0, 1.0))
+        overtime = max(0.0, duration_sec - last_spawn_time)
+        speed_bonus = max(0.0, 1.0 - overtime / 60.0)
+        cw = max(0.0, float(complexity_weight))
+        return float(
+            6.50
+            + cw * (
+                0.55 * saved_slots
+                + 0.45 * auto_bonus
+                + 0.35 * low_micro
+                + 0.25 * hp_safety
+                + 0.12 * rarity_bonus
+                + 0.08 * speed_bonus
+            )
+        )
+    if cleared and stars == 2:
+        return float(1.20 + 0.08 * float(np.clip(min_ally_hp_ratio, 0.0, 1.0)))
+    if cleared and stars == 1:
+        return float(0.50 + 0.05 * float(np.clip(min_ally_hp_ratio, 0.0, 1.0)))
+    return -0.80 if num_deployed == 0 else 0.0
 
 
 def compute_rl_reward(
@@ -186,55 +262,44 @@ def compute_rl_reward(
     min_ally_hp_ratio: float,
     duration_sec: float,
     last_spawn_time: float,
+    retreat_count: int = 0,
+    redeploy_count: int = 0,
+    save_retreat_count: int = 0,
     complexity_weight: float = 1.0,
 ) -> float:
-    """Reward strictly enforcing `fail < 1★ < 2★ < 3★ < low-complexity 3★`.
+    """Total episode reward strictly enforcing `fail < 1★ < 2★ << complex 3★ < low-complexity 3★`.
 
-    - Any 3★ clear (0 leaks, 0 ally deaths) earns `+3.4` base bonus plus up to `+2.20 * complexity_weight`
-      for deploying fewer units, relying on 0-click passive/auto skills, avoiding fast-redeploy micro,
-      maintaining healthy ally HP margins, using lower-rarity ops, and clearing briskly.
-    - Non-3★ clears never earn the complexity bonus, preventing the policy from sacrificing 3★ to save slots.
+    Matches the exact sum of dense incremental step rewards plus `compute_terminal_star_bonus`.
     """
+    _ = max_life_points
     tot = max(1, total_enemies)
-    lp = max(1, max_life_points)
     kill_frac = enemies_killed / tot
-    leak_frac = min(2.0, leaked_count / lp)
     dmg = float(np.clip(damage_ratio, 0.0, 1.0))
 
-    star_bonus = {0: 0.0, 1: 0.8, 2: 1.8, 3: 3.4}.get(stars, 0.0)
-    reward = (
-        1.10 * kill_frac
-        + 0.50 * dmg
-        + star_bonus
-        - 0.85 * leak_frac
-        - 0.25 * ally_deaths
-    )
+    leak_pen = 0.0
+    if leaked_count > 0:
+        leak_pen = 1.50 + 0.70 * float(leaked_count - 1)
+    death_pen = 1.80 * float(ally_deaths)
+    non_save_ret = max(0, retreat_count - save_retreat_count)
+    action_pen = 0.04 * float(non_save_ret) + 0.015 * float(manual_skill_casts) * max(0.0, float(complexity_weight))
 
-    if cleared and stars == 3:
-        n_dep = max(1, num_deployed)
-        saved_slots = max(0, max_deploy - num_deployed) / max(1, max_deploy)
-        click_ease = 1.0 - min(1.0, manual_skill_casts / (2.0 * n_dep))
-        auto_bonus = 0.5 * click_ease + 0.5 * float(np.clip(auto_unit_ratio, 0.0, 1.0))
-        steady_ratio = 1.0 - min(1.0, fast_redeploy_count / n_dep)
-        hp_safety = float(np.clip(min_ally_hp_ratio, 0.0, 1.0))
-        rarity_bonus = float(np.clip((5.0 - avg_rarity) / 4.0, 0.0, 1.0))
-        overtime = max(0.0, duration_sec - last_spawn_time)
-        speed_bonus = max(0.0, 1.0 - overtime / 60.0)
-        cw = max(0.0, float(complexity_weight))
-        reward += cw * (
-            0.85 * saved_slots
-            + 0.65 * auto_bonus
-            + 0.25 * steady_ratio
-            + 0.25 * hp_safety
-            + 0.12 * rarity_bonus
-            + 0.08 * speed_bonus
-        )
-    elif cleared:
-        # Mild safety tie-breaker for 1★/2★ (cannot exceed worst 3★!)
-        reward += 0.12 * float(np.clip(min_ally_hp_ratio, 0.0, 1.0))
-    elif num_deployed == 0:
-        reward -= 0.50
-    return float(reward)
+    term = compute_terminal_star_bonus(
+        cleared=cleared,
+        stars=stars,
+        num_deployed=num_deployed,
+        max_deploy=max_deploy,
+        manual_skill_casts=manual_skill_casts,
+        auto_unit_ratio=auto_unit_ratio,
+        fast_redeploy_count=fast_redeploy_count,
+        retreat_count=retreat_count,
+        redeploy_count=redeploy_count,
+        avg_rarity=avg_rarity,
+        min_ally_hp_ratio=min_ally_hp_ratio,
+        duration_sec=duration_sec,
+        last_spawn_time=last_spawn_time,
+        complexity_weight=complexity_weight,
+    )
+    return float(0.80 * kill_frac + 0.35 * dmg - leak_pen - death_pen - action_pen + term)
 
 
 # ------------------------------------------------------------------ Offline Synthetic Stage Builder
@@ -488,7 +553,7 @@ def build_synthetic_stage(name: str) -> tuple[StageProfile, StageBattleSchedule]
 
 # ------------------------------------------------------------------ Global Low-Rarity Unit Catalog
 class UnitCatalog:
-    """Pre-packed immutable registry of all candidate operator loadouts filtered by rarity/complexity."""
+    """Pre-packed immutable registry of all candidate operator loadouts filtered by rarity/roster/complexity."""
 
     def __init__(
         self,
@@ -498,6 +563,7 @@ class UnitCatalog:
         max_rarity: int = 4,
         auto_only: bool = False,
         roster: UserRoster | None = None,
+        allowed_char_ids: set[str] | None = None,
     ) -> None:
         self.min_rarity = int(min_rarity)
         self.max_rarity = int(max_rarity)
@@ -510,6 +576,8 @@ class UnitCatalog:
             if not (self.min_rarity <= op.rarity <= self.max_rarity):
                 continue
             if roster is not None and not roster.is_available(op.char_id):
+                continue
+            if allowed_char_ids is not None and op.char_id not in allowed_char_ids:
                 continue
             tpl = pack_loadout_template(lo, roster=roster)
             if self.auto_only and tpl.skill_trigger == TRIGGER_MANUAL_TIMED:
@@ -526,21 +594,21 @@ class UnitCatalog:
         self.templates: list[PackedAllyTemplate] = [pack_loadout_template(lo, roster=roster) for lo in filtered]
         self.roles: list[str] = []
         self.char_ids: list[str] = [lo.operator.char_id for lo in filtered]
-        self.is_healer = np.array([tpl.is_heal == 1 or tpl.skill_is_heal == 1 for tpl in self.templates], dtype=bool)
+        # True only for dedicated healers (Medics) — healing defenders (Gummy/Spot) score frontline blocking!
+        self.is_healer = np.array([tpl.is_heal == 1 for tpl in self.templates], dtype=bool)
+        self.is_hybrid_healer = np.array([tpl.is_heal == 0 and tpl.skill_is_heal == 1 for tpl in self.templates], dtype=bool)
         self.is_ranged = np.array([lo.features.get("is_ranged", 0.0) >= 0.5 for lo in filtered], dtype=bool)
         self.can_high_melee = np.array([lo.features.get("high_ground_melee", 0.0) >= 0.5 for lo in filtered], dtype=bool)
         self.base_shapes: list[RangeShape] = []
         self.skill_shapes: list[RangeShape] = []
         self.unique_shapes: set[RangeShape] = set()
 
-        # Static unit feature matrix `(M, UNIT_DIM)`.
-        # Dynamic columns updated per step: 23 (affordable_ratio), 24 (is_deployed), 25..27 (r, c, dir).
-        self.base_feats = np.zeros((self.size, UNIT_DIM), dtype=np.float32)
+        # Static unit feature matrix `(M, UNIT_STATIC_DIM)` — columns 24..43 filled live by C++ `rt_fill_obs`!
+        self.static_feats = np.zeros((self.size, UNIT_STATIC_DIM), dtype=np.float32)
         self.role_buckets: dict[str, list[int]] = {r: [] for r in CORE_ROLES}
         self.quality_scores = np.zeros((self.size,), dtype=np.float32)
 
         for i, (lo, tpl) in enumerate(zip(filtered, self.templates)):
-            f = lo.features
             cyc = lo.cycle
             role = classify_unit_role(lo)
             if role not in self.role_buckets:
@@ -560,54 +628,47 @@ class UnitCatalog:
             is_inf = 1.0 if tpl.skill_trigger == TRIGGER_MANUAL_INFINITE else 0.0
             is_man = 1.0 if tpl.skill_trigger == TRIGGER_MANUAL_TIMED else 0.0
 
-            self.base_feats[i] = np.array(
+            self.static_feats[i] = np.array(
                 [
-                    tpl.cost / 35.0,
-                    math.log1p(tpl.max_hp) / 9.0,
-                    math.log1p(tpl.base_atk) / 8.0,
-                    tpl.defense / 1000.0,
-                    tpl.res / 100.0,
-                    tpl.block_cnt / 4.0,
-                    1.0 / max(0.3, tpl.base_interval),
-                    1.0 if self.is_ranged[i] else 0.0,
-                    float(tpl.can_hit_air),
-                    float(tpl.air_priority),
-                    1.0 if tpl.base_dmg_type == 1 or tpl.skill_dmg_type == 1 else 0.0,
-                    1.0 if tpl.base_dmg_type == 2 or tpl.skill_dmg_type == 2 else 0.0,
-                    float(self.is_healer[i]),
-                    math.log1p(max(0.0, cyc.cycle_single_dps)) / 8.5,
-                    math.log1p(max(0.0, cyc.cycle_multi_dps)) / 9.0,
-                    min(1.0, tpl.skill_dp_gain / 20.0),
-                    min(1.0, float(tpl.skill_targets) / 5.0),
-                    min(1.0, float(len(b_shape)) / 18.0),
-                    # Low-complexity, rarity & economy channels (cols 18..23)
-                    tpl.rarity / 6.0,
-                    is_auto,
-                    is_inf,
-                    is_man,
-                    float(tpl.is_fast_redeploy),
-                    0.0,  # col 23 dynamic: DP affordability ratio
-                    # Dynamic deployment channels (cols 24..27)
-                    0.0,  # col 24: is_deployed
-                    0.0,  # col 25: deployed row_norm
-                    0.0,  # col 26: deployed col_norm
-                    0.0,  # col 27: deployed dir / 3
+                    tpl.cost / 35.0,                                           # 0
+                    math.log1p(tpl.max_hp) / 9.0,                              # 1
+                    math.log1p(tpl.base_atk * tpl.base_hits) / 8.0,            # 2
+                    tpl.defense / 1000.0,                                      # 3
+                    tpl.skill_defense / 1200.0,                                # 4
+                    tpl.res / 100.0,                                           # 5
+                    tpl.block_cnt / 4.0,                                       # 6
+                    1.0 / max(0.3, tpl.base_interval),                         # 7
+                    1.0 if self.is_ranged[i] else 0.0,                         # 8
+                    float(tpl.can_hit_air),                                    # 9
+                    float(tpl.air_priority),                                   # 10
+                    1.0 if tpl.base_dmg_type == 1 or tpl.skill_dmg_type == 1 else 0.0,  # 11 arts
+                    float(self.is_healer[i]) + 0.5 * float(self.is_hybrid_healer[i]),   # 12 heal
+                    math.log1p(max(0.0, cyc.cycle_single_dps)) / 8.5,          # 13
+                    math.log1p(max(0.0, cyc.cycle_multi_dps)) / 9.0,           # 14
+                    min(1.0, (tpl.skill_dp_gain + 4.0 * tpl.dp_on_kill) / 20.0),  # 15 UNIT_COL_DP_GEN
+                    min(1.0, float(tpl.skill_targets) / 5.0),                  # 16
+                    min(1.0, float(len(b_shape)) / 18.0),                      # 17
+                    tpl.rarity / 6.0,                                          # 18
+                    is_auto,                                                   # 19
+                    is_inf,                                                    # 20 UNIT_COL_IS_INF
+                    is_man,                                                    # 21
+                    min(1.0, tpl.respawn_time / 80.0),                         # 22 respawn_norm
+                    float(tpl.retreat_refund_ratio),                           # 23 UNIT_COL_REFUND_RATIO
                 ],
                 dtype=np.float32,
             )
 
-            # Quality ranking score inside each role (prefers steady, 0/1-click low-micro staples)
             has_token = 1.0 if lo.operator.token_for_skill(lo.skill_slot) is not None else 0.0
             ease_bonus = (
-                320.0 * is_auto
-                + 220.0 * is_inf
-                - 140.0 * float(tpl.is_fast_redeploy)
+                260.0 * is_auto
+                + 180.0 * is_inf
+                - 110.0 * float(tpl.is_fast_redeploy)
                 - 140.0 * has_token
             )
             if role == "healer":
                 q = float(cyc.active.single_target_dps) + 120.0 * tpl.rarity + ease_bonus
             elif role == "defender":
-                q = 0.25 * tpl.max_hp + 0.9 * tpl.defense + 220.0 * tpl.block_cnt - 12.0 * tpl.cost + ease_bonus
+                q = 0.22 * tpl.max_hp + 0.65 * tpl.defense + 0.45 * tpl.skill_defense + 220.0 * tpl.block_cnt - 12.0 * tpl.cost + ease_bonus
             elif role == "vanguard":
                 q = 50.0 * tpl.skill_dp_gain + 180.0 * tpl.block_cnt + 0.5 * float(cyc.combined_cycle_dps) - 18.0 * tpl.cost + ease_bonus
             elif role == "sniper":
@@ -622,13 +683,14 @@ class UnitCatalog:
             self.role_buckets[r].sort(key=lambda idx: -self.quality_scores[idx])
 
         self.unique_char_count = len(set(self.char_ids))
-        self.auto_loadout_count = sum(
-            1 for tpl in self.templates if tpl.skill_trigger == TRIGGER_AUTO_OR_PASSIVE
-        )
-        self.inf_loadout_count = sum(
-            1 for tpl in self.templates if tpl.skill_trigger == TRIGGER_MANUAL_INFINITE
-        )
-        self.costs = np.array([tpl.cost for tpl in self.templates], dtype=np.float32)
+        self.auto_loadout_count = sum(1 for t in self.templates if t.skill_trigger == TRIGGER_AUTO_OR_PASSIVE)
+        self.inf_loadout_count = sum(1 for t in self.templates if t.skill_trigger == TRIGGER_MANUAL_INFINITE)
+        self.costs = np.array([t.cost for t in self.templates], dtype=np.float32)
+
+    @property
+    def base_feats(self) -> np.ndarray:
+        """Backwards-compatible alias for `static_feats`."""
+        return self.static_feats
 
     @classmethod
     def from_artifacts(
@@ -639,6 +701,7 @@ class UnitCatalog:
         max_rarity: int = 4,
         auto_only: bool = False,
         roster: UserRoster | None = None,
+        allowed_char_ids: set[str] | None = None,
     ) -> "UnitCatalog":
         engine = LoadoutSimilarityEngine.from_artifacts(artifacts_dir)
         return cls(
@@ -647,6 +710,18 @@ class UnitCatalog:
             max_rarity=max_rarity,
             auto_only=auto_only,
             roster=roster,
+            allowed_char_ids=allowed_char_ids,
+        )
+
+    def subset_chars(self, char_ids: set[str]) -> "UnitCatalog":
+        """Create a limited player-account sub-catalog containing only `char_ids`."""
+        return UnitCatalog(
+            self.loadouts,
+            min_rarity=self.min_rarity,
+            max_rarity=self.max_rarity,
+            auto_only=self.auto_only,
+            roster=self.roster,
+            allowed_char_ids=char_ids,
         )
 
     def sample_pool(
@@ -655,7 +730,7 @@ class UnitCatalog:
         *,
         rng: np.random.Generator | None = None,
         canonical: bool = False,
-        prefer_auto_bias: float = 0.35,
+        prefer_auto_bias: float = 0.30,
     ) -> list[int]:
         """Return `<= pool_size` catalog indices with balanced roles and distinct `char_id`s."""
         chosen: list[int] = []
@@ -672,7 +747,6 @@ class UnitCatalog:
                 if not cands:
                     continue
                 if canonical:
-                    # On round 0 prefer a low-cost / steady 2+ block vanguard or defender if available
                     pick = cands[0]
                     if rnd == 0 and role == "vanguard":
                         blk2 = [i for i in cands if self.templates[i].block_cnt >= 2 and self.templates[i].cost <= 14]
@@ -684,7 +758,6 @@ class UnitCatalog:
                             pick = cheap_def[0]
                 else:
                     assert rng is not None
-                    # Draw across ALL available operators in this role (with mild preference for auto/useful skills)
                     weights = np.ones(len(cands), dtype=np.float64)
                     for k, idx in enumerate(cands):
                         tpl = self.templates[idx]
@@ -703,7 +776,6 @@ class UnitCatalog:
             if len(chosen) >= pool_size:
                 break
 
-        # Backfill from any remaining distinct characters if pool is still short
         if len(chosen) < pool_size:
             rest = [i for i in range(self.size) if self.char_ids[i] not in seen_chars]
             if not canonical and rng is not None and rest:
@@ -727,14 +799,7 @@ def select_diverse_loadout_pool(
     roster: UserRoster | None = None,
     seed: int = 0,
 ) -> list[OperatorLoadout]:
-    """Convenience helper returning a role-balanced list of `OperatorLoadout` objects."""
-    cat = UnitCatalog(
-        loadouts,
-        min_rarity=min_rarity,
-        max_rarity=max_rarity,
-        auto_only=auto_only,
-        roster=roster,
-    )
+    cat = UnitCatalog(loadouts, min_rarity=min_rarity, max_rarity=max_rarity, auto_only=auto_only, roster=roster)
     idxs = cat.sample_pool(
         pool_size=pool_size,
         canonical=(seed == 0),
@@ -746,18 +811,18 @@ def select_diverse_loadout_pool(
 # ------------------------------------------------------------------ Shape-Cached Stage Context
 @dataclass(frozen=True)
 class _RangeProjection:
-    flat_lists: list[list[list[int]]]                       # [Nt][4] -> list[int] (for C++ fast_sim)
-    flat_arrs: list[list[np.ndarray]]                       # [Nt][4] -> int32 ndarray
-    idx_pad: np.ndarray                                     # (Nt, 4, K_max) int32 padded with sentinel `grid_size`
-    rc_tuples: list[list[tuple[tuple[int, int], ...]]]      # [Nt][4] -> tuple[(r,c), ...]
-    static_danger: np.ndarray                               # (Nt, 4) float32
-    static_route: np.ndarray                                # (Nt, 4) float32
-    static_danger_max: np.ndarray                           # (Nt,) float32
-    static_route_max: np.ndarray                            # (Nt,) float32
+    flat_lists: list[list[list[int]]]
+    flat_arrs: list[list[np.ndarray]]         # contiguous int32 arrays passed straight to C++
+    idx_pad: np.ndarray                       # (Nt, 4, K_max) int32 padded with sentinel `grid_size`
+    rc_tuples: list[list[tuple[tuple[int, int], ...]]]
+    static_danger: np.ndarray                 # (Nt, 4) float32
+    static_route: np.ndarray                  # (Nt, 4) float32
+    static_danger_max: np.ndarray             # (Nt,) float32
+    static_route_max: np.ndarray              # (Nt,) float32
 
 
 class PreparedStage:
-    """Static stage tensors, schedule, danger map, and unique-shape range cache (pool-independent!)."""
+    """Pool-independent stage geometry, schedule, danger map, enemy types, and range-shape cache."""
 
     def __init__(
         self,
@@ -782,7 +847,45 @@ class PreparedStage:
         self.enemy_threat_cache: dict[str, float] = {
             en.enemy_id: score_enemy_threat_weight(en) for en in stage.enemies.entries
         }
-        self.packed_sim = PackedStageSim(stage, schedule=self.schedule, level_json=level_json, dt=dt)
+
+        # Top unique wave threat profiles -> ENEMY tokens (static 12 cols + live 4 cols from C++)
+        sorted_en = sorted(
+            stage.enemies.entries,
+            key=lambda e: -max(1, e.count) * self.enemy_threat_cache.get(e.enemy_id, 1.0),
+        )[:max_enemies]
+        self.num_enemies = max(1, len(sorted_en))
+        self.enemy_static_feats = np.zeros((self.num_enemies, 12), dtype=np.float32)
+        self.enemy_valid = np.zeros((self.num_enemies,), dtype=bool)
+        enemy_id_to_slot: dict[str, int] = {}
+        for i, en in enumerate(sorted_en):
+            self.enemy_valid[i] = True
+            enemy_id_to_slot[en.enemy_id] = i
+            self.enemy_static_feats[i] = np.array(
+                [
+                    math.log1p(en.count) / 4.5,
+                    math.log1p(en.max_hp) / 10.5,
+                    math.log1p(en.atk) / 8.0,
+                    en.defense / 1500.0,
+                    en.magic_resistance / 100.0,
+                    min(2.0, en.move_speed) / 2.0,
+                    1.0 if en.motion == "FLY" else 0.0,
+                    1.0 if en.level_type == "BOSS" else 0.0,
+                    1.0 if en.level_type == "ELITE" else 0.0,
+                    1.0 if en.apply_way in ("RANGED", "ALL") else 0.0,
+                    1.0 if en.is_stealth else 0.0,
+                    min(1.0, self.enemy_threat_cache.get(en.enemy_id, 1.0) / 10.0),
+                ],
+                dtype=np.float32,
+            )
+
+        self.packed_sim = PackedStageSim(
+            stage,
+            schedule=self.schedule,
+            level_json=level_json,
+            enemy_id_to_slot=enemy_id_to_slot,
+            num_enemy_types=self.num_enemies,
+            dt=dt,
+        )
 
         self.threat_flat = self.danger_map.enemy_threat.astype(np.float32).reshape(-1)
         self.threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
@@ -790,7 +893,6 @@ class PreparedStage:
         self.exposure_flat = self.danger_map.tile_exposure.astype(np.float32).reshape(-1)
         self.total_threat = float(np.maximum(self.threat_flat.sum(), 1e-4))
 
-        # Route passes & walkability map for chokepoint detection
         self.route_flat = np.zeros(self.grid_size, dtype=np.float32)
         ground_flat = np.zeros(self.grid_size, dtype=np.float32)
         fly_flat = np.zeros(self.grid_size, dtype=np.float32)
@@ -818,7 +920,6 @@ class PreparedStage:
                             ground_flat[idx] = 1.0
         self.route_binary = (self.route_flat > 0.0).astype(np.float32)
 
-        # Keep up to `max_tiles` deployable tiles prioritized by danger, route overlap & overlooking cover
         raw_tiles: list[tuple[float, StageTileCell]] = []
         for r in range(self.rows):
             for c in range(self.cols):
@@ -834,15 +935,17 @@ class PreparedStage:
         raw_tiles.sort(key=lambda x: (-x[0], x[1].row, x[1].col))
         self.tiles: list[StageTileCell] = [c for _, c in raw_tiles[:max_tiles]]
         self.num_tiles = len(self.tiles)
-        self.tile_flat_idx = np.array([t.row * self.cols + t.col for t in self.tiles], dtype=np.int32)
+        self.tile_rows = np.ascontiguousarray([t.row for t in self.tiles], dtype=np.int32)
+        self.tile_cols = np.ascontiguousarray([t.col for t in self.tiles], dtype=np.int32)
+        self.tile_flat_idx = np.ascontiguousarray([t.row * self.cols + t.col for t in self.tiles], dtype=np.int32)
         self.tile_is_melee = np.array([t.buildable_type in ("MELEE", "ALL") for t in self.tiles], dtype=bool)
         self.tile_is_ranged = np.array([t.buildable_type in ("RANGED", "ALL") for t in self.tiles], dtype=bool)
         self.tile_exposure = self.exposure_flat[self.tile_flat_idx] if self.num_tiles > 0 else np.zeros(0, dtype=np.float32)
         self.tile_ground_route = ground_flat[self.tile_flat_idx] if self.num_tiles > 0 else np.zeros(0, dtype=np.float32)
 
-        # Static tile features `(Nt, TILE_DIM)`; dynamic cols 13..16 filled in observe()
+        # Static tile features `(Nt, 13)` — cols 13..23 filled live by C++ `rt_fill_obs`!
         diag = max(1.0, math.hypot(self.rows, self.cols))
-        self.base_tile_feats = np.zeros((self.num_tiles, TILE_DIM), dtype=np.float32)
+        self.tile_static_feats = np.zeros((self.num_tiles, 13), dtype=np.float32)
         for i, cell in enumerate(self.tiles):
             r, c = cell.row, cell.col
             idx = r * self.cols + c
@@ -857,7 +960,7 @@ class PreparedStage:
                 if 0 <= r + dr < self.rows and 0 <= c + dc < self.cols and walkable[r + dr, c + dc]
             )
             is_choke = 1.0 if (ground_flat[idx] > 0.5 and walk_nb <= 2) else 0.0
-            self.base_tile_feats[i] = np.array(
+            self.tile_static_feats[i] = np.array(
                 [
                     r / max(1.0, self.rows - 1.0),
                     c / max(1.0, self.cols - 1.0),
@@ -872,38 +975,6 @@ class PreparedStage:
                     d_goal,
                     d_spawn,
                     is_choke,
-                    0.0,  # col 13 dynamic: is_occupied
-                    0.0,  # col 14 dynamic: dmg_cov_norm
-                    0.0,  # col 15 dynamic: heal_cov_norm
-                    0.0,  # col 16 dynamic: ally_block_norm
-                ],
-                dtype=np.float32,
-            )
-
-        # Enemy summary tokens `(Ne, ENEMY_DIM)`
-        sorted_en = sorted(
-            stage.enemies.entries,
-            key=lambda e: -max(1, e.count) * self.enemy_threat_cache.get(e.enemy_id, 1.0),
-        )[:max_enemies]
-        self.num_enemies = max(1, len(sorted_en))
-        self.enemy_feats = np.zeros((self.num_enemies, ENEMY_DIM), dtype=np.float32)
-        self.enemy_valid = np.zeros((self.num_enemies,), dtype=bool)
-        for i, en in enumerate(sorted_en):
-            self.enemy_valid[i] = True
-            self.enemy_feats[i] = np.array(
-                [
-                    math.log1p(en.count) / 4.5,
-                    math.log1p(en.max_hp) / 10.5,
-                    math.log1p(en.atk) / 8.0,
-                    en.defense / 1500.0,
-                    en.magic_resistance / 100.0,
-                    min(2.0, en.move_speed) / 2.0,
-                    1.0 if en.motion == "FLY" else 0.0,
-                    1.0 if en.level_type == "BOSS" else 0.0,
-                    1.0 if en.level_type == "ELITE" else 0.0,
-                    1.0 if en.apply_way in ("RANGED", "ALL") else 0.0,
-                    1.0 if en.is_stealth else 0.0,
-                    min(1.0, self.enemy_threat_cache.get(en.enemy_id, 1.0) / 10.0),
                 ],
                 dtype=np.float32,
             )
@@ -927,8 +998,6 @@ class PreparedStage:
             ],
             dtype=np.float32,
         )
-
-        # Unique range-shape projection cache (shared across all operators!)
         self._range_cache: dict[RangeShape, _RangeProjection] = {}
 
     def get_range_proj(self, shape: RangeShape) -> _RangeProjection:
@@ -950,7 +1019,7 @@ class PreparedStage:
             for d in range(NUM_DIRS):
                 rc = tuple(project_range_to_grid(cell.row, cell.col, d, shape, self.rows, self.cols))
                 fl = [r * self.cols + c for r, c in rc]
-                fa = np.asarray(fl, dtype=np.int32) if fl else empty_arr
+                fa = np.ascontiguousarray(fl, dtype=np.int32) if fl else empty_arr
                 fl_row.append(fl)
                 fa_row.append(fa)
                 rc_row.append(rc)
@@ -969,10 +1038,15 @@ class PreparedStage:
                     fa = flat_arrs[t_i][d]
                     if fa.size:
                         idx_pad[t_i, d, : fa.size] = fa
-        st_danger_max = st_danger.max(axis=1) if nt > 0 else np.zeros(0, dtype=np.float32)
-        st_route_max = st_route.max(axis=1) if nt > 0 else np.zeros(0, dtype=np.float32)
         proj = _RangeProjection(
-            flat_lists, flat_arrs, idx_pad, rc_tuples, st_danger, st_route, st_danger_max, st_route_max
+            flat_lists,
+            flat_arrs,
+            idx_pad,
+            rc_tuples,
+            st_danger,
+            st_route,
+            st_danger.max(axis=1) if nt > 0 else np.zeros(0, dtype=np.float32),
+            st_route.max(axis=1) if nt > 0 else np.zeros(0, dtype=np.float32),
         )
         self._range_cache[shape] = proj
         return proj
@@ -989,9 +1063,9 @@ class PreparedStage:
         return self.tile_is_melee
 
 
-# ------------------------------------------------------------------ Sequential MDP Environment
+# ------------------------------------------------------------------ Real-Time Interactive MDP Environment
 class TacticalDeploymentEnv:
-    """Autoregressive sequential placement MDP with dynamic low-rarity pool swapping."""
+    """Real-time event-driven Arknights MDP (`DEPLOY`, `SKILL`, `RETREAT`, `REDEPLOY`, `WAIT`, `HOLD`)."""
 
     def __init__(
         self,
@@ -1002,7 +1076,12 @@ class TacticalDeploymentEnv:
         default_pool_indices: Sequence[int] | None = None,
         backend: SimBackend = "cpp",
         max_deploy: int | None = None,
-        step_shaping: float = 0.06,
+        max_steps: int = 36,
+        wait_max_sec: float = 8.0,
+        wait_min_sec: float = 2.0,
+        auto_skip_idle_sec: float = 20.0,
+        retreat_min_stay_sec: float = 4.0,
+        step_shaping: float = 0.05,
         complexity_weight: float = 1.0,
         allow_empty_stop: bool = False,
         max_tiles: int | None = None,
@@ -1020,14 +1099,22 @@ class TacticalDeploymentEnv:
         )
         self.backend: SimBackend = backend
         self.max_deploy_cap = max_deploy
+        self.max_steps = max(4, int(max_steps))
+        self.wait_max_sec = float(wait_max_sec)
+        self.wait_min_sec = float(wait_min_sec)
+        self.auto_skip_idle_sec = float(auto_skip_idle_sec)
+        self.retreat_min_stay_sec = float(retreat_min_stay_sec)
         self.step_shaping = float(step_shaping)
         self.complexity_weight = float(complexity_weight)
-        self.allow_empty_stop = allow_empty_stop
+        self.allow_empty_stop = bool(allow_empty_stop)
 
-        # Fixed padded dimensions (can be shared across train & val envs!)
         self.max_tiles = max(max(s.num_tiles for s in self.stages), int(max_tiles or 1))
         self.max_units = max(self.pool_size, len(self.default_pool))
         self.max_enemies = max(max(s.num_enemies for s in self.stages), int(max_enemies or 1))
+
+        # Reusable native C++ sessions (1 per stage_idx in this env clone)
+        self._sessions: dict[int, InteractiveSimSession] = {}
+        self._sess: InteractiveSimSession | None = None
 
         # Active episode state
         self._cur: PreparedStage = self.stages[0]
@@ -1035,21 +1122,52 @@ class TacticalDeploymentEnv:
         self._pool_idx: list[int] = list(self.default_pool)
         self._unit_tile_legal = np.zeros((self.max_units, self.max_tiles), dtype=bool)
         self._max_deploy = 1
-        self._tile_occupied = np.zeros(1, dtype=bool)
-        self._tile_ally_block = np.zeros(1, dtype=np.float32)
-        self._unit_used = np.zeros(1, dtype=bool)
+        self._step_count = 0
+        self._leaks_so_far = 0
+        self._ever_deployed_u: set[int] = set()
+        self._first_hints: dict[int, TilePlacementHint] = {}
+        self._first_order: list[int] = []
+        self._timeline: list[TimelineEvent] = []
+        self._done = False
+        self._obs_dirty = True
+
+        # Scratch numpy buffers filled in-place by C++ `rt_fill_obs`
+        self._meta_dyn = np.zeros(12, dtype=np.float32)
+        self._tile_dyn = np.zeros((self.max_tiles, 11), dtype=np.float32)
+        self._unit_dyn = np.zeros((self.max_units, UNIT_DYN_DIM), dtype=np.float32)
+        self._enemy_dyn = np.zeros((self.max_enemies, 4), dtype=np.float32)
+        self._legal_deploy = np.zeros(self.max_units, dtype=np.uint8)
+        self._legal_skill = np.zeros(self.max_units, dtype=np.uint8)
+        self._legal_retreat = np.zeros(self.max_units, dtype=np.uint8)
+        self._live_enemy_pad = np.zeros(2, dtype=np.float32)
+        self._upcoming_enemy_pad = np.zeros(2, dtype=np.float32)
+        self._ally_cells_pad = np.zeros(2, dtype=np.float32)
         self._dmg_cov_pad = np.zeros(2, dtype=np.float32)
         self._heal_cov_pad = np.zeros(2, dtype=np.float32)
-        self._ally_cells_pad = np.zeros(2, dtype=np.float32)
-        self._dmg_cov = self._dmg_cov_pad[:1]
-        self._heal_cov = self._heal_cov_pad[:1]
-        self._ally_cells = self._ally_cells_pad[:1]
-        self._est_dp = 10.0
-        self._chosen: list[tuple[int, int, int]] = []  # (local_unit_idx, tile_idx, dir_idx)
-        self._done = False
+
+    # Action ID helpers (matches rl_model.py `3 * Nu + 2`)
+    @property
+    def act_skill_offset(self) -> int:
+        return self.max_units
+
+    @property
+    def act_retreat_offset(self) -> int:
+        return 2 * self.max_units
+
+    @property
+    def act_wait_id(self) -> int:
+        return 3 * self.max_units
+
+    @property
+    def act_hold_id(self) -> int:
+        return 3 * self.max_units + 1
+
+    @property
+    def num_primary_actions(self) -> int:
+        return 3 * self.max_units + 2
 
     def clone_shared(self) -> "TacticalDeploymentEnv":
-        """Create a lightweight sibling env sharing immutable `stages` and `catalog` (for batched rollouts)."""
+        """Create a sibling env sharing immutable `stages` & `catalog` (with its own C++ sessions)."""
         return TacticalDeploymentEnv(
             self.stages,
             self.catalog,
@@ -1057,12 +1175,23 @@ class TacticalDeploymentEnv:
             default_pool_indices=self.default_pool,
             backend=self.backend,
             max_deploy=self.max_deploy_cap,
+            max_steps=self.max_steps,
+            wait_max_sec=self.wait_max_sec,
+            wait_min_sec=self.wait_min_sec,
+            auto_skip_idle_sec=self.auto_skip_idle_sec,
+            retreat_min_stay_sec=self.retreat_min_stay_sec,
             step_shaping=self.step_shaping,
             complexity_weight=self.complexity_weight,
             allow_empty_stop=self.allow_empty_stop,
             max_tiles=self.max_tiles,
             max_enemies=self.max_enemies,
         )
+
+    def close(self) -> None:
+        for ss in self._sessions.values():
+            ss.close()
+        self._sessions.clear()
+        self._sess = None
 
     @property
     def current_stage(self) -> PreparedStage:
@@ -1080,6 +1209,61 @@ class TacticalDeploymentEnv:
     def num_active_units(self) -> int:
         return len(self._pool_idx)
 
+    @property
+    def current_time(self) -> float:
+        return self._sess.cur_time if self._sess is not None else 0.0
+
+    @property
+    def current_dp(self) -> float:
+        if self._sess is None:
+            return 0.0
+        if self._obs_dirty:
+            self._refresh_cpp_obs()
+        return self._sess.cur_dp
+
+    def _get_session(self, stage_idx: int) -> InteractiveSimSession:
+        ss = self._sessions.get(stage_idx)
+        if ss is None:
+            ss = self.stages[stage_idx].packed_sim.create_session()
+            self._sessions[stage_idx] = ss
+        return ss
+
+    def _ensure_grid_bufs(self, gs: int) -> None:
+        if self._live_enemy_pad.size != gs + 1:
+            self._live_enemy_pad = np.zeros(gs + 1, dtype=np.float32)
+            self._upcoming_enemy_pad = np.zeros(gs + 1, dtype=np.float32)
+            self._ally_cells_pad = np.zeros(gs + 1, dtype=np.float32)
+            self._dmg_cov_pad = np.zeros(gs + 1, dtype=np.float32)
+            self._heal_cov_pad = np.zeros(gs + 1, dtype=np.float32)
+
+    def _refresh_cpp_obs(self) -> None:
+        assert self._sess is not None
+        cur = self._cur
+        nt = cur.num_tiles
+        nu = len(self._pool_idx)
+        ne = cur.num_enemies
+        self._ensure_grid_bufs(cur.grid_size)
+        if self._tile_dyn.shape[0] < max(1, nt):
+            self._tile_dyn = np.zeros((max(self.max_tiles, nt), 11), dtype=np.float32)
+        self._sess.fill_obs(
+            cur.tile_rows,
+            cur.tile_cols,
+            self.retreat_min_stay_sec,
+            self._meta_dyn,
+            self._tile_dyn[:nt],
+            self._unit_dyn[:nu],
+            self._enemy_dyn[:ne],
+            self._live_enemy_pad,
+            self._upcoming_enemy_pad,
+            self._ally_cells_pad,
+            self._dmg_cov_pad,
+            self._heal_cov_pad,
+            self._legal_deploy[:nu],
+            self._legal_skill[:nu],
+            self._legal_retreat[:nu],
+        )
+        self._obs_dirty = False
+
     def reset(
         self,
         stage_idx: int = 0,
@@ -1095,28 +1279,118 @@ class TacticalDeploymentEnv:
         limit = int(self._cur.stage.character_limit)
         if self.max_deploy_cap is not None:
             limit = min(limit, self.max_deploy_cap)
-        self._max_deploy = max(1, min(limit, nu, nt))
+        self._max_deploy = max(1, min(limit, nu, max(1, nt)))
 
         self._unit_tile_legal = np.zeros((nu, nt), dtype=bool)
         for u_i, c_idx in enumerate(self._pool_idx):
             self._unit_tile_legal[u_i] = self._cur.legal_tiles_for_unit(self.catalog, c_idx)
 
-        self._tile_occupied = np.zeros(nt, dtype=bool)
-        self._tile_ally_block = np.zeros(nt, dtype=np.float32)
-        self._unit_used = np.zeros(nu, dtype=bool)
-        self._dmg_cov_pad = np.zeros(self._cur.grid_size + 1, dtype=np.float32)
-        self._heal_cov_pad = np.zeros(self._cur.grid_size + 1, dtype=np.float32)
-        self._ally_cells_pad = np.zeros(self._cur.grid_size + 1, dtype=np.float32)
-        self._dmg_cov = self._dmg_cov_pad[: self._cur.grid_size]
-        self._heal_cov = self._heal_cov_pad[: self._cur.grid_size]
-        self._ally_cells = self._ally_cells_pad[: self._cur.grid_size]
-        self._est_dp = float(self._cur.stage.initial_cost)
-        self._chosen = []
+        self._sess = self._get_session(self._stage_idx)
+        self._sess.reset([self.catalog.templates[ci] for ci in self._pool_idx])
+
+        self._step_count = 0
+        self._leaks_so_far = 0
+        self._ever_deployed_u = set()
+        self._first_hints = {}
+        self._first_order = []
+        self._timeline = []
         self._done = False
+        self._obs_dirty = True
+
+        # Skip initial dead time if NO operator is affordable at t=0 (unless allow_empty_stop)
+        if not self.allow_empty_stop and nu > 0:
+            min_cost = min(self.catalog.templates[ci].cost for ci in self._pool_idx)
+            if self._sess.cur_dp + 1e-4 < min_cost:
+                d = self._sess.advance(
+                    max_wait_sec=25.0, min_wait_sec=0.0, wake_on_events=True, auto_skip_idle_sec=25.0
+                )
+                self._leaks_so_far += int(d.delta_leaks)
+                if self._sess.done:
+                    self._done = True
+                self._obs_dirty = True
+
         return self.observe()
 
+    def observe(self) -> dict[str, torch.Tensor]:
+        if self._obs_dirty:
+            self._refresh_cpp_obs()
+        cur = self._cur
+        nt = cur.num_tiles
+        nu = len(self._pool_idx)
+        ne = cur.num_enemies
+
+        tiles = np.zeros((self.max_tiles, TILE_DIM), dtype=np.float32)
+        tile_valid = np.zeros((self.max_tiles,), dtype=bool)
+        if nt > 0:
+            tiles[:nt, :13] = cur.tile_static_feats
+            tiles[:nt, 13:24] = self._tile_dyn[:nt]
+            tile_valid[:nt] = True
+
+        units = np.zeros((self.max_units, UNIT_DIM), dtype=np.float32)
+        unit_valid = np.zeros((self.max_units,), dtype=bool)
+        if nu > 0:
+            idx_arr = np.asarray(self._pool_idx, dtype=np.int32)
+            units[:nu, :UNIT_STATIC_DIM] = self.catalog.static_feats[idx_arr]
+            units[:nu, UNIT_STATIC_DIM:UNIT_DIM] = self._unit_dyn[:nu]
+            unit_valid[:nu] = True
+
+        enemies = np.zeros((self.max_enemies, ENEMY_DIM), dtype=np.float32)
+        enemy_valid = np.zeros((self.max_enemies,), dtype=bool)
+        enemies[:ne, :12] = cur.enemy_static_feats
+        enemies[:ne, 12:16] = self._enemy_dyn[:ne]
+        enemy_valid[:ne] = cur.enemy_valid
+
+        free_tiles = (self._tile_dyn[:nt, 0] < 0.5) if nt > 0 else np.zeros(0, dtype=bool)
+        dep_ok_u = self._legal_deploy[:nu].astype(bool)
+        if self.max_deploy_cap is not None and nu > 0:
+            active_now = int((self._unit_dyn[:nu, 1] > 0.5).sum())
+            if active_now >= self.max_deploy_cap:
+                dep_ok_u = np.zeros(nu, dtype=bool)
+
+        tile_action_mask = np.zeros((self.max_units, self.max_tiles), dtype=bool)
+        if nu > 0 and nt > 0:
+            tile_action_mask[:nu, :nt] = self._unit_tile_legal & free_tiles[None, :] & dep_ok_u[:, None]
+
+        action_mask = np.zeros((self.num_primary_actions,), dtype=bool)
+        if nu > 0:
+            action_mask[:nu] = tile_action_mask[:nu].any(axis=1)
+            action_mask[self.act_skill_offset : self.act_skill_offset + nu] = self._legal_skill[:nu].astype(bool)
+            action_mask[self.act_retreat_offset : self.act_retreat_offset + nu] = self._legal_retreat[:nu].astype(bool)
+
+        action_mask[self.act_wait_id] = True
+        can_hold = self.allow_empty_stop or len(self._ever_deployed_u) > 0
+        action_mask[self.act_hold_id] = can_hold
+
+        dmg_cov_frac = float((cur.threat_flat * (self._dmg_cov_pad[: cur.grid_size] > 0.0)).sum()) / cur.total_threat
+        ally_cnt = float(self._ally_cells_pad[: cur.grid_size].sum())
+        heal_cov_frac = (
+            float((self._ally_cells_pad[: cur.grid_size] * (self._heal_cov_pad[: cur.grid_size] > 0.0)).sum())
+            / max(1.0, ally_cnt)
+        )
+        meta = np.zeros((META_DIM,), dtype=np.float32)
+        meta[:12] = cur.stage_meta_static
+        meta[12:24] = self._meta_dyn
+        meta[24] = dmg_cov_frac
+        meta[25] = heal_cov_frac
+        meta[26] = len(self._ever_deployed_u) / max(1.0, float(self._max_deploy))
+        meta[27] = self._step_count / max(1.0, float(self.max_steps))
+
+        return {
+            "meta": torch.from_numpy(meta),
+            "tiles": torch.from_numpy(tiles),
+            "tile_valid": torch.from_numpy(tile_valid),
+            "units": torch.from_numpy(units),
+            "unit_valid": torch.from_numpy(unit_valid),
+            "enemies": torch.from_numpy(enemies),
+            "enemy_valid": torch.from_numpy(enemy_valid),
+            "action_mask": torch.from_numpy(action_mask),
+            "tile_action_mask": torch.from_numpy(tile_action_mask),
+        }
+
     def tile_pair_features(self, u_idx: int) -> torch.Tensor:
-        """Vectorized exact best-direction `(max_tiles, 6)` coverage features for unit `u_idx`."""
+        """Vectorized exact best-direction `(max_tiles, 8)` static + LIVE coverage features for `u_idx`."""
+        if self._obs_dirty:
+            self._refresh_cpp_obs()
         cur = self._cur
         out = np.zeros((self.max_tiles, PAIR_TILE_FEAT_DIM), dtype=np.float32)
         if not (0 <= u_idx < len(self._pool_idx)):
@@ -1124,9 +1398,10 @@ class TacticalDeploymentEnv:
         cat_idx = self._pool_idx[u_idx]
         is_heal = bool(self.catalog.is_healer[cat_idx])
         proj = cur.get_range_proj(self.catalog.base_shapes[cat_idx])
-        legal_free = self._unit_tile_legal[u_idx] & (~self._tile_occupied)
-
         nt = cur.num_tiles
+        free_tiles = self._tile_dyn[:nt, 0] < 0.5
+        legal_free = self._unit_tile_legal[u_idx] & free_tiles
+
         out[:nt, 4] = cur.tile_exposure
         out[:nt, 5] = cur.tile_ground_route
 
@@ -1147,10 +1422,14 @@ class TacticalDeploymentEnv:
             else:
                 unc_buf = cur.threat_pad * np.maximum(0.0, 1.0 - 0.5 * self._dmg_cov_pad)
                 out[lf_idx, 1] = unc_buf[sub_idx].sum(axis=2).max(axis=1) * (1.0 / cur.total_threat)
+                out[lf_idx, 6] = self._live_enemy_pad[sub_idx].sum(axis=2).max(axis=1)
+                out[lf_idx, 7] = self._upcoming_enemy_pad[sub_idx].sum(axis=2).max(axis=1)
         return torch.from_numpy(out)
 
     def dir_features(self, u_idx: int, t_idx: int) -> torch.Tensor:
-        """Vectorized exact 4-direction tactical coverage features `(4, 4)` for `(unit, tile)`."""
+        """Vectorized exact 4-direction `(4, 6)` static + LIVE tactical coverage for `(unit, tile)`."""
+        if self._obs_dirty:
+            self._refresh_cpp_obs()
         cur = self._cur
         out = np.zeros((NUM_DIRS, DIR_FEAT_DIM), dtype=np.float32)
         if not (0 <= u_idx < len(self._pool_idx) and 0 <= t_idx < cur.num_tiles):
@@ -1171,181 +1450,152 @@ class TacticalDeploymentEnv:
                 unc_buf = cur.threat_pad * np.maximum(0.0, 1.0 - 0.5 * self._dmg_cov_pad)
                 out[:, 1] = unc_buf[sub_idx].sum(axis=1) * (1.0 / cur.total_threat)
                 out[:, 3] = np.minimum(1.0, ally_cnt * 0.25)
+                out[:, 4] = self._live_enemy_pad[sub_idx].sum(axis=1)
+                out[:, 5] = self._upcoming_enemy_pad[sub_idx].sum(axis=1)
         return torch.from_numpy(out)
 
-    def observe(self) -> dict[str, torch.Tensor]:
+    def _delta_reward(self, delta_kills: int, delta_leaks: int, delta_deaths: int, delta_dmg: float) -> float:
+        tot = max(1, self._cur.packed_sim._num_spawns)
+        r = 0.80 * (float(delta_kills) / tot) + 0.35 * float(delta_dmg)
+        if delta_leaks > 0:
+            if self._leaks_so_far == 0:
+                r -= 1.50 + 0.70 * float(delta_leaks - 1)
+            else:
+                r -= 0.70 * float(delta_leaks)
+            self._leaks_so_far += int(delta_leaks)
+        if delta_deaths > 0:
+            r -= 1.80 * float(delta_deaths)
+        return float(r)
+
+    def _make_hint(self, u_idx: int, t_idx: int, d_idx: int) -> TilePlacementHint:
         cur = self._cur
-        nt = cur.num_tiles
-        nu = len(self._pool_idx)
-        ne = cur.num_enemies
+        cell = cur.tiles[t_idx]
+        cat_idx = self._pool_idx[u_idx]
+        lo = self.catalog.loadouts[cat_idx]
+        bp = cur.get_range_proj(self.catalog.base_shapes[cat_idx])
+        sp = cur.get_range_proj(self.catalog.skill_shapes[cat_idx])
+        return TilePlacementHint(
+            row=cell.row,
+            col=cell.col,
+            direction=d_idx,
+            loadout=lo,
+            role_tag=self.catalog.roles[cat_idx],
+            reason="rl-transformer-v3",
+            base_range_cells=bp.rc_tuples[t_idx][d_idx],
+            skill_range_cells=sp.rc_tuples[t_idx][d_idx],
+        )
 
-        tiles = np.zeros((self.max_tiles, TILE_DIM), dtype=np.float32)
-        tile_valid = np.zeros((self.max_tiles,), dtype=bool)
-        if nt > 0:
-            tiles[:nt] = cur.base_tile_feats
-            tiles[:nt, 13] = self._tile_occupied.astype(np.float32)
-            tiles[:nt, 14] = np.clip(self._dmg_cov[cur.tile_flat_idx] / 3.0, 0.0, 1.0)
-            tiles[:nt, 15] = np.clip(self._heal_cov[cur.tile_flat_idx] / 2.0, 0.0, 1.0)
-            tiles[:nt, 16] = self._tile_ally_block
-            tile_valid[:nt] = True
-
-        units = np.zeros((self.max_units, UNIT_DIM), dtype=np.float32)
-        unit_valid = np.zeros((self.max_units,), dtype=bool)
-        if nu > 0:
-            idx_arr = np.asarray(self._pool_idx, dtype=np.int32)
-            units[:nu] = self.catalog.base_feats[idx_arr]
-            # Dynamic DP affordability ratio (col 23)
-            units[:nu, 23] = np.clip((self._est_dp - self.catalog.costs[idx_arr]) * 0.05, -1.0, 1.0)
-            for u_i, t_i, d_i in self._chosen:
-                cell = cur.tiles[t_i]
-                units[u_i, 24] = 1.0
-                units[u_i, 25] = cell.row / max(1.0, cur.rows - 1.0)
-                units[u_i, 26] = cell.col / max(1.0, cur.cols - 1.0)
-                units[u_i, 27] = d_i / 3.0
-            unit_valid[:nu] = True
-
-        enemies = np.zeros((self.max_enemies, ENEMY_DIM), dtype=np.float32)
-        enemy_valid = np.zeros((self.max_enemies,), dtype=bool)
-        enemies[:ne] = cur.enemy_feats
-        enemy_valid[:ne] = cur.enemy_valid
-
-        tile_action_mask = np.zeros((self.max_units, self.max_tiles), dtype=bool)
-        free_tiles = ~self._tile_occupied
-        tile_action_mask[:nu, :nt] = self._unit_tile_legal & free_tiles[None, :] & (~self._unit_used[:, None])
-
-        unit_action_mask = np.zeros((self.max_units + 1,), dtype=bool)
-        unit_action_mask[:nu] = tile_action_mask[:nu].any(axis=1)
-        can_stop = self.allow_empty_stop or len(self._chosen) > 0 or not bool(unit_action_mask[:nu].any())
-        unit_action_mask[self.max_units] = can_stop
-
-        cov_frac = float((cur.threat_flat * (self._dmg_cov > 0.0)).sum()) / cur.total_threat
-        n_dep = len(self._chosen)
-        healed_allies = float((self._ally_cells * (self._heal_cov > 0.0)).sum()) / max(1.0, float(n_dep))
-        meta = np.zeros((META_DIM,), dtype=np.float32)
-        meta[:12] = cur.stage_meta_static
-        meta[12] = n_dep / max(1.0, float(self._max_deploy))
-        meta[13] = cov_frac
-        meta[14] = healed_allies
-        meta[15] = float(np.clip(self._est_dp / 40.0, 0.0, 2.0))
-
-        return {
-            "meta": torch.from_numpy(meta),
-            "tiles": torch.from_numpy(tiles),
-            "tile_valid": torch.from_numpy(tile_valid),
-            "units": torch.from_numpy(units),
-            "unit_valid": torch.from_numpy(unit_valid),
-            "enemies": torch.from_numpy(enemies),
-            "enemy_valid": torch.from_numpy(enemy_valid),
-            "unit_action_mask": torch.from_numpy(unit_action_mask),
-            "tile_action_mask": torch.from_numpy(tile_action_mask),
-        }
-
-    def build_hints(self) -> tuple[TilePlacementHint, ...]:
-        cur = self._cur
-        hints: list[TilePlacementHint] = []
-        for u_i, t_i, d_i in self._chosen:
-            cell = cur.tiles[t_i]
-            cat_idx = self._pool_idx[u_i]
-            lo = self.catalog.loadouts[cat_idx]
-            bp = cur.get_range_proj(self.catalog.base_shapes[cat_idx])
-            sp = cur.get_range_proj(self.catalog.skill_shapes[cat_idx])
-            hints.append(
-                TilePlacementHint(
-                    row=cell.row,
-                    col=cell.col,
-                    direction=d_i,
-                    loadout=lo,
-                    role_tag=self.catalog.roles[cat_idx],
-                    reason="rl-transformer",
-                    base_range_cells=bp.rc_tuples[t_i][d_i],
-                    skill_range_cells=sp.rc_tuples[t_i][d_i],
-                )
-            )
-        return tuple(hints)
-
-    def _squad_static_complexity(self) -> tuple[float, float, int, float]:
-        n = len(self._chosen)
-        if n == 0:
-            return 0.0, 1.0, 0, 0.0
-        tpls = [self.catalog.templates[self._pool_idx[u_i]] for u_i, _, _ in self._chosen]
-        total_dp = sum(t.cost for t in tpls)
+    def _squad_static_complexity(self) -> tuple[float, int, float]:
+        if not self._ever_deployed_u:
+            return 1.0, 0, 0.0
+        tpls = [self.catalog.templates[self._pool_idx[u]] for u in self._ever_deployed_u]
+        n = len(tpls)
         auto_ratio = sum(1.0 for t in tpls if t.skill_trigger == TRIGGER_AUTO_OR_PASSIVE) / n
         fast_cnt = sum(1 for t in tpls if t.is_fast_redeploy == 1)
         avg_rar = sum(t.rarity for t in tpls) / n
-        return total_dp, auto_ratio, fast_cnt, avg_rar
+        return auto_ratio, fast_cnt, avg_rar
+
+    def _build_cpp_outcome(self) -> EpisodeOutcome:
+        assert self._sess is not None
+        res: FastSimOutcome = self._sess.get_result()
+        n_uniq = res.unique_deployed_count
+        auto_ratio, fast_cnt, avg_rar = self._squad_static_complexity()
+        cplx = compute_complexity_score(
+            num_deployed=n_uniq,
+            max_deploy=self._max_deploy,
+            manual_skill_casts=res.manual_skill_casts,
+            fast_redeploy_count=fast_cnt,
+            min_ally_hp_ratio=res.min_ally_hp_ratio,
+            retreat_count=res.retreat_count,
+            redeploy_count=res.redeploy_count,
+        )
+        total_rew = compute_rl_reward(
+            cleared=res.cleared,
+            stars=res.stars,
+            enemies_killed=res.enemies_killed,
+            total_enemies=res.total_enemies,
+            leaked_count=res.leaked_count,
+            max_life_points=res.max_life_points,
+            ally_deaths=res.ally_deaths,
+            damage_ratio=res.damage_ratio,
+            num_deployed=n_uniq,
+            max_deploy=self._max_deploy,
+            manual_skill_casts=res.manual_skill_casts,
+            auto_unit_ratio=auto_ratio,
+            fast_redeploy_count=fast_cnt,
+            avg_rarity=avg_rar,
+            min_ally_hp_ratio=res.min_ally_hp_ratio,
+            duration_sec=res.duration_sec,
+            last_spawn_time=self._cur.packed_sim.last_spawn_time,
+            retreat_count=res.retreat_count,
+            redeploy_count=res.redeploy_count,
+            save_retreat_count=res.save_retreat_count,
+            complexity_weight=self.complexity_weight,
+        )
+        hints = tuple(self._first_hints[u] for u in self._first_order)
+        return EpisodeOutcome(
+            stage_code=self._cur.stage.code,
+            backend="cpp",
+            cleared=res.cleared,
+            stars=res.stars,
+            life_points_left=res.life_points_left,
+            max_life_points=res.max_life_points,
+            enemies_killed=res.enemies_killed,
+            total_enemies=res.total_enemies,
+            leaked_count=res.leaked_count,
+            ally_deaths=res.ally_deaths,
+            duration_sec=res.duration_sec,
+            damage_ratio=res.damage_ratio,
+            num_deployed=n_uniq,
+            total_deploys=res.deployed_count,
+            retreat_count=res.retreat_count,
+            redeploy_count=res.redeploy_count,
+            save_retreat_count=res.save_retreat_count,
+            total_dp_cost=res.total_dp_spent,
+            manual_skill_casts=res.manual_skill_casts,
+            auto_unit_ratio=auto_ratio,
+            fast_redeploy_count=fast_cnt,
+            avg_rarity=avg_rar,
+            min_ally_hp_ratio=res.min_ally_hp_ratio,
+            peak_dp_wait_sec=res.peak_dp_wait_sec,
+            decision_steps=self._step_count,
+            complexity_score=cplx,
+            reward=total_rew,
+            placements=hints,
+            timeline=tuple(self._timeline),
+        )
 
     def evaluate_current(self, backend: SimBackend | None = None) -> EpisodeOutcome:
-        cur = self._cur
+        """Return current C++ outcome or replay the exact interactive timeline in Python `battle_sim`."""
         be = backend or self.backend
-        hints = self.build_hints()
-        n_dep = len(self._chosen)
-        total_dp_cost, auto_ratio, fast_cnt, avg_rarity = self._squad_static_complexity()
-
         if be == "cpp":
-            packed = []
-            for u_i, t_i, d_i in self._chosen:
-                cat_idx = self._pool_idx[u_i]
-                cell = cur.tiles[t_i]
-                tpl = self.catalog.templates[cat_idx]
-                b_shape = self.catalog.base_shapes[cat_idx]
-                s_shape = self.catalog.skill_shapes[cat_idx]
-                bf = cur.get_range_proj(b_shape).flat_lists[t_i][d_i]
-                sf = bf if s_shape == b_shape else cur.get_range_proj(s_shape).flat_lists[t_i][d_i]
-                packed.append((cell.row, cell.col, tpl, bf, sf))
+            assert self._sess is not None
+            if not self._sess.done:
+                self._sess.run_to_end()
+                self._done = True
+            return self._build_cpp_outcome()
 
-            res: FastSimOutcome = cur.packed_sim.run_packed(packed)
-            cplx = compute_complexity_score(
-                num_deployed=n_dep,
-                max_deploy=self._max_deploy,
-                manual_skill_casts=res.manual_skill_casts,
-                fast_redeploy_count=fast_cnt,
-                min_ally_hp_ratio=res.min_ally_hp_ratio,
-            )
-            rew = compute_rl_reward(
-                cleared=res.cleared,
-                stars=res.stars,
-                enemies_killed=res.enemies_killed,
-                total_enemies=res.total_enemies,
-                leaked_count=res.leaked_count,
-                max_life_points=res.max_life_points,
-                ally_deaths=res.ally_deaths,
-                damage_ratio=res.damage_ratio,
-                num_deployed=n_dep,
-                max_deploy=self._max_deploy,
-                manual_skill_casts=res.manual_skill_casts,
-                auto_unit_ratio=auto_ratio,
-                fast_redeploy_count=fast_cnt,
-                avg_rarity=avg_rarity,
-                min_ally_hp_ratio=res.min_ally_hp_ratio,
-                duration_sec=res.duration_sec,
-                last_spawn_time=cur.packed_sim.last_spawn_time,
-                complexity_weight=self.complexity_weight,
-            )
-            return EpisodeOutcome(
-                stage_code=cur.stage.code,
-                backend="cpp",
-                cleared=res.cleared,
-                stars=res.stars,
-                life_points_left=res.life_points_left,
-                max_life_points=res.max_life_points,
-                enemies_killed=res.enemies_killed,
-                total_enemies=res.total_enemies,
-                leaked_count=res.leaked_count,
-                ally_deaths=res.ally_deaths,
-                duration_sec=res.duration_sec,
-                damage_ratio=res.damage_ratio,
-                num_deployed=n_dep,
-                total_dp_cost=total_dp_cost,
-                manual_skill_casts=res.manual_skill_casts,
-                auto_unit_ratio=auto_ratio,
-                fast_redeploy_count=fast_cnt,
-                avg_rarity=avg_rarity,
-                min_ally_hp_ratio=res.min_ally_hp_ratio,
-                peak_dp_wait_sec=res.peak_dp_wait_sec,
-                complexity_score=cplx,
-                reward=rew,
-                placements=hints,
-            )
+        cur = self._cur
+        hints = tuple(self._first_hints[u] for u in self._first_order)
+        u_to_uid = {u: idx for idx, u in enumerate(self._first_order)}
+        scripted: list[dict[str, Any]] = []
+        manual_casts = 0
+        redep_cnt = 0
+        for ev in self._timeline:
+            if ev.kind == "HOLD":
+                continue
+            uid = u_to_uid.get(ev.pool_u_idx, -1)
+            if uid < 0:
+                continue
+            if ev.kind in ("DEPLOY", "REDEPLOY"):
+                if ev.kind == "REDEPLOY":
+                    redep_cnt += 1
+                scripted.append({"time_sec": ev.time_sec, "kind": "DEPLOY", "uid": uid, "hint": ev.hint})
+            elif ev.kind == "RETREAT":
+                scripted.append({"time_sec": ev.time_sec, "kind": "RETREAT", "uid": uid})
+            elif ev.kind == "SKILL":
+                manual_casts += 1
+                scripted.append({"time_sec": ev.time_sec, "kind": "SKILL", "uid": uid})
 
         py_res: BattleSimResult = simulate_stage_battle(
             cur.stage,
@@ -1353,29 +1603,27 @@ class TacticalDeploymentEnv:
             level_json=cur.level_json,
             roster=cur.roster,
             respect_input_order=True,
+            scripted_events=scripted,
             dt=cur.packed_sim.dt,
             snapshot_interval=1e9,
             _schedule=cur.schedule,
             _danger_map=cur.danger_map,
             _enemy_threat_cache=cur.enemy_threat_cache,
         )
-        # Estimate manual skill casts over battle duration for Python backend reporting
-        est_casts = 0
-        for u_i, _, _ in self._chosen:
-            tpl = self.catalog.templates[self._pool_idx[u_i]]
-            if tpl.skill_trigger == TRIGGER_MANUAL_INFINITE:
-                est_casts += 1
-            elif tpl.skill_trigger == TRIGGER_MANUAL_TIMED and tpl.sp_cost > 0:
-                cyc_len = max(5.0, tpl.sp_cost + tpl.skill_duration)
-                est_casts += max(1, int(py_res.duration_sec // cyc_len))
+        n_uniq = len(hints)
+        auto_ratio, fast_cnt, avg_rar = self._squad_static_complexity()
         kill_ratio = py_res.enemies_killed / max(1, py_res.total_enemies)
-        est_min_hp = 0.0 if (py_res.ally_deaths > 0 or n_dep == 0) else 0.65
+        est_min_hp = 0.0 if (py_res.ally_deaths > 0 or n_uniq == 0) else 0.65
+        ret_cnt = int(py_res.retreats)
+        save_ret = sum(1 for ev in self._timeline if ev.kind == "RETREAT" and "SAVE" in ev.note)
         cplx = compute_complexity_score(
-            num_deployed=n_dep,
+            num_deployed=n_uniq,
             max_deploy=self._max_deploy,
-            manual_skill_casts=est_casts,
+            manual_skill_casts=manual_casts,
             fast_redeploy_count=fast_cnt,
             min_ally_hp_ratio=est_min_hp,
+            retreat_count=ret_cnt,
+            redeploy_count=redep_cnt,
         )
         rew = compute_rl_reward(
             cleared=py_res.cleared,
@@ -1386,15 +1634,18 @@ class TacticalDeploymentEnv:
             max_life_points=py_res.max_life_points,
             ally_deaths=py_res.ally_deaths,
             damage_ratio=kill_ratio,
-            num_deployed=n_dep,
+            num_deployed=n_uniq,
             max_deploy=self._max_deploy,
-            manual_skill_casts=est_casts,
+            manual_skill_casts=manual_casts,
             auto_unit_ratio=auto_ratio,
             fast_redeploy_count=fast_cnt,
-            avg_rarity=avg_rarity,
+            avg_rarity=avg_rar,
             min_ally_hp_ratio=est_min_hp,
             duration_sec=py_res.duration_sec,
             last_spawn_time=cur.packed_sim.last_spawn_time,
+            retreat_count=ret_cnt,
+            redeploy_count=redep_cnt,
+            save_retreat_count=save_ret,
             complexity_weight=self.complexity_weight,
         )
         return EpisodeOutcome(
@@ -1410,90 +1661,200 @@ class TacticalDeploymentEnv:
             ally_deaths=py_res.ally_deaths,
             duration_sec=py_res.duration_sec,
             damage_ratio=kill_ratio,
-            num_deployed=n_dep,
-            total_dp_cost=total_dp_cost,
-            manual_skill_casts=est_casts,
+            num_deployed=n_uniq,
+            total_deploys=n_uniq + redep_cnt,
+            retreat_count=ret_cnt,
+            redeploy_count=redep_cnt,
+            save_retreat_count=save_ret,
+            total_dp_cost=float(sum(h.loadout.operator.cost for h in hints)),
+            manual_skill_casts=manual_casts,
             auto_unit_ratio=auto_ratio,
             fast_redeploy_count=fast_cnt,
-            avg_rarity=avg_rarity,
+            avg_rarity=avg_rar,
             min_ally_hp_ratio=est_min_hp,
             peak_dp_wait_sec=float(py_res.peak_dp_wait_sec),
+            decision_steps=self._step_count,
             complexity_score=cplx,
             reward=rew,
             placements=hints,
+            timeline=tuple(self._timeline),
         )
+
+    def _unit_label(self, u_idx: int) -> str:
+        lo = self.catalog.loadouts[self._pool_idx[u_idx]]
+        op = lo.operator
+        sk = lo.skill
+        trig = "S0" if sk is None else ("INF" if sk.is_infinite else str(sk.skill_type or "MAN")[:4])
+        return f"{op.appellation or op.name} ({op.rarity}★ S{lo.skill_slot}/{trig})"
 
     def step(
-        self, u_idx: int, t_idx: int, d_idx: int
+        self, act_id: int, t_idx: int = 0, d_idx: int = 0
     ) -> tuple[dict[str, torch.Tensor], float, bool, EpisodeOutcome | None]:
+        """Execute one live interactive action `(act_id, t_idx, d_idx)` in C++17 `SimSession`."""
         if self._done:
             raise RuntimeError("Episode already ended; call reset().")
+        assert self._sess is not None
+        if self._obs_dirty:
+            self._refresh_cpp_obs()
+
         cur = self._cur
         nu = len(self._pool_idx)
-        if u_idx == self.max_units:
+        step_r = 0.0
+        self._step_count += 1
+
+        if act_id == self.act_hold_id:
+            self._timeline.append(TimelineEvent(self._sess.cur_time, "HOLD", -1, "AFK Hold"))
+            d = self._sess.run_to_end()
+            step_r += self._delta_reward(d.delta_kills, d.delta_leaks, d.delta_deaths, d.delta_damage_ratio)
             self._done = True
-            outcome = self.evaluate_current()
-            return self.observe(), outcome.reward, True, outcome
+            self._obs_dirty = True
 
-        if not (0 <= u_idx < nu) or self._unit_used[u_idx]:
-            raise ValueError(f"Illegal unit index: {u_idx}")
-        if not (0 <= t_idx < cur.num_tiles) or self._tile_occupied[t_idx] or not self._unit_tile_legal[u_idx, t_idx]:
-            raise ValueError(f"Illegal tile index {t_idx} for unit {u_idx}")
-        d_idx = int(d_idx) % NUM_DIRS
+        elif act_id == self.act_wait_id:
+            d = self._sess.advance(
+                max_wait_sec=self.wait_max_sec,
+                min_wait_sec=self.wait_min_sec,
+                wake_on_events=True,
+                auto_skip_idle_sec=self.auto_skip_idle_sec,
+            )
+            step_r += self._delta_reward(d.delta_kills, d.delta_leaks, d.delta_deaths, d.delta_damage_ratio)
+            if self._sess.done:
+                self._done = True
+            self._obs_dirty = True
 
-        cat_idx = self._pool_idx[u_idx]
-        tpl = self.catalog.templates[cat_idx]
-        is_heal = bool(self.catalog.is_healer[cat_idx])
-        fa = cur.get_range_proj(self.catalog.base_shapes[cat_idx]).flat_arrs[t_idx][d_idx]
+        elif 0 <= act_id < nu:
+            u_idx = int(act_id)
+            if not (0 <= t_idx < cur.num_tiles) or not self._unit_tile_legal[u_idx, t_idx]:
+                raise ValueError(f"Illegal deploy tile {t_idx} for unit {u_idx}")
+            d_idx = int(d_idx) % NUM_DIRS
+            cat_idx = self._pool_idx[u_idx]
+            cell = cur.tiles[t_idx]
+            bp = cur.get_range_proj(self.catalog.base_shapes[cat_idx])
+            sp = cur.get_range_proj(self.catalog.skill_shapes[cat_idx])
+            b_arr = bp.flat_arrs[t_idx][d_idx]
+            s_arr = sp.flat_arrs[t_idx][d_idx]
+            is_first = u_idx not in self._ever_deployed_u
 
-        shaping = 0.0
-        if self.step_shaping > 0.0 and fa.size:
-            if is_heal:
-                newly_healed = float((self._ally_cells[fa] * (self._heal_cov[fa] < 0.5)).sum())
-                shaping = self.step_shaping * 0.30 * min(1.0, newly_healed / 2.0)
-            else:
-                new_cov_arr = self._dmg_cov[fa] + 1.0
-                delta = float(
-                    (cur.threat_flat[fa] * (np.minimum(1.0, new_cov_arr) - np.minimum(1.0, self._dmg_cov[fa]))).sum()
+            # Gentle initial-deploy-only coverage shaping (never reward redeploy farming!)
+            if is_first and self.step_shaping > 0.0 and b_arr.size:
+                if bool(self.catalog.is_healer[cat_idx]):
+                    newly_h = float((self._ally_cells_pad[b_arr] * (self._heal_cov_pad[b_arr] < 0.5)).sum())
+                    step_r += self.step_shaping * 0.35 * min(1.0, newly_h / 2.0)
+                else:
+                    old_c = self._dmg_cov_pad[b_arr]
+                    delta_c = float((cur.threat_flat[b_arr] * (np.minimum(1.0, old_c + 1.0) - np.minimum(1.0, old_c))).sum())
+                    step_r += self.step_shaping * (delta_c / cur.total_threat)
+
+            ok = self._sess.deploy(u_idx, t_idx, cell.row, cell.col, d_idx, b_arr, s_arr)
+            if not ok:
+                raise ValueError(f"C++ rt_deploy rejected unit={u_idx} tile={t_idx} dp={self._sess.cur_dp:.1f}")
+
+            hint = self._make_hint(u_idx, t_idx, d_idx)
+            if is_first:
+                self._ever_deployed_u.add(u_idx)
+                self._first_hints[u_idx] = hint
+                self._first_order.append(u_idx)
+            self._timeline.append(
+                TimelineEvent(
+                    time_sec=self._sess.cur_time,
+                    kind="DEPLOY" if is_first else "REDEPLOY",
+                    pool_u_idx=u_idx,
+                    label=self._unit_label(u_idx),
+                    row=cell.row,
+                    col=cell.col,
+                    direction=d_idx,
+                    note=f"DP left {self._sess.cur_dp:.0f}",
+                    hint=hint,
                 )
-                shaping = self.step_shaping * (delta / cur.total_threat)
+            )
+            self._obs_dirty = True
 
-        self._unit_used[u_idx] = True
-        self._tile_occupied[t_idx] = True
-        self._tile_ally_block[t_idx] = min(1.0, float(tpl.block_cnt) / 4.0)
-        self._chosen.append((u_idx, t_idx, d_idx))
-        self._ally_cells[cur.tile_flat_idx[t_idx]] = 1.0
-        if fa.size:
-            if is_heal:
-                self._heal_cov[fa] += 1.0
-            else:
-                self._dmg_cov[fa] += 1.0
+        elif self.act_skill_offset <= act_id < self.act_skill_offset + nu:
+            u_idx = int(act_id - self.act_skill_offset)
+            tpl = self.catalog.templates[self._pool_idx[u_idx]]
+            e_in = float(self._unit_dyn[u_idx, 12])
+            inj_in = float(self._unit_dyn[u_idx, 14])
+            ok = self._sess.activate_skill(u_idx)
+            if not ok:
+                raise ValueError(f"C++ rt_activate_skill rejected unit={u_idx}")
+            # Mild complexity cost (tiny extra nudge against wasting non-DP timed skills on empty range)
+            if tpl.skill_trigger == TRIGGER_MANUAL_TIMED:
+                step_r -= 0.015 * max(0.0, self.complexity_weight)
+                if tpl.skill_dp_gain <= 0.0:
+                    if (tpl.skill_is_heal != 0 and inj_in <= 0.01) or (tpl.skill_is_heal == 0 and e_in <= 0.01):
+                        step_r -= 0.03
+            self._timeline.append(
+                TimelineEvent(
+                    time_sec=self._sess.cur_time,
+                    kind="SKILL",
+                    pool_u_idx=u_idx,
+                    label=self._unit_label(u_idx),
+                    note=f"e_in={e_in*4:.0f}",
+                )
+            )
+            self._obs_dirty = True
 
-        # Update estimated DP budget for the next deployment step
-        dp_regen = 9.0 / max(0.25, float(cur.stage.cost_increase_time))
-        self._est_dp = min(
-            float(cur.stage.max_cost),
-            max(0.0, self._est_dp - tpl.cost) + dp_regen + 0.5 * tpl.skill_dp_gain,
-        )
+        elif self.act_retreat_offset <= act_id < self.act_retreat_offset + nu:
+            u_idx = int(act_id - self.act_retreat_offset)
+            hpr_before = float(self._unit_dyn[u_idx, 6])
+            ret_code = self._sess.retreat(u_idx)
+            if ret_code == 0:
+                raise ValueError(f"C++ rt_retreat rejected unit={u_idx}")
+            is_save = ret_code == 2
+            if not is_save:
+                step_r -= 0.04  # discourage pointless deploy-retreat churn
+            self._timeline.append(
+                TimelineEvent(
+                    time_sec=self._sess.cur_time,
+                    kind="RETREAT",
+                    pool_u_idx=u_idx,
+                    label=self._unit_label(u_idx),
+                    note=f"HP {hpr_before*100:.0f}%{' [SAVE]' if is_save else ''}",
+                )
+            )
+            self._obs_dirty = True
 
-        reached_cap = len(self._chosen) >= self._max_deploy
-        next_obs = self.observe()
-        any_unit_left = bool(next_obs["unit_action_mask"][:nu].any().item())
-        if reached_cap or not any_unit_left:
+        else:
+            raise ValueError(f"Illegal primary action id: {act_id}")
+
+        # Cap maximum interactive steps per episode by auto-finishing hands-free
+        if not self._done and self._step_count >= self.max_steps:
+            d = self._sess.run_to_end()
+            step_r += self._delta_reward(d.delta_kills, d.delta_leaks, d.delta_deaths, d.delta_damage_ratio)
             self._done = True
-            outcome = self.evaluate_current()
-            return next_obs, shaping + outcome.reward, True, outcome
+            self._obs_dirty = True
 
-        return next_obs, shaping, False, None
+        if self._done:
+            outcome = self._build_cpp_outcome()
+            auto_ratio, fast_cnt, avg_rar = self._squad_static_complexity()
+            step_r += compute_terminal_star_bonus(
+                cleared=outcome.cleared,
+                stars=outcome.stars,
+                num_deployed=outcome.num_deployed,
+                max_deploy=self._max_deploy,
+                manual_skill_casts=outcome.manual_skill_casts,
+                auto_unit_ratio=auto_ratio,
+                fast_redeploy_count=fast_cnt,
+                retreat_count=outcome.retreat_count,
+                redeploy_count=outcome.redeploy_count,
+                avg_rarity=avg_rar,
+                min_ally_hp_ratio=outcome.min_ally_hp_ratio,
+                duration_sec=outcome.duration_sec,
+                last_spawn_time=cur.packed_sim.last_spawn_time,
+                complexity_weight=self.complexity_weight,
+            )
+            if self.backend == "python":
+                outcome = self.evaluate_current(backend="python")
+            return self.observe(), float(step_r), True, outcome
+
+        return self.observe(), float(step_r), False, None
 
 
-# ------------------------------------------------------------------ Loading & ASCII Rendering
+# ------------------------------------------------------------------ Loading & Rendering
 def expand_stage_specs(
     stage_specs: Sequence[str],
     *,
     repo: StageRepository | None = None,
 ) -> list[str]:
-    """Expand stage presets (`synth:all`, `real:lowstar-train`, `real:auto:<N>`, etc.) into ordered stage codes."""
     expanded: list[str] = []
     seen: set[str] = set()
     for raw in stage_specs:
@@ -1533,13 +1894,15 @@ def load_prepared_stages(
     min_rarity: int = 1,
     max_rarity: int = 4,
     auto_only: bool = False,
+    roster: UserRoster | None = None,
+    allowed_char_ids: set[str] | None = None,
     artifacts_dir: Path = ARTIFACTS_DIR,
     dt: float = 0.25,
     max_tiles: int = 40,
     skip_predefined: bool = True,
     warm_ranges: bool = True,
 ) -> tuple[list[PreparedStage], UnitCatalog]:
-    """Load synthetic and/or real Arknights stages alongside a shared low-rarity `UnitCatalog`."""
+    """Load synthetic and/or real Arknights stages alongside a shared `UnitCatalog`."""
     cat = (
         catalog
         if catalog is not None
@@ -1548,6 +1911,8 @@ def load_prepared_stages(
             min_rarity=min_rarity,
             max_rarity=max_rarity,
             auto_only=auto_only,
+            roster=roster,
+            allowed_char_ids=allowed_char_ids,
         )
     )
     repo: StageRepository | None = None
@@ -1569,7 +1934,7 @@ def load_prepared_stages(
             if prof.enemies.total_enemies <= 0 or prof.tiles.total_deployable <= 0:
                 continue
             lvl = repo.load_level_json_for_stage(prof.stage_id)
-            ps = PreparedStage(prof, level_json=lvl, dt=dt, max_tiles=max_tiles)
+            ps = PreparedStage(prof, level_json=lvl, roster=roster, dt=dt, max_tiles=max_tiles)
         if warm_ranges:
             ps.warm_catalog_ranges(cat)
         prepared.append(ps)
@@ -1578,8 +1943,12 @@ def load_prepared_stages(
     return prepared, cat
 
 
-def render_ascii_map(stage: StageProfile, placements: Sequence[TilePlacementHint] = ()) -> str:
-    """Render a compact terminal-friendly ASCII map showing terrain, facing arrows & skill trigger."""
+def render_ascii_map(
+    stage: StageProfile,
+    placements: Sequence[TilePlacementHint] = (),
+    timeline: Sequence[TimelineEvent] = (),
+) -> str:
+    """Render compact ASCII terrain + initial placements + optional timestamped interactive timeline."""
     by_rc: dict[tuple[int, int], tuple[int, TilePlacementHint]] = {
         (h.row, h.col): (i + 1, h) for i, h in enumerate(placements)
     }
@@ -1596,6 +1965,8 @@ def render_ascii_map(stage: StageProfile, placements: Sequence[TilePlacementHint
                 tokens.append("GG")
             elif cell.tile_key in ("tile_volcano", "tile_toxic", "tile_corrosion"):
                 tokens.append("vv")
+            elif cell.tile_key == "tile_healing":
+                tokens.append("hh")
             elif cell.buildable_type == "MELEE":
                 tokens.append("..")
             elif cell.buildable_type == "RANGED":
@@ -1605,7 +1976,23 @@ def render_ascii_map(stage: StageProfile, placements: Sequence[TilePlacementHint
             else:
                 tokens.append("##")
         lines.append(f"r{r:02d} | " + " ".join(tokens))
-    if placements:
+
+    if timeline:
+        lines.append("Interactive timeline:")
+        for ev in timeline:
+            mm = int(ev.time_sec // 60)
+            ss = ev.time_sec % 60.0
+            ts = f"{mm:02d}:{ss:04.1f}"
+            if ev.kind in ("DEPLOY", "REDEPLOY"):
+                lines.append(
+                    f"  {ts} {ev.kind:<8s} {ev.label} @ ({ev.row},{ev.col}) {DIR_ARROWS[ev.direction % 4]}"
+                )
+            elif ev.kind == "HOLD":
+                lines.append(f"  {ts} HOLD     (AFK finish)")
+            else:
+                note = f" [{ev.note}]" if ev.note else ""
+                lines.append(f"  {ts} {ev.kind:<8s} {ev.label}{note}")
+    elif placements:
         lines.append("Deploy order:")
         for i, h in enumerate(placements, 1):
             sk = h.loadout.skill

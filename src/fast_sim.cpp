@@ -1,9 +1,11 @@
-// Lightweight C++17 tactical Arknights rollout simulator for Stonefish RL.
-// Compiled with: g++ -std=c++17 -O3 -march=native -fno-exceptions -fno-rtti -shared -fPIC src/fast_sim.cpp -o src/libstonefish_sim.so
+// Lightweight C++17 tactical Arknights rollout simulator (v3: open-loop + interactive real-time SimSession).
+// Compiled with:
+//   g++ -std=c++17 -O3 -march=native -Wall -Wextra -fno-exceptions -fno-rtti -shared -fPIC src/fast_sim.cpp -o src/libstonefish_sim.so
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 extern "C" {
@@ -11,6 +13,16 @@ extern "C" {
 // dmg_type encoding: 0 = PHYS, 1 = ARTS, 2 = TRUE
 // sp_mode encoding: 0 = TIME, 1 = ATTACK, 2 = DEFENSIVE, 3 = PASSIVE
 // skill_trigger encoding: 0 = AUTO_OR_PASSIVE (0 clicks), 1 = MANUAL_INFINITE (1 click), 2 = MANUAL_TIMED
+
+// rt_advance event wakeup bitmask
+static constexpr int32_t EV_DONE           = 1 << 0;
+static constexpr int32_t EV_LEAK           = 1 << 1;
+static constexpr int32_t EV_ALLY_DEATH     = 1 << 2;
+static constexpr int32_t EV_LOW_HP         = 1 << 3;
+static constexpr int32_t EV_DP_UNLOCK      = 1 << 4;
+static constexpr int32_t EV_SKILL_READY    = 1 << 5;
+static constexpr int32_t EV_REDEPLOY_READY = 1 << 6;
+static constexpr int32_t EV_NEAR_GOAL      = 1 << 7;
 
 struct CRouteStep {
     float col;
@@ -28,6 +40,7 @@ struct CRouteMeta {
 struct CSpawnSpec {
     float spawn_time;
     int32_t route_idx;
+    int32_t type_slot;  // index into top-Ne ENEMY token array, or -1
     float max_hp;
     float atk;
     float defense;
@@ -54,15 +67,19 @@ struct CAllySpec {
     float cost;
     float max_hp;
     float defense;
+    float skill_defense;
     float res;
+    float skill_res;
     int32_t block_cnt;
     int32_t skill_block_cnt;
-    float base_atk;
+    float base_atk;         // per-hit ATK
+    int32_t base_hits;
     float base_interval;
     int32_t base_targets;
     int32_t base_dmg_type;
     float base_splash;
-    float skill_atk;
+    float skill_atk;        // per-hit ATK
+    int32_t skill_hits;
     float skill_interval;
     int32_t skill_targets;
     int32_t skill_dmg_type;
@@ -74,12 +91,20 @@ struct CAllySpec {
     float skill_duration;
     float skill_dp_gain;
     float hp_regen;
+    float skill_hp_regen;
+    float respawn_time;
+    float retreat_refund_ratio;  // 0.5 normal, 1.0 charger vanguard
+    float dp_on_kill;            // 1.0 charger vanguard
+    float dp_on_hit;             // 1.0 agent vanguard
     int32_t can_hit_air;
     int32_t air_priority;
     int32_t is_heal;
     int32_t skill_is_heal;
     int32_t reveals_stealth;
     int32_t is_fast_redeploy;
+    int32_t cannot_be_healed;
+    int32_t no_redeploy_cost_inc;
+    int32_t uses_deploy_limit;   // 0 for 1* robots
     int32_t base_range_offset;
     int32_t base_range_len;
     int32_t skill_range_offset;
@@ -108,7 +133,11 @@ struct CSimResult {
     int32_t leaked_count;
     int32_t ally_deaths;
     int32_t manual_skill_casts;
-    int32_t deployed_count;
+    int32_t deployed_count;          // total deploy events (incl. redeploys)
+    int32_t unique_deployed_count;   // distinct operators ever deployed
+    int32_t retreat_count;
+    int32_t redeploy_count;
+    int32_t save_retreat_count;      // retreats while HP < 38% & recently damaged
     float duration_sec;
     float damage_ratio;
     float total_dp_spent;
@@ -116,27 +145,68 @@ struct CSimResult {
     float peak_dp_wait_sec;
 };
 
-static inline float calc_damage(float atk, int32_t dmg_type, float target_def, float target_res) {
-    if (atk <= 0.0f) return 0.0f;
-    if (dmg_type == 2) return atk;  // TRUE
-    if (dmg_type == 1) {            // ARTS
+struct CStepDelta {
+    int32_t event_mask;
+    int32_t delta_kills;
+    int32_t delta_leaks;
+    int32_t delta_deaths;
+    float delta_damage_ratio;
+    float elapsed_sec;
+    float cur_time;
+    float cur_dp;
+};
+
+static inline float calc_hit_damage(float atk_per_hit, int32_t hits, int32_t dmg_type, float target_def, float target_res) {
+    if (atk_per_hit <= 0.0f || hits <= 0) return 0.0f;
+    float one = 0.0f;
+    if (dmg_type == 2) {
+        one = atk_per_hit;  // TRUE
+    } else if (dmg_type == 1) {
         float r = std::clamp(target_res, 0.0f, 95.0f);
-        return std::max(atk * 0.05f, atk * (1.0f - r * 0.01f));
+        one = std::max(atk_per_hit * 0.05f, atk_per_hit * (1.0f - r * 0.01f));
+    } else {
+        one = std::max(atk_per_hit * 0.05f, atk_per_hit - std::max(0.0f, target_def));
     }
-    return std::max(atk * 0.05f, atk - std::max(0.0f, target_def));  // PHYS
+    return one * static_cast<float>(hits);
 }
 
-struct AllyState {
-    int32_t spec_idx;
+static inline float next_deploy_cost(const CAllySpec& as, int32_t deploy_count) {
+    if (deploy_count <= 0 || as.no_redeploy_cost_inc != 0) return as.cost;
+    if (deploy_count == 1) return std::floor(as.cost * 1.5f);
+    return std::floor(as.cost * 2.0f);
+}
+
+// =========================================================================
+// Shared Interactive Battle Engine (`SimSession`)
+// =========================================================================
+
+struct PoolSlotState {
+    int32_t state;           // 0 = READY, 1 = DEPLOYED, 2 = COOLDOWN
+    int32_t tile_idx;        // index in env's deployable tile array (-1 if not deployed)
+    int32_t row;
+    int32_t col;
+    int32_t dir;
     int32_t deploy_seq;
-    bool alive;
+    int32_t deploy_count;
+    int32_t used_block;
+    bool ever_deployed;
     bool inf_active;
     bool power_strike_ready;
+    bool low_hp_notified;
+    bool skill_ready_notified;
+    float last_paid_cost;
+    float cooldown_left;
     float hp;
+    float recent_dmg;        // decaying ~2s window of damage taken
     float atk_cd;
     float sp;
     float skill_left;
-    int32_t used_block;
+    float time_on_field;
+    float tile_def_mult;
+    float tile_regen_hps;
+    float tile_hazard_dps;
+    float tile_air_mult;
+    bool tile_camo;
 };
 
 struct EnemyState {
@@ -149,101 +219,258 @@ struct EnemyState {
     float wait_left;
     float atk_cd;
     float revive_invuln;
-    int32_t blocked_by;
+    int32_t blocked_by;  // pool slot index u, or -1
     bool alive;
     bool leaked;
     bool revived;
     bool stealth;
+    bool near_goal_notified;
 };
 
-void simulate_battle(
-    const CStageConfig* cfg,
-    const CRouteStep* route_steps,
-    int32_t num_route_steps,
-    const CRouteMeta* routes,
-    int32_t num_routes,
-    const CSpawnSpec* spawns,
-    int32_t num_spawns,
-    const CAllySpec* allies,
-    int32_t num_allies,
-    const int32_t* range_cells,
-    int32_t num_range_cells,
-    CSimResult* out
-) {
-    (void)num_route_steps;
-    const int32_t rows = std::max(1, cfg->rows);
-    const int32_t cols = std::max(1, cfg->cols);
-    const int32_t grid_size = rows * cols;
-    const float dt = std::max(0.05f, cfg->dt);
-    const int32_t max_lp = std::max(1, cfg->max_lp);
-    const int32_t char_limit = std::max(1, cfg->char_limit);
+struct SimSession {
+    CStageConfig cfg{};
+    int32_t rows = 1;
+    int32_t cols = 1;
+    int32_t grid_size = 1;
+    int32_t max_lp = 1;
+    int32_t char_limit = 1;
+    int32_t num_enemy_types = 1;
+    float dt = 0.25f;
+    float last_spawn_t = 0.0f;
+    float max_t = 90.0f;
+    float total_enemy_hp = 1.0f;
 
-    // Precompute O(1) cell lookup bitmaps per ally for base and skill range.
-    std::vector<uint8_t> base_mask(static_cast<size_t>(num_allies) * grid_size, 0);
-    std::vector<uint8_t> skill_mask(static_cast<size_t>(num_allies) * grid_size, 0);
-    for (int32_t i = 0; i < num_allies; ++i) {
-        const CAllySpec& a = allies[i];
-        uint8_t* bm = base_mask.data() + static_cast<size_t>(i) * grid_size;
-        uint8_t* sm = skill_mask.data() + static_cast<size_t>(i) * grid_size;
-        for (int32_t k = 0; k < a.base_range_len; ++k) {
-            int32_t off = a.base_range_offset + k;
-            if (off >= 0 && off < num_range_cells) {
-                int32_t cell = range_cells[off];
-                if (cell >= 0 && cell < grid_size) bm[cell] = 1;
-            }
-        }
-        for (int32_t k = 0; k < a.skill_range_len; ++k) {
-            int32_t off = a.skill_range_offset + k;
-            if (off >= 0 && off < num_range_cells) {
-                int32_t cell = range_cells[off];
-                if (cell >= 0 && cell < grid_size) sm[cell] = 1;
-            }
-        }
-        if (a.row >= 0 && a.row < rows && a.col >= 0 && a.col < cols) {
-            bm[a.row * cols + a.col] = 1;
-            sm[a.row * cols + a.col] = 1;
-        }
-    }
+    // Immutable stage data
+    std::vector<CRouteStep> route_steps;
+    std::vector<CRouteMeta> routes;
+    std::vector<CSpawnSpec> spawns;
+    std::vector<int32_t> type_total_counts;
+    std::vector<float> tile_def_mult;
+    std::vector<float> tile_regen_hps;
+    std::vector<float> tile_hazard_dps;
+    std::vector<float> tile_air_mult;
+    std::vector<uint8_t> tile_camo;
+    // Per-route unique flat cell list for fast upcoming-wave threat projection
+    std::vector<std::vector<int32_t>> route_cells;
 
-    float total_enemy_hp = 0.0f;
-    for (int32_t i = 0; i < num_spawns; ++i) {
-        total_enemy_hp += std::max(1.0f, spawns[i].max_hp);
-        if (spawns[i].has_revive) {
-            total_enemy_hp += std::max(1.0f, spawns[i].max_hp * spawns[i].revive_hp_ratio);
-        }
-    }
+    // Active pool (re-loaded on rt_reset)
+    int32_t num_pool = 0;
+    std::vector<CAllySpec> specs;
+    std::vector<PoolSlotState> slots;
+    std::vector<uint8_t> base_mask;    // [num_pool * grid_size]
+    std::vector<uint8_t> skill_mask;   // [num_pool * grid_size]
+    std::vector<int32_t> occ_grid;     // [grid_size] -> slot u or -1
+    std::vector<uint8_t> dmg_cov_cnt;  // [grid_size] live count of deployed non-healers covering cell
+    std::vector<uint8_t> heal_cov_cnt; // [grid_size] live count of deployed healers covering cell
+    std::vector<uint8_t> stealth_grid; // [grid_size]
 
-    std::vector<AllyState> deployed;
-    deployed.reserve(static_cast<size_t>(num_allies));
+    // Battle state
     std::vector<EnemyState> enemies;
-    enemies.reserve(static_cast<size_t>(num_spawns));
-
-    std::vector<uint8_t> stealth_reveal_grid(grid_size, 0);
     std::vector<int32_t> target_buf;
-    target_buf.reserve(16);
-
     int32_t next_spawn = 0;
-    int32_t next_deploy = 0;
     int32_t deploy_seq = 0;
-    int32_t active_allies = 0;
-    int32_t lp = max_lp;
+    int32_t active_deploy_used = 0;
+    int32_t lp = 1;
     int32_t killed = 0;
     int32_t leaked = 0;
     int32_t ally_deaths = 0;
     int32_t manual_casts = 0;
-    float dp = cfg->initial_dp;
+    int32_t total_deploys = 0;
+    int32_t unique_deployed = 0;
+    int32_t retreat_count = 0;
+    int32_t redeploy_count = 0;
+    int32_t save_retreat_count = 0;
+    int32_t alive_enemies = 0;
+    float dp = 0.0f;
     float total_dp_spent = 0.0f;
     float damage_dealt = 0.0f;
     float min_hp_ratio = 1.0f;
     float cur_dp_wait = 0.0f;
     float peak_dp_wait = 0.0f;
     float t = 0.0f;
+    bool done = false;
+    bool any_reveal_ally = false;
+    bool auto_fire_manual_skills = false;  // false in interactive v3; true in legacy open-loop simulate_battle
+    std::vector<uint8_t> was_affordable;
 
-    float last_spawn_t = (num_spawns > 0) ? spawns[num_spawns - 1].spawn_time : 0.0f;
-    const float max_t = std::max(cfg->max_time, last_spawn_t + 90.0f);
-    const int32_t max_steps = static_cast<int32_t>(std::ceil(max_t / dt));
+    // Reusable zero-malloc scratch buffers for rt_fill_obs
+    mutable std::vector<float> scr_ecnt;
+    mutable std::vector<float> scr_ehp;
+    mutable std::vector<int32_t> scr_t_alive;
+    mutable std::vector<int32_t> scr_t_rem;
+    mutable std::vector<int32_t> scr_t_unblk;
+    mutable std::vector<float> scr_t_prog;
 
-    auto deal_enemy_dmg = [&](EnemyState& e, float raw_dmg) {
+    // Helpers
+    void rebuild_reveal_flag() {
+        any_reveal_ally = false;
+        for (int32_t u = 0; u < num_pool; ++u) {
+            if (slots[u].state == 1 && specs[u].reveals_stealth != 0) {
+                any_reveal_ally = true;
+                return;
+            }
+        }
+    }
+
+    void add_slot_coverage(int32_t u, int delta) {
+        const uint8_t* bm = base_mask.data() + static_cast<size_t>(u) * grid_size;
+        uint8_t* dst = (specs[u].is_heal != 0) ? heal_cov_cnt.data() : dmg_cov_cnt.data();
+        for (int32_t c = 0; c < grid_size; ++c) {
+            if (bm[c]) {
+                int v = static_cast<int>(dst[c]) + delta;
+                dst[c] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+            }
+        }
+    }
+
+    void remove_slot_from_field(int32_t u, bool voluntary, bool& was_save_retreat) {
+        PoolSlotState& s = slots[u];
+        const CAllySpec& as = specs[u];
+        was_save_retreat = false;
+        if (s.state != 1) return;
+
+        if (voluntary) {
+            float hpr = s.hp / std::max(1.0f, as.max_hp);
+            if (hpr < 0.38f && s.recent_dmg > 1.0f) {
+                was_save_retreat = true;
+                save_retreat_count++;
+            }
+            float refund = std::floor(s.last_paid_cost * std::clamp(as.retreat_refund_ratio, 0.0f, 1.0f));
+            dp = std::min(cfg.max_dp, dp + refund);
+            retreat_count++;
+        } else {
+            ally_deaths++;
+            min_hp_ratio = 0.0f;
+        }
+
+        if (s.row >= 0 && s.row < rows && s.col >= 0 && s.col < cols) {
+            int32_t cell = s.row * cols + s.col;
+            if (occ_grid[cell] == u) occ_grid[cell] = -1;
+        }
+        add_slot_coverage(u, -1);
+
+        if (as.uses_deploy_limit != 0) {
+            active_deploy_used = std::max(0, active_deploy_used - 1);
+        }
+        s.state = 2;  // COOLDOWN
+        s.tile_idx = -1;
+        s.used_block = 0;
+        s.skill_left = 0.0f;
+        s.inf_active = false;
+        s.power_strike_ready = false;
+        s.low_hp_notified = false;
+        s.skill_ready_notified = false;
+        s.hp = 0.0f;
+        s.recent_dmg = 0.0f;
+        s.sp = 0.0f;
+        s.time_on_field = 0.0f;
+        s.cooldown_left = std::max(1.0f, as.respawn_time);
+
+        for (auto& e : enemies) {
+            if (e.alive && e.blocked_by == u) {
+                e.blocked_by = -1;
+            }
+        }
+        if (as.reveals_stealth != 0) rebuild_reveal_flag();
+    }
+
+    int32_t count_enemies_in_range(int32_t u, bool use_skill_mask, float* out_hp_sum = nullptr) const {
+        const PoolSlotState& s = slots[u];
+        const CAllySpec& as = specs[u];
+        if (s.state != 1) {
+            if (out_hp_sum) *out_hp_sum = 0.0f;
+            return 0;
+        }
+        const uint8_t* m = (use_skill_mask ? skill_mask.data() : base_mask.data())
+                           + static_cast<size_t>(u) * grid_size;
+        int32_t cnt = 0;
+        float hp_sum = 0.0f;
+        for (const auto& e : enemies) {
+            if (!e.alive || e.revive_invuln > 0.0f) continue;
+            const CSpawnSpec& sp = spawns[e.spec_idx];
+            if (sp.is_aerial && !as.can_hit_air) continue;
+            int32_t er = std::clamp(static_cast<int32_t>(std::lround(e.row)), 0, rows - 1);
+            int32_t ec = std::clamp(static_cast<int32_t>(std::lround(e.col)), 0, cols - 1);
+            int32_t cell = er * cols + ec;
+            if (e.stealth && e.blocked_by < 0 && (!any_reveal_ally || !stealth_grid[cell])) continue;
+            if (e.blocked_by != u && !m[cell]) continue;
+            cnt++;
+            hp_sum += e.hp;
+        }
+        if (out_hp_sum) *out_hp_sum = hp_sum;
+        return cnt;
+    }
+
+    int32_t count_injured_allies_in_range(int32_t u, bool use_skill_mask, float thresh, float* out_min_hpr = nullptr) const {
+        const PoolSlotState& s = slots[u];
+        if (s.state != 1) {
+            if (out_min_hpr) *out_min_hpr = 1.0f;
+            return 0;
+        }
+        const uint8_t* m = (use_skill_mask ? skill_mask.data() : base_mask.data())
+                           + static_cast<size_t>(u) * grid_size;
+        int32_t cnt = 0;
+        float mh = 1.0f;
+        for (int32_t v = 0; v < num_pool; ++v) {
+            const PoolSlotState& al = slots[v];
+            if (al.state != 1) continue;
+            const CAllySpec& als = specs[v];
+            if (als.cannot_be_healed != 0 && v != u) continue;
+            int32_t cell = al.row * cols + al.col;
+            if (cell < 0 || cell >= grid_size || !m[cell]) continue;
+            float r = al.hp / std::max(1.0f, als.max_hp);
+            if (r < mh) mh = r;
+            if (r < thresh) cnt++;
+        }
+        if (out_min_hpr) *out_min_hpr = mh;
+        return cnt;
+    }
+
+    bool can_activate_manual_skill(int32_t u) const {
+        if (u < 0 || u >= num_pool) return false;
+        const PoolSlotState& s = slots[u];
+        const CAllySpec& as = specs[u];
+        if (s.state != 1) return false;
+        if (as.skill_trigger == 0) return false;  // AUTO/PASSIVE/S0 fires automatically
+        if (as.sp_cost <= 0.0f || as.sp_mode == 3) return false;
+        if (s.skill_left > 0.0f || s.inf_active || s.power_strike_ready) return false;
+        return (s.sp + 1e-4f >= as.sp_cost);
+    }
+
+    bool trigger_skill_now(int32_t u, bool count_manual) {
+        PoolSlotState& s = slots[u];
+        const CAllySpec& as = specs[u];
+        if (as.skill_trigger == 1 || as.skill_duration >= 900.0f) {
+            s.sp = 0.0f;
+            s.inf_active = true;
+            if (count_manual && as.skill_trigger != 0) manual_casts++;
+            return true;
+        }
+        if (as.skill_duration > 0.0f) {
+            s.sp = 0.0f;
+            s.skill_left = as.skill_duration;
+            if (count_manual && as.skill_trigger == 2) manual_casts++;
+            return true;
+        }
+        if (as.skill_dp_gain > 0.0f) {
+            s.sp = 0.0f;
+            dp = std::min(cfg.max_dp, dp + as.skill_dp_gain);
+            if (count_manual && as.skill_trigger == 2) manual_casts++;
+            if (as.skill_atk * as.skill_hits > as.base_atk * as.base_hits * 1.05f || as.skill_targets > as.base_targets) {
+                s.power_strike_ready = true;
+            }
+            return true;
+        }
+        // Power-strike / instant nuke / instant heal
+        s.power_strike_ready = true;
+        if (count_manual && as.skill_trigger == 2) {
+            s.sp = 0.0f;
+            manual_casts++;
+        }
+        return true;
+    }
+
+    void deal_enemy_dmg(EnemyState& e, float raw_dmg, int32_t attacker_u) {
         if (!e.alive || e.revive_invuln > 0.0f || raw_dmg <= 0.0f) return;
         float actual = std::min(e.hp, raw_dmg);
         e.hp -= raw_dmg;
@@ -254,133 +481,133 @@ void simulate_battle(
                 e.revived = true;
                 e.hp = std::max(1.0f, sp.max_hp * sp.revive_hp_ratio);
                 e.revive_invuln = std::max(0.0f, sp.revive_invuln);
-                if (e.blocked_by >= 0 && deployed[e.blocked_by].alive) {
-                    deployed[e.blocked_by].used_block = std::max(0, deployed[e.blocked_by].used_block - sp.block_cost);
+                if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
+                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - sp.block_cost);
                 }
                 e.blocked_by = -1;
             } else {
                 e.alive = false;
                 killed++;
-                if (e.blocked_by >= 0 && deployed[e.blocked_by].alive) {
-                    deployed[e.blocked_by].used_block = std::max(0, deployed[e.blocked_by].used_block - sp.block_cost);
+                if (attacker_u >= 0 && attacker_u < num_pool && specs[attacker_u].dp_on_kill > 0.0f) {
+                    dp = std::min(cfg.max_dp, dp + specs[attacker_u].dp_on_kill);
+                }
+                if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
+                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - sp.block_cost);
                 }
                 e.blocked_by = -1;
             }
         }
-    };
-
-    auto deal_ally_dmg = [&](int32_t uid, float raw_atk, int32_t dmg_type) {
-        AllyState& a = deployed[uid];
-        if (!a.alive) return;
-        const CAllySpec& as = allies[a.spec_idx];
-        float d = calc_damage(raw_atk, dmg_type, as.defense, as.res);
-        a.hp -= d;
-        float ratio = std::max(0.0f, a.hp / std::max(1.0f, as.max_hp));
-        if (ratio < min_hp_ratio) min_hp_ratio = ratio;
-        if (as.sp_mode == 2 && a.skill_left <= 0.0f && !a.inf_active && !a.power_strike_ready && as.sp_cost > 0.0f) {
-            a.sp = std::min(as.sp_cost, a.sp + 1.0f);
-        }
-        if (a.hp <= 0.0f) {
-            a.alive = false;
-            a.used_block = 0;
-            active_allies--;
-            ally_deaths++;
-            min_hp_ratio = 0.0f;
-            for (auto& e : enemies) {
-                if (e.alive && e.blocked_by == uid) {
-                    e.blocked_by = -1;
-                }
-            }
-        }
-    };
-
-    bool any_reveal_ally = false;
-    for (int32_t i = 0; i < num_allies; ++i) {
-        if (allies[i].reveals_stealth) {
-            any_reveal_ally = true;
-            break;
-        }
     }
 
-    for (int32_t step = 0; step < max_steps; ++step) {
-        t = step * dt;
-        dp = std::min(cfg->max_dp, dp + cfg->dp_rate * dt);
-
-        // 1. Deploy queued allies in order when DP & char_limit permit.
-        bool deployed_any_this_tick = false;
-        while (next_deploy < num_allies && active_allies < char_limit) {
-            const CAllySpec& as = allies[next_deploy];
-            if (dp + 1e-4f < as.cost) break;
-            dp -= as.cost;
-            total_dp_spent += as.cost;
-            AllyState st{};
-            st.spec_idx = next_deploy;
-            st.deploy_seq = deploy_seq++;
-            st.alive = true;
-            st.inf_active = false;
-            st.power_strike_ready = false;
-            st.hp = std::max(1.0f, as.max_hp);
-            st.atk_cd = 0.0f;
-            st.sp = std::clamp(as.init_sp, 0.0f, std::max(0.0f, as.sp_cost));
-            st.skill_left = 0.0f;
-            st.used_block = 0;
-            deployed.push_back(st);
-            active_allies++;
-            next_deploy++;
-            deployed_any_this_tick = true;
+    int32_t deal_ally_dmg(int32_t u, float raw_atk, int32_t dmg_type, bool is_hazard = false) {
+        PoolSlotState& s = slots[u];
+        if (s.state != 1) return 0;
+        const CAllySpec& as = specs[u];
+        const bool sk_on = (s.skill_left > 0.0f || s.inf_active);
+        float d = 0.0f;
+        if (is_hazard) {
+            d = raw_atk;
+        } else {
+            float eff_def = (sk_on ? as.skill_defense : as.defense) * s.tile_def_mult;
+            float eff_res = sk_on ? as.skill_res : as.res;
+            d = calc_hit_damage(raw_atk, 1, dmg_type, eff_def, eff_res);
         }
-        if (deployed_any_this_tick) {
-            cur_dp_wait = 0.0f;
-        } else if (next_deploy < num_allies && active_allies < char_limit) {
-            cur_dp_wait += dt;
-            if (cur_dp_wait > peak_dp_wait) peak_dp_wait = cur_dp_wait;
+        if (d <= 0.0f) return 0;
+        s.hp -= d;
+        s.recent_dmg += d;
+        float ratio = std::max(0.0f, s.hp / std::max(1.0f, as.max_hp));
+        if (ratio < min_hp_ratio) min_hp_ratio = ratio;
+
+        int32_t ev = 0;
+        if (!is_hazard && as.sp_mode == 2 && s.skill_left <= 0.0f && !s.inf_active && !s.power_strike_ready && as.sp_cost > 0.0f) {
+            s.sp = std::min(as.sp_cost, s.sp + 1.0f);
+        }
+        if (s.hp <= 0.0f) {
+            bool dummy = false;
+            remove_slot_from_field(u, false, dummy);
+            ev |= EV_ALLY_DEATH;
+        } else if (ratio < 0.38f && !s.low_hp_notified) {
+            s.low_hp_notified = true;
+            ev |= EV_LOW_HP;
+        }
+        return ev;
+    }
+
+    int32_t tick_one() {
+        if (done) return EV_DONE;
+        int32_t ev = 0;
+
+        t += dt;
+        dp = std::min(cfg.max_dp, dp + cfg.dp_rate * dt);
+
+        // Cooldown decay + redeploy wakeup & recent_dmg decay
+        const float dmg_decay = std::exp(-dt * 0.5f);
+        for (int32_t u = 0; u < num_pool; ++u) {
+            PoolSlotState& s = slots[u];
+            if (s.state == 2) {
+                s.cooldown_left = std::max(0.0f, s.cooldown_left - dt);
+                if (s.cooldown_left <= 0.0f) {
+                    s.state = 0;
+                    float nc = next_deploy_cost(specs[u], s.deploy_count);
+                    bool slot_ok = (specs[u].uses_deploy_limit == 0) || (active_deploy_used < char_limit);
+                    if (slot_ok && dp + 1e-4f >= nc) {
+                        ev |= EV_REDEPLOY_READY;
+                    }
+                    was_affordable[u] = (dp + 1e-4f >= nc) ? 1 : 0;
+                }
+            } else if (s.state == 1) {
+                s.time_on_field += dt;
+                s.recent_dmg *= dmg_decay;
+                if (s.low_hp_notified && s.hp >= specs[u].max_hp * 0.55f) {
+                    s.low_hp_notified = false;
+                }
+            } else {
+                float nc = next_deploy_cost(specs[u], s.deploy_count);
+                uint8_t aff = (dp + 1e-4f >= nc) ? 1 : 0;
+                if (aff && !was_affordable[u]) {
+                    bool slot_ok = (specs[u].uses_deploy_limit == 0) || (active_deploy_used < char_limit);
+                    if (slot_ok) ev |= EV_DP_UNLOCK;
+                }
+                was_affordable[u] = aff;
+            }
         }
 
-        // 2. Spawn enemies due at time t.
-        while (next_spawn < num_spawns && spawns[next_spawn].spawn_time <= t + 1e-5f) {
+        // Spawn enemies due at time t
+        while (next_spawn < static_cast<int32_t>(spawns.size()) && spawns[next_spawn].spawn_time <= t + 1e-5f) {
             const CSpawnSpec& sp = spawns[next_spawn];
             EnemyState e{};
             e.spec_idx = next_spawn;
             e.route_idx = sp.route_idx;
             e.step_idx = 0;
-            if (sp.route_idx >= 0 && sp.route_idx < num_routes && routes[sp.route_idx].length > 0) {
+            if (sp.route_idx >= 0 && sp.route_idx < static_cast<int32_t>(routes.size()) && routes[sp.route_idx].length > 0) {
                 const CRouteStep& s0 = route_steps[routes[sp.route_idx].offset];
                 e.col = s0.col;
                 e.row = s0.row;
                 e.wait_left = s0.wait_sec;
-            } else {
-                e.col = 0.0f;
-                e.row = 0.0f;
-                e.wait_left = 0.0f;
             }
             e.hp = std::max(1.0f, sp.max_hp);
-            e.atk_cd = 0.0f;
-            e.revive_invuln = 0.0f;
             e.blocked_by = -1;
             e.alive = true;
-            e.leaked = false;
-            e.revived = false;
             e.stealth = (sp.is_stealth != 0);
             enemies.push_back(e);
             next_spawn++;
         }
 
-        // 3. Update stealth reveal overlay if any ally reveals stealth.
+        // Stealth reveal grid
         if (any_reveal_ally) {
-            std::fill(stealth_reveal_grid.begin(), stealth_reveal_grid.end(), 0);
-            for (const auto& a : deployed) {
-                if (!a.alive) continue;
-                const CAllySpec& as = allies[a.spec_idx];
-                if (!as.reveals_stealth) continue;
-                const bool sk_on = (a.skill_left > 0.0f || a.inf_active);
+            std::fill(stealth_grid.begin(), stealth_grid.end(), 0);
+            for (int32_t u = 0; u < num_pool; ++u) {
+                const PoolSlotState& s = slots[u];
+                if (s.state != 1 || !specs[u].reveals_stealth) continue;
+                const bool sk_on = (s.skill_left > 0.0f || s.inf_active);
                 const uint8_t* m = (sk_on ? skill_mask.data() : base_mask.data())
-                                   + static_cast<size_t>(a.spec_idx) * grid_size;
-                for (int32_t c = 0; c < grid_size; ++c) stealth_reveal_grid[c] |= m[c];
+                                   + static_cast<size_t>(u) * grid_size;
+                for (int32_t c = 0; c < grid_size; ++c) stealth_grid[c] |= m[c];
             }
         }
 
-        // 4. Advance enemy movement, revive timers, regen, blocking, and leaks.
-        int32_t alive_enemies = 0;
+        // Enemy movement, revive timers, regen, blocking & leaks
+        alive_enemies = 0;
         for (auto& e : enemies) {
             if (!e.alive) continue;
             const CSpawnSpec& sp = spawns[e.spec_idx];
@@ -393,34 +620,33 @@ void simulate_battle(
                 e.hp = std::min(sp.max_hp, e.hp + sp.hp_regen * dt);
             }
 
-            // Acquire block if unblocked ground unit.
             if (e.blocked_by < 0 && !sp.is_aerial && sp.block_cost > 0) {
-                int32_t best_uid = -1;
+                int32_t best_u = -1;
                 float best_d2 = 0.54f * 0.54f;
-                for (int32_t u = 0; u < static_cast<int32_t>(deployed.size()); ++u) {
-                    const AllyState& a = deployed[u];
-                    if (!a.alive) continue;
-                    const CAllySpec& as = allies[a.spec_idx];
-                    int32_t cap = (a.skill_left > 0.0f || a.inf_active) ? as.skill_block_cnt : as.block_cnt;
-                    if (a.used_block + sp.block_cost > cap) continue;
-                    float dc = e.col - static_cast<float>(as.col);
-                    float dr = e.row - static_cast<float>(as.row);
+                for (int32_t u = 0; u < num_pool; ++u) {
+                    const PoolSlotState& s = slots[u];
+                    if (s.state != 1) continue;
+                    const CAllySpec& as = specs[u];
+                    int32_t cap = (s.skill_left > 0.0f || s.inf_active) ? as.skill_block_cnt : as.block_cnt;
+                    if (s.used_block + sp.block_cost > cap) continue;
+                    float dc = e.col - static_cast<float>(s.col);
+                    float dr = e.row - static_cast<float>(s.row);
                     float d2 = dc * dc + dr * dr;
                     if (d2 <= best_d2) {
                         best_d2 = d2;
-                        best_uid = u;
+                        best_u = u;
                     }
                 }
-                if (best_uid >= 0) {
-                    e.blocked_by = best_uid;
-                    deployed[best_uid].used_block += sp.block_cost;
+                if (best_u >= 0) {
+                    e.blocked_by = best_u;
+                    slots[best_u].used_block += sp.block_cost;
                 }
             }
 
             if (e.blocked_by < 0) {
                 if (e.wait_left > 0.0f) {
                     e.wait_left = std::max(0.0f, e.wait_left - dt);
-                } else if (e.route_idx >= 0 && e.route_idx < num_routes) {
+                } else if (e.route_idx >= 0 && e.route_idx < static_cast<int32_t>(routes.size())) {
                     const CRouteMeta& rm = routes[e.route_idx];
                     float move_rem = std::max(0.05f, sp.move_speed) * dt;
                     while (move_rem > 1e-5f && e.step_idx + 1 < rm.length) {
@@ -455,7 +681,17 @@ void simulate_battle(
                         e.leaked = true;
                         leaked++;
                         lp -= std::max(1, sp.lp_reduce);
+                        ev |= EV_LEAK;
                         continue;
+                    }
+                    if (!e.near_goal_notified && rm.length > 0) {
+                        const CRouteStep& g = route_steps[rm.offset + rm.length - 1];
+                        float gdc = g.col - e.col;
+                        float gdr = g.row - e.row;
+                        if (gdc * gdc + gdr * gdr <= 2.4f * 2.4f && (rm.length - 1 - e.step_idx) <= 3) {
+                            e.near_goal_notified = true;
+                            ev |= EV_NEAR_GOAL;
+                        }
                     }
                 }
             }
@@ -464,109 +700,108 @@ void simulate_battle(
 
         if (lp <= 0) {
             lp = 0;
-            break;
+            done = true;
+            return ev | EV_DONE;
         }
-        if (next_spawn >= num_spawns && alive_enemies == 0) {
-            break;
+        if (next_spawn >= static_cast<int32_t>(spawns.size()) && alive_enemies == 0) {
+            done = true;
+            return ev | EV_DONE;
         }
 
-        // 5. Ally SP, skill activation (tracking manual clicks), regen, and attack/heal actions.
-        for (int32_t u = 0; u < static_cast<int32_t>(deployed.size()); ++u) {
-            AllyState& a = deployed[u];
-            if (!a.alive) continue;
-            const CAllySpec& as = allies[a.spec_idx];
+        // Ally regen, tile hazard, SP, auto-skills, manual-skill wakeup, and attack/heal
+        for (int32_t u = 0; u < num_pool; ++u) {
+            PoolSlotState& s = slots[u];
+            if (s.state != 1) continue;
+            const CAllySpec& as = specs[u];
 
-            if (as.hp_regen > 0.0f && a.hp < as.max_hp) {
-                a.hp = std::min(as.max_hp, a.hp + as.hp_regen * dt);
+            const bool sk_timed = (s.skill_left > 0.0f || s.inf_active);
+            float hps = (sk_timed ? as.skill_hp_regen : as.hp_regen) + s.tile_regen_hps;
+            if (hps > 0.0f && s.hp < as.max_hp) {
+                s.hp = std::min(as.max_hp, s.hp + hps * dt);
+            }
+            if (s.tile_hazard_dps > 0.0f) {
+                ev |= deal_ally_dmg(u, s.tile_hazard_dps * dt, 2, true);
+                if (s.state != 1) continue;
             }
 
-            if (a.skill_left > 0.0f) {
-                if (as.skill_dp_gain > 0.0f && as.skill_duration > 0.0f && !a.inf_active) {
-                    dp = std::min(cfg->max_dp, dp + (as.skill_dp_gain / as.skill_duration) * dt);
+            if (s.skill_left > 0.0f) {
+                if (as.skill_dp_gain > 0.0f && as.skill_duration > 0.0f && !s.inf_active) {
+                    dp = std::min(cfg.max_dp, dp + (as.skill_dp_gain / as.skill_duration) * dt);
                 }
-                a.skill_left = std::max(0.0f, a.skill_left - dt);
-            } else if (!a.inf_active && !a.power_strike_ready && as.sp_cost > 0.0f && as.sp_mode != 3) {
+                s.skill_left = std::max(0.0f, s.skill_left - dt);
+                s.skill_ready_notified = false;
+            } else if (!s.inf_active && !s.power_strike_ready && as.sp_cost > 0.0f && as.sp_mode != 3) {
                 if (as.sp_mode == 0) {
-                    a.sp = std::min(as.sp_cost, a.sp + dt);
+                    s.sp = std::min(as.sp_cost, s.sp + dt);
                 }
-                if (a.sp + 1e-4f >= as.sp_cost) {
-                    if (as.skill_trigger == 1) {
-                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
-                            a.sp = 0.0f;
-                            a.inf_active = true;
-                            manual_casts++;
+                if (s.sp + 1e-4f >= as.sp_cost) {
+                    if (as.skill_trigger == 0 || auto_fire_manual_skills) {
+                        bool should = (as.skill_dp_gain > 0.0f)
+                                      || (as.skill_duration <= 0.0f)
+                                      || (alive_enemies > 0);
+                        if (should) {
+                            trigger_skill_now(u, auto_fire_manual_skills && as.skill_trigger != 0);
                         }
-                    } else if (as.skill_duration >= 900.0f) {
-                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
-                            a.sp = 0.0f;
-                            a.inf_active = true;
+                    } else if (!s.skill_ready_notified) {
+                        // Interactive mode: wake agent when a manual skill becomes useful!
+                        bool useful = (as.skill_dp_gain > 0.0f)
+                                      || (as.skill_trigger == 1 && alive_enemies > 0)
+                                      || (as.skill_is_heal != 0 && count_injured_allies_in_range(u, true, 0.80f) > 0)
+                                      || (as.skill_is_heal == 0 && count_enemies_in_range(u, true) > 0);
+                        if (useful) {
+                            s.skill_ready_notified = true;
+                            ev |= EV_SKILL_READY;
                         }
-                    } else if (as.skill_duration > 0.0f) {
-                        if (as.skill_dp_gain > 0.0f || alive_enemies > 0) {
-                            a.sp = 0.0f;
-                            a.skill_left = as.skill_duration;
-                            if (as.skill_trigger == 2) manual_casts++;
-                        }
-                    } else if (as.skill_dp_gain > 0.0f) {
-                        // Instant DP-generation skill (e.g., Fang/Scavenger/Courier S1/S2)
-                        a.sp = 0.0f;
-                        dp = std::min(cfg->max_dp, dp + as.skill_dp_gain);
-                        if (as.skill_trigger == 2) manual_casts++;
-                        if (as.skill_atk > as.base_atk * 1.05f || as.skill_targets > as.base_targets) {
-                            a.power_strike_ready = true;
-                        }
-                    } else {
-                        // Power-strike / instant nuke / instant heal: hold charge until actual strike
-                        a.power_strike_ready = true;
                     }
                 }
             }
 
-            a.atk_cd -= dt;
-            if (a.atk_cd > 0.0f) continue;
+            s.atk_cd -= dt;
+            if (s.atk_cd > 0.0f) continue;
 
-            const bool use_ps = a.power_strike_ready;
-            const bool sk_on = (a.skill_left > 0.0f || a.inf_active || use_ps);
+            const bool use_ps = s.power_strike_ready;
+            const bool sk_on = (s.skill_left > 0.0f || s.inf_active || use_ps);
             const bool healing = sk_on ? (as.skill_is_heal != 0) : (as.is_heal != 0);
             const float atk = sk_on ? as.skill_atk : as.base_atk;
-            const float interval = std::max(0.15f, (a.skill_left > 0.0f || a.inf_active) ? as.skill_interval : as.base_interval);
+            const int32_t hits = std::max(1, sk_on ? as.skill_hits : as.base_hits);
+            const float interval = std::max(0.15f, (s.skill_left > 0.0f || s.inf_active) ? as.skill_interval : as.base_interval);
             const int32_t max_tgt = std::max(1, sk_on ? as.skill_targets : as.base_targets);
             const int32_t dmg_type = sk_on ? as.skill_dmg_type : as.base_dmg_type;
             const float splash = sk_on ? as.skill_splash : as.base_splash;
             const uint8_t* mask = (sk_on ? skill_mask.data() : base_mask.data())
-                                  + static_cast<size_t>(a.spec_idx) * grid_size;
+                                  + static_cast<size_t>(u) * grid_size;
 
             target_buf.clear();
             if (healing) {
-                for (int32_t v = 0; v < static_cast<int32_t>(deployed.size()); ++v) {
-                    const AllyState& al = deployed[v];
-                    if (!al.alive) continue;
-                    const CAllySpec& als = allies[al.spec_idx];
+                for (int32_t v = 0; v < num_pool; ++v) {
+                    const PoolSlotState& al = slots[v];
+                    if (al.state != 1) continue;
+                    const CAllySpec& als = specs[v];
+                    if (als.cannot_be_healed != 0 && v != u) continue;
                     if (al.hp >= als.max_hp - 0.5f) continue;
-                    int32_t cell = als.row * cols + als.col;
+                    int32_t cell = al.row * cols + al.col;
                     if (cell < 0 || cell >= grid_size || !mask[cell]) continue;
                     target_buf.push_back(v);
                 }
                 if (!target_buf.empty()) {
                     std::sort(target_buf.begin(), target_buf.end(), [&](int32_t i, int32_t j) {
-                        return (deployed[i].hp / allies[deployed[i].spec_idx].max_hp)
-                             < (deployed[j].hp / allies[deployed[j].spec_idx].max_hp);
+                        return (slots[i].hp / specs[i].max_hp) < (slots[j].hp / specs[j].max_hp);
                     });
                     int32_t cnt = std::min(max_tgt, static_cast<int32_t>(target_buf.size()));
+                    float heal_amt = atk * static_cast<float>(hits);
                     for (int32_t k = 0; k < cnt; ++k) {
-                        AllyState& al = deployed[target_buf[k]];
-                        al.hp = std::min(allies[al.spec_idx].max_hp, al.hp + atk);
+                        int32_t vi = target_buf[k];
+                        slots[vi].hp = std::min(specs[vi].max_hp, slots[vi].hp + heal_amt);
                     }
-                    a.atk_cd = interval;
+                    s.atk_cd = interval;
                     if (use_ps) {
-                        a.power_strike_ready = false;
-                        a.sp = 0.0f;
-                        if (as.skill_trigger == 2 && as.skill_dp_gain <= 0.0f) manual_casts++;
+                        s.power_strike_ready = false;
+                        s.sp = 0.0f;
                     } else if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
-                        a.sp = std::min(as.sp_cost, a.sp + 1.0f);
+                        s.sp = std::min(as.sp_cost, s.sp + 1.0f);
                     }
                 } else {
-                    a.atk_cd = 0.0f;
+                    s.atk_cd = 0.0f;
                 }
             } else {
                 for (int32_t ei = 0; ei < static_cast<int32_t>(enemies.size()); ++ei) {
@@ -577,7 +812,7 @@ void simulate_battle(
                     int32_t er = std::clamp(static_cast<int32_t>(std::lround(e.row)), 0, rows - 1);
                     int32_t ec = std::clamp(static_cast<int32_t>(std::lround(e.col)), 0, cols - 1);
                     int32_t cell = er * cols + ec;
-                    if (e.stealth && e.blocked_by < 0 && (!any_reveal_ally || !stealth_reveal_grid[cell])) continue;
+                    if (e.stealth && e.blocked_by < 0 && (!any_reveal_ally || !stealth_grid[cell])) continue;
                     if (e.blocked_by != u && !mask[cell]) continue;
                     target_buf.push_back(ei);
                 }
@@ -588,7 +823,9 @@ void simulate_battle(
                         float score = 0.0f;
                         if (e.blocked_by == u) score -= 1000.0f;
                         if (as.air_priority && sp.is_aerial) score -= 500.0f;
-                        int32_t rlen = (e.route_idx >= 0 && e.route_idx < num_routes) ? routes[e.route_idx].length : 1;
+                        int32_t rlen = (e.route_idx >= 0 && e.route_idx < static_cast<int32_t>(routes.size()))
+                                           ? routes[e.route_idx].length
+                                           : 1;
                         score += static_cast<float>(std::max(0, rlen - 1 - e.step_idx));
                         return score;
                     };
@@ -606,10 +843,14 @@ void simulate_battle(
                         EnemyState& te = enemies[ti];
                         if (!te.alive) continue;
                         const CSpawnSpec& tsp = spawns[te.spec_idx];
-                        float d = calc_damage(atk, dmg_type, tsp.defense, tsp.res);
+                        float atk_eff = tsp.is_aerial ? (atk * s.tile_air_mult) : atk;
+                        float d = calc_hit_damage(atk_eff, hits, dmg_type, tsp.defense, tsp.res);
                         float tc = te.col;
                         float tr = te.row;
-                        deal_enemy_dmg(te, d);
+                        deal_enemy_dmg(te, d, u);
+                        if (as.dp_on_hit > 0.0f) {
+                            dp = std::min(cfg.max_dp, dp + as.dp_on_hit);
+                        }
                         if (splash > 0.05f) {
                             float s2 = splash * splash;
                             for (int32_t oi = 0; oi < static_cast<int32_t>(enemies.size()); ++oi) {
@@ -621,26 +862,26 @@ void simulate_battle(
                                 float dc = oe.col - tc;
                                 float dr = oe.row - tr;
                                 if (dc * dc + dr * dr <= s2) {
-                                    deal_enemy_dmg(oe, calc_damage(atk, dmg_type, osp.defense, osp.res));
+                                    float oa = osp.is_aerial ? (atk * s.tile_air_mult) : atk;
+                                    deal_enemy_dmg(oe, calc_hit_damage(oa, hits, dmg_type, osp.defense, osp.res), u);
                                 }
                             }
                         }
                     }
-                    a.atk_cd = interval;
+                    s.atk_cd = interval;
                     if (use_ps) {
-                        a.power_strike_ready = false;
-                        a.sp = 0.0f;
-                        if (as.skill_trigger == 2 && as.skill_dp_gain <= 0.0f) manual_casts++;
+                        s.power_strike_ready = false;
+                        s.sp = 0.0f;
                     } else if (!sk_on && as.sp_mode == 1 && as.sp_cost > 0.0f) {
-                        a.sp = std::min(as.sp_cost, a.sp + 1.0f);
+                        s.sp = std::min(as.sp_cost, s.sp + 1.0f);
                     }
                 } else {
-                    a.atk_cd = 0.0f;
+                    s.atk_cd = 0.0f;
                 }
             }
         }
 
-        // 6. Enemy melee & ranged attacks against deployed allies.
+        // Enemy attacks against deployed allies
         for (auto& e : enemies) {
             if (!e.alive || e.revive_invuln > 0.0f) continue;
             const CSpawnSpec& sp = spawns[e.spec_idx];
@@ -648,38 +889,37 @@ void simulate_battle(
             e.atk_cd -= dt;
             if (e.atk_cd > 0.0f) continue;
 
-            int32_t tgt_uid = -1;
-            if (e.blocked_by >= 0 && deployed[e.blocked_by].alive) {
-                tgt_uid = e.blocked_by;
+            int32_t tgt_u = -1;
+            if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
+                tgt_u = e.blocked_by;
             } else if (sp.is_ranged && sp.range_radius > 0.05f) {
                 float r2 = sp.range_radius * sp.range_radius;
                 int32_t best_seq = -1;
-                for (int32_t u = 0; u < static_cast<int32_t>(deployed.size()); ++u) {
-                    const AllyState& a = deployed[u];
-                    if (!a.alive) continue;
-                    const CAllySpec& as = allies[a.spec_idx];
-                    float dc = static_cast<float>(as.col) - e.col;
-                    float dr = static_cast<float>(as.row) - e.row;
-                    if (dc * dc + dr * dr <= r2 && a.deploy_seq > best_seq) {
-                        best_seq = a.deploy_seq;
-                        tgt_uid = u;
+                for (int32_t u = 0; u < num_pool; ++u) {
+                    const PoolSlotState& s = slots[u];
+                    if (s.state != 1) continue;
+                    if (s.tile_camo && s.used_block == 0) continue;  // Authentic Arknights bush camouflage
+                    float dc = static_cast<float>(s.col) - e.col;
+                    float dr = static_cast<float>(s.row) - e.row;
+                    if (dc * dc + dr * dr <= r2 && s.deploy_seq > best_seq) {
+                        best_seq = s.deploy_seq;
+                        tgt_u = u;
                     }
                 }
             }
 
-            if (tgt_uid >= 0) {
-                float tc = static_cast<float>(allies[deployed[tgt_uid].spec_idx].col);
-                float tr = static_cast<float>(allies[deployed[tgt_uid].spec_idx].row);
-                deal_ally_dmg(tgt_uid, sp.atk, sp.dmg_type);
+            if (tgt_u >= 0) {
+                float tc = static_cast<float>(slots[tgt_u].col);
+                float tr = static_cast<float>(slots[tgt_u].row);
+                ev |= deal_ally_dmg(tgt_u, sp.atk, sp.dmg_type, false);
                 if (sp.splash_radius > 0.05f) {
                     float s2 = sp.splash_radius * sp.splash_radius;
-                    for (int32_t u = 0; u < static_cast<int32_t>(deployed.size()); ++u) {
-                        if (u == tgt_uid || !deployed[u].alive) continue;
-                        const CAllySpec& as = allies[deployed[u].spec_idx];
-                        float dc = static_cast<float>(as.col) - tc;
-                        float dr = static_cast<float>(as.row) - tr;
+                    for (int32_t u = 0; u < num_pool; ++u) {
+                        if (u == tgt_u || slots[u].state != 1) continue;
+                        float dc = static_cast<float>(slots[u].col) - tc;
+                        float dr = static_cast<float>(slots[u].row) - tr;
                         if (dc * dc + dr * dr <= s2) {
-                            deal_ally_dmg(u, sp.atk, sp.dmg_type);
+                            ev |= deal_ally_dmg(u, sp.atk, sp.dmg_type, false);
                         }
                     }
                 }
@@ -688,31 +928,753 @@ void simulate_battle(
                 e.atk_cd = 0.0f;
             }
         }
+
+        if (t >= max_t) {
+            done = true;
+            ev |= EV_DONE;
+        }
+        return ev;
     }
 
-    bool cleared = (lp > 0) && (next_spawn >= num_spawns) && (killed + leaked >= num_spawns);
-    int32_t stars = 0;
-    if (cleared) {
-        if (leaked == 0 && ally_deaths == 0) stars = 3;
-        else if (leaked == 0) stars = 2;
-        else stars = 1;
+    void fill_result(CSimResult* out) const {
+        const int32_t num_spawns = static_cast<int32_t>(spawns.size());
+        bool cleared = (lp > 0) && (next_spawn >= num_spawns) && (killed + leaked >= num_spawns);
+        int32_t stars = 0;
+        if (cleared) {
+            if (leaked == 0 && ally_deaths == 0) stars = 3;
+            else if (leaked == 0) stars = 2;
+            else stars = 1;
+        }
+        out->cleared = cleared ? 1 : 0;
+        out->stars = stars;
+        out->life_points_left = lp;
+        out->max_life_points = max_lp;
+        out->enemies_killed = killed;
+        out->total_enemies = num_spawns;
+        out->leaked_count = leaked;
+        out->ally_deaths = ally_deaths;
+        out->manual_skill_casts = manual_casts;
+        out->deployed_count = total_deploys;
+        out->unique_deployed_count = unique_deployed;
+        out->retreat_count = retreat_count;
+        out->redeploy_count = redeploy_count;
+        out->save_retreat_count = save_retreat_count;
+        out->duration_sec = t;
+        out->damage_ratio = (total_enemy_hp > 0.0f) ? std::clamp(damage_dealt / total_enemy_hp, 0.0f, 1.0f) : 1.0f;
+        out->total_dp_spent = total_dp_spent;
+        out->min_ally_hp_ratio = (total_deploys == 0) ? 0.0f : std::clamp(min_hp_ratio, 0.0f, 1.0f);
+        out->peak_dp_wait_sec = peak_dp_wait;
+    }
+};
+
+// Precompute unique flat grid cells traversed by each route (for O(spawns) upcoming threat).
+static void build_route_cells(SimSession* ss) {
+    ss->route_cells.assign(ss->routes.size(), {});
+    std::vector<uint8_t> seen(static_cast<size_t>(ss->grid_size), 0);
+    for (size_t ri = 0; ri < ss->routes.size(); ++ri) {
+        const CRouteMeta& rm = ss->routes[ri];
+        if (rm.length <= 0) continue;
+        std::fill(seen.begin(), seen.end(), 0);
+        auto& out = ss->route_cells[ri];
+        for (int32_t k = 0; k < rm.length; ++k) {
+            const CRouteStep& a = ss->route_steps[rm.offset + k];
+            int32_t ar = std::clamp(static_cast<int32_t>(std::lround(a.row)), 0, ss->rows - 1);
+            int32_t ac = std::clamp(static_cast<int32_t>(std::lround(a.col)), 0, ss->cols - 1);
+            int32_t c0 = ar * ss->cols + ac;
+            if (!seen[c0]) {
+                seen[c0] = 1;
+                out.push_back(c0);
+            }
+            if (k + 1 < rm.length) {
+                const CRouteStep& b = ss->route_steps[rm.offset + k + 1];
+                if (b.teleport_jump) continue;
+                float dist = std::hypot(b.col - a.col, b.row - a.row);
+                int32_t nsub = std::max(1, static_cast<int32_t>(std::ceil(dist * 2.0f)));
+                for (int32_t j = 1; j <= nsub; ++j) {
+                    float f = static_cast<float>(j) / static_cast<float>(nsub);
+                    int32_t rr = std::clamp(static_cast<int32_t>(std::lround(a.row + (b.row - a.row) * f)), 0, ss->rows - 1);
+                    int32_t cc = std::clamp(static_cast<int32_t>(std::lround(a.col + (b.col - a.col) * f)), 0, ss->cols - 1);
+                    int32_t ci = rr * ss->cols + cc;
+                    if (!seen[ci]) {
+                        seen[ci] = 1;
+                        out.push_back(ci);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void rt_reset(SimSession* ss, const CAllySpec* pool_specs, int32_t num_pool) {
+    if (!ss) return;
+    ss->num_pool = std::max(0, num_pool);
+    ss->specs.assign(pool_specs, pool_specs + ss->num_pool);
+    ss->slots.assign(static_cast<size_t>(ss->num_pool), PoolSlotState{});
+    for (int32_t u = 0; u < ss->num_pool; ++u) {
+        ss->slots[u].tile_idx = -1;
+        ss->slots[u].hp = std::max(1.0f, ss->specs[u].max_hp);
+        ss->slots[u].tile_def_mult = 1.0f;
+        ss->slots[u].tile_air_mult = 1.0f;
+    }
+    const size_t mask_sz = static_cast<size_t>(ss->num_pool) * static_cast<size_t>(ss->grid_size);
+    ss->base_mask.assign(mask_sz, 0);
+    ss->skill_mask.assign(mask_sz, 0);
+    ss->occ_grid.assign(static_cast<size_t>(ss->grid_size), -1);
+    ss->dmg_cov_cnt.assign(static_cast<size_t>(ss->grid_size), 0);
+    ss->heal_cov_cnt.assign(static_cast<size_t>(ss->grid_size), 0);
+    ss->stealth_grid.assign(static_cast<size_t>(ss->grid_size), 0);
+
+    ss->enemies.clear();
+    ss->next_spawn = 0;
+    ss->deploy_seq = 0;
+    ss->active_deploy_used = 0;
+    ss->lp = ss->max_lp;
+    ss->killed = 0;
+    ss->leaked = 0;
+    ss->ally_deaths = 0;
+    ss->manual_casts = 0;
+    ss->total_deploys = 0;
+    ss->unique_deployed = 0;
+    ss->retreat_count = 0;
+    ss->redeploy_count = 0;
+    ss->save_retreat_count = 0;
+    ss->alive_enemies = 0;
+    ss->dp = ss->cfg.initial_dp;
+    ss->total_dp_spent = 0.0f;
+    ss->damage_dealt = 0.0f;
+    ss->min_hp_ratio = 1.0f;
+    ss->cur_dp_wait = 0.0f;
+    ss->peak_dp_wait = 0.0f;
+    ss->t = 0.0f;
+    ss->done = false;
+    ss->any_reveal_ally = false;
+    ss->auto_fire_manual_skills = false;
+    ss->was_affordable.assign(static_cast<size_t>(ss->num_pool), 0);
+    for (int32_t u = 0; u < ss->num_pool; ++u) {
+        ss->was_affordable[u] = (ss->dp + 1e-4f >= ss->specs[u].cost) ? 1 : 0;
+    }
+}
+
+SimSession* rt_create(
+    const CStageConfig* cfg,
+    const CRouteStep* route_steps,
+    int32_t num_route_steps,
+    const CRouteMeta* routes,
+    int32_t num_routes,
+    const CSpawnSpec* spawns,
+    int32_t num_spawns,
+    const float* tile_def_mult,
+    const float* tile_regen_hps,
+    const float* tile_hazard_dps,
+    const float* tile_air_mult,
+    const uint8_t* tile_camo,
+    int32_t num_enemy_types
+) {
+    auto* ss = new SimSession();
+    ss->cfg = *cfg;
+    ss->rows = std::max(1, cfg->rows);
+    ss->cols = std::max(1, cfg->cols);
+    ss->grid_size = ss->rows * ss->cols;
+    ss->max_lp = std::max(1, cfg->max_lp);
+    ss->char_limit = std::max(1, cfg->char_limit);
+    ss->dt = std::max(0.05f, cfg->dt);
+    ss->num_enemy_types = std::max(1, num_enemy_types);
+
+    if (num_route_steps > 0 && route_steps) {
+        ss->route_steps.assign(route_steps, route_steps + num_route_steps);
+    }
+    if (num_routes > 0 && routes) {
+        ss->routes.assign(routes, routes + num_routes);
+    }
+    if (num_spawns > 0 && spawns) {
+        ss->spawns.assign(spawns, spawns + num_spawns);
+    }
+    ss->type_total_counts.assign(static_cast<size_t>(ss->num_enemy_types), 0);
+    ss->total_enemy_hp = 0.0f;
+    for (const auto& sp : ss->spawns) {
+        ss->total_enemy_hp += std::max(1.0f, sp.max_hp);
+        if (sp.has_revive) {
+            ss->total_enemy_hp += std::max(1.0f, sp.max_hp * sp.revive_hp_ratio);
+        }
+        if (sp.type_slot >= 0 && sp.type_slot < ss->num_enemy_types) {
+            ss->type_total_counts[sp.type_slot]++;
+        }
+    }
+    if (ss->total_enemy_hp <= 0.0f) ss->total_enemy_hp = 1.0f;
+
+    ss->last_spawn_t = ss->spawns.empty() ? 0.0f : ss->spawns.back().spawn_time;
+    float default_max_t = std::min(480.0f, std::max(120.0f, ss->last_spawn_t + 200.0f));
+    ss->max_t = std::max(cfg->max_time, default_max_t);
+
+    const size_t gs = static_cast<size_t>(ss->grid_size);
+    ss->tile_def_mult.assign(gs, 1.0f);
+    ss->tile_regen_hps.assign(gs, 0.0f);
+    ss->tile_hazard_dps.assign(gs, 0.0f);
+    ss->tile_air_mult.assign(gs, 1.0f);
+    ss->tile_camo.assign(gs, 0);
+    if (tile_def_mult) std::memcpy(ss->tile_def_mult.data(), tile_def_mult, gs * sizeof(float));
+    if (tile_regen_hps) std::memcpy(ss->tile_regen_hps.data(), tile_regen_hps, gs * sizeof(float));
+    if (tile_hazard_dps) std::memcpy(ss->tile_hazard_dps.data(), tile_hazard_dps, gs * sizeof(float));
+    if (tile_air_mult) std::memcpy(ss->tile_air_mult.data(), tile_air_mult, gs * sizeof(float));
+    if (tile_camo) std::memcpy(ss->tile_camo.data(), tile_camo, gs * sizeof(uint8_t));
+
+    build_route_cells(ss);
+    ss->enemies.reserve(static_cast<size_t>(std::max(1, num_spawns)));
+    ss->target_buf.reserve(16);
+    rt_reset(ss, nullptr, 0);
+    return ss;
+}
+
+void rt_destroy(SimSession* ss) {
+    delete ss;
+}
+
+int32_t rt_deploy(
+    SimSession* ss,
+    int32_t u,
+    int32_t tile_idx,
+    int32_t row,
+    int32_t col,
+    int32_t dir,
+    const int32_t* base_cells,
+    int32_t base_len,
+    const int32_t* skill_cells,
+    int32_t skill_len
+) {
+    if (!ss || ss->done || u < 0 || u >= ss->num_pool) return 0;
+    if (row < 0 || row >= ss->rows || col < 0 || col >= ss->cols) return 0;
+    PoolSlotState& s = ss->slots[u];
+    const CAllySpec& as = ss->specs[u];
+    if (s.state != 0) return 0;
+    int32_t cell = row * ss->cols + col;
+    if (ss->occ_grid[cell] >= 0) return 0;
+    if (as.uses_deploy_limit != 0 && ss->active_deploy_used >= ss->char_limit) return 0;
+    float cost = next_deploy_cost(as, s.deploy_count);
+    if (ss->dp + 1e-4f < cost) return 0;
+
+    ss->dp = std::max(0.0f, ss->dp - cost);
+    ss->total_dp_spent += cost;
+    if (s.deploy_count > 0) ss->redeploy_count++;
+    if (!s.ever_deployed) {
+        s.ever_deployed = true;
+        ss->unique_deployed++;
+    }
+    ss->total_deploys++;
+    s.deploy_count++;
+    s.last_paid_cost = cost;
+    s.state = 1;
+    s.tile_idx = tile_idx;
+    s.row = row;
+    s.col = col;
+    s.dir = dir & 3;
+    s.deploy_seq = ss->deploy_seq++;
+    s.used_block = 0;
+    s.hp = std::max(1.0f, as.max_hp);
+    s.recent_dmg = 0.0f;
+    s.atk_cd = 0.0f;
+    s.sp = std::clamp(as.init_sp, 0.0f, std::max(0.0f, as.sp_cost));
+    s.skill_left = 0.0f;
+    s.inf_active = false;
+    s.power_strike_ready = false;
+    s.low_hp_notified = false;
+    s.skill_ready_notified = false;
+    s.time_on_field = 0.0f;
+    s.tile_def_mult = ss->tile_def_mult[cell];
+    s.tile_regen_hps = ss->tile_regen_hps[cell];
+    s.tile_hazard_dps = ss->tile_hazard_dps[cell];
+    s.tile_air_mult = ss->tile_air_mult[cell];
+    s.tile_camo = (ss->tile_camo[cell] != 0);
+
+    // Authentic Arknights on-deploy passive/timed skills (e.g., Utage S2, Gravel S1/S2, robots)
+    if (as.sp_cost <= 0.0f && as.skill_duration > 0.0f && as.skill_duration < 900.0f) {
+        s.skill_left = as.skill_duration;
     }
 
-    out->cleared = cleared ? 1 : 0;
-    out->stars = stars;
-    out->life_points_left = lp;
-    out->max_life_points = max_lp;
-    out->enemies_killed = killed;
-    out->total_enemies = num_spawns;
-    out->leaked_count = leaked;
-    out->ally_deaths = ally_deaths;
-    out->manual_skill_casts = manual_casts;
-    out->deployed_count = static_cast<int32_t>(deployed.size());
-    out->duration_sec = t;
-    out->damage_ratio = (total_enemy_hp > 0.0f) ? std::clamp(damage_dealt / total_enemy_hp, 0.0f, 1.0f) : 1.0f;
-    out->total_dp_spent = total_dp_spent;
-    out->min_ally_hp_ratio = deployed.empty() ? 0.0f : std::clamp(min_hp_ratio, 0.0f, 1.0f);
-    out->peak_dp_wait_sec = peak_dp_wait;
+    uint8_t* bm = ss->base_mask.data() + static_cast<size_t>(u) * ss->grid_size;
+    uint8_t* sm = ss->skill_mask.data() + static_cast<size_t>(u) * ss->grid_size;
+    std::memset(bm, 0, static_cast<size_t>(ss->grid_size));
+    std::memset(sm, 0, static_cast<size_t>(ss->grid_size));
+    for (int32_t k = 0; k < base_len; ++k) {
+        int32_t ci = base_cells[k];
+        if (ci >= 0 && ci < ss->grid_size) bm[ci] = 1;
+    }
+    for (int32_t k = 0; k < skill_len; ++k) {
+        int32_t ci = skill_cells[k];
+        if (ci >= 0 && ci < ss->grid_size) sm[ci] = 1;
+    }
+    bm[cell] = 1;
+    sm[cell] = 1;
+
+    ss->occ_grid[cell] = u;
+    ss->add_slot_coverage(u, +1);
+    if (as.uses_deploy_limit != 0) ss->active_deploy_used++;
+    if (as.reveals_stealth != 0) ss->any_reveal_ally = true;
+
+    // Refresh affordability flags after spending DP
+    for (int32_t v = 0; v < ss->num_pool; ++v) {
+        if (ss->slots[v].state == 0) {
+            ss->was_affordable[v] = (ss->dp + 1e-4f >= next_deploy_cost(ss->specs[v], ss->slots[v].deploy_count)) ? 1 : 0;
+        }
+    }
+    return 1;
+}
+
+int32_t rt_retreat(SimSession* ss, int32_t u) {
+    if (!ss || ss->done || u < 0 || u >= ss->num_pool) return 0;
+    if (ss->slots[u].state != 1) return 0;
+    bool was_save = false;
+    ss->remove_slot_from_field(u, true, was_save);
+    for (int32_t v = 0; v < ss->num_pool; ++v) {
+        if (ss->slots[v].state == 0) {
+            ss->was_affordable[v] = (ss->dp + 1e-4f >= next_deploy_cost(ss->specs[v], ss->slots[v].deploy_count)) ? 1 : 0;
+        }
+    }
+    return was_save ? 2 : 1;
+}
+
+int32_t rt_activate_skill(SimSession* ss, int32_t u) {
+    if (!ss || ss->done || !ss->can_activate_manual_skill(u)) return 0;
+    ss->trigger_skill_now(u, true);
+    ss->slots[u].skill_ready_notified = false;
+    return 1;
+}
+
+void rt_advance(
+    SimSession* ss,
+    float max_wait_sec,
+    float min_wait_sec,
+    int32_t wake_on_events,
+    float auto_skip_idle_sec,
+    CStepDelta* out
+) {
+    CStepDelta d{};
+    if (!ss) {
+        if (out) *out = d;
+        return;
+    }
+    const int32_t k0 = ss->killed;
+    const int32_t l0 = ss->leaked;
+    const int32_t ad0 = ss->ally_deaths;
+    const float dmg0 = ss->damage_dealt;
+    const float t0 = ss->t;
+
+    const float cap_sec = std::max(ss->dt, std::max(max_wait_sec, auto_skip_idle_sec));
+    const int32_t max_ticks = std::max(1, static_cast<int32_t>(std::ceil(cap_sec / ss->dt)));
+    int32_t acc_ev = 0;
+
+    for (int32_t i = 0; i < max_ticks; ++i) {
+        if (ss->done) {
+            acc_ev |= EV_DONE;
+            break;
+        }
+        int32_t ev = ss->tick_one();
+        acc_ev |= ev;
+        if (ev & EV_DONE) break;
+
+        float elapsed = ss->t - t0;
+        // Urgent safety events wake immediately (even before min_wait_sec)
+        if ((wake_on_events != 0) && (ev & (EV_LOW_HP | EV_LEAK | EV_ALLY_DEATH))) {
+            break;
+        }
+        if ((wake_on_events != 0) && elapsed + 1e-5f >= min_wait_sec) {
+            if (ev & (EV_DP_UNLOCK | EV_SKILL_READY | EV_REDEPLOY_READY | EV_NEAR_GOAL)) {
+                break;
+            }
+        }
+        if (elapsed + 1e-5f >= max_wait_sec) {
+            // Optional idle skip: if nothing can be deployed or skilled and no ally is hurt, keep ticking up to auto_skip_idle_sec
+            if (auto_skip_idle_sec > max_wait_sec + 1e-4f) {
+                bool any_actionable = false;
+                for (int32_t u = 0; u < ss->num_pool; ++u) {
+                    const PoolSlotState& s = ss->slots[u];
+                    const CAllySpec& as = ss->specs[u];
+                    if (s.state == 0) {
+                        bool slot_ok = (as.uses_deploy_limit == 0) || (ss->active_deploy_used < ss->char_limit);
+                        if (slot_ok && ss->dp + 1e-4f >= next_deploy_cost(as, s.deploy_count)) {
+                            any_actionable = true;
+                            break;
+                        }
+                    } else if (s.state == 1) {
+                        if (ss->can_activate_manual_skill(u) || s.hp < as.max_hp * 0.50f) {
+                            any_actionable = true;
+                            break;
+                        }
+                    }
+                }
+                if (!any_actionable) continue;
+            }
+            break;
+        }
+    }
+
+    d.event_mask = acc_ev;
+    d.delta_kills = ss->killed - k0;
+    d.delta_leaks = ss->leaked - l0;
+    d.delta_deaths = ss->ally_deaths - ad0;
+    d.delta_damage_ratio = (ss->damage_dealt - dmg0) / std::max(1.0f, ss->total_enemy_hp);
+    d.elapsed_sec = ss->t - t0;
+    d.cur_time = ss->t;
+    d.cur_dp = ss->dp;
+    if (out) *out = d;
+}
+
+void rt_run_to_end(SimSession* ss, CStepDelta* out) {
+    CStepDelta d{};
+    if (!ss) {
+        if (out) *out = d;
+        return;
+    }
+    const int32_t k0 = ss->killed;
+    const int32_t l0 = ss->leaked;
+    const int32_t ad0 = ss->ally_deaths;
+    const float dmg0 = ss->damage_dealt;
+    const float t0 = ss->t;
+    int32_t acc_ev = 0;
+    const int32_t safety = static_cast<int32_t>(std::ceil((ss->max_t - ss->t) / ss->dt)) + 4;
+    for (int32_t i = 0; i < safety && !ss->done; ++i) {
+        acc_ev |= ss->tick_one();
+    }
+    d.event_mask = acc_ev | EV_DONE;
+    d.delta_kills = ss->killed - k0;
+    d.delta_leaks = ss->leaked - l0;
+    d.delta_deaths = ss->ally_deaths - ad0;
+    d.delta_damage_ratio = (ss->damage_dealt - dmg0) / std::max(1.0f, ss->total_enemy_hp);
+    d.elapsed_sec = ss->t - t0;
+    d.cur_time = ss->t;
+    d.cur_dp = ss->dp;
+    if (out) *out = d;
+}
+
+void rt_get_result(const SimSession* ss, CSimResult* out) {
+    if (!ss || !out) return;
+    ss->fill_result(out);
+}
+
+// Fill live observation vectors & legal action masks in a single native C++ pass.
+// Buffer layouts:
+//   meta_dyn          : float[12]
+//   tile_dyn          : float[num_tiles * 11]  (occ, dmg_cov, heal_cov, blk_free, blk_used, ally_hp, live_cnt, live_hp, unblk_near, upcoming, buff)
+//   unit_dyn          : float[num_pool * 20]
+//   enemy_dyn         : float[num_enemy_types * 4]
+//   live_enemy_pad    : float[grid_size + 1]   (trailing sentinel = 0)
+//   upcoming_enemy_pad: float[grid_size + 1]   (trailing sentinel = 0)
+//   ally_cells_pad    : float[grid_size + 1]   (trailing sentinel = 0)
+//   dmg_cov_pad       : float[grid_size + 1]   (trailing sentinel = 0)
+//   heal_cov_pad      : float[grid_size + 1]   (trailing sentinel = 0)
+//   legal_deploy      : uint8[num_pool]
+//   legal_skill       : uint8[num_pool]
+//   legal_retreat     : uint8[num_pool]
+void rt_fill_obs(
+    const SimSession* ss,
+    const int32_t* tile_rows,
+    const int32_t* tile_cols,
+    int32_t num_tiles,
+    float retreat_min_stay_sec,
+    float* meta_dyn,
+    float* tile_dyn,
+    float* unit_dyn,
+    float* enemy_dyn,
+    float* live_enemy_pad,
+    float* upcoming_enemy_pad,
+    float* ally_cells_pad,
+    float* dmg_cov_pad,
+    float* heal_cov_pad,
+    uint8_t* legal_deploy,
+    uint8_t* legal_skill,
+    uint8_t* legal_retreat
+) {
+    if (!ss) return;
+    const int32_t gs = ss->grid_size;
+    const int32_t rows = ss->rows;
+    const int32_t cols = ss->cols;
+    const int32_t num_spawns = static_cast<int32_t>(ss->spawns.size());
+
+    std::memset(live_enemy_pad, 0, static_cast<size_t>(gs + 1) * sizeof(float));
+    std::memset(upcoming_enemy_pad, 0, static_cast<size_t>(gs + 1) * sizeof(float));
+    std::memset(ally_cells_pad, 0, static_cast<size_t>(gs + 1) * sizeof(float));
+    for (int32_t c = 0; c < gs; ++c) {
+        dmg_cov_pad[c] = static_cast<float>(ss->dmg_cov_cnt[c]);
+        heal_cov_pad[c] = static_cast<float>(ss->heal_cov_cnt[c]);
+    }
+    dmg_cov_pad[gs] = 0.0f;
+    heal_cov_pad[gs] = 0.0f;
+
+    // Reusable per-cell live counts & HP (zero heap allocation)
+    ss->scr_ecnt.assign(static_cast<size_t>(gs), 0.0f);
+    ss->scr_ehp.assign(static_cast<size_t>(gs), 0.0f);
+    auto& cell_ecnt = ss->scr_ecnt;
+    auto& cell_ehp = ss->scr_ehp;
+
+    const int32_t ne = ss->num_enemy_types;
+    std::memset(enemy_dyn, 0, static_cast<size_t>(ne * 4) * sizeof(float));
+    ss->scr_t_alive.assign(static_cast<size_t>(ne), 0);
+    ss->scr_t_rem.assign(static_cast<size_t>(ne), 0);
+    ss->scr_t_unblk.assign(static_cast<size_t>(ne), 0);
+    ss->scr_t_prog.assign(static_cast<size_t>(ne), 0.0f);
+    auto& type_alive = ss->scr_t_alive;
+    auto& type_rem = ss->scr_t_rem;
+    auto& type_unblk = ss->scr_t_unblk;
+    auto& type_prog = ss->scr_t_prog;
+
+    int32_t unblocked_now = 0;
+    int32_t alive_now = 0;
+    float total_live_w = 0.0f;
+    for (const auto& e : ss->enemies) {
+        if (!e.alive) continue;
+        alive_now++;
+        bool unblk = (e.blocked_by < 0);
+        if (unblk) unblocked_now++;
+        const CSpawnSpec& sp = ss->spawns[e.spec_idx];
+        int32_t er = std::clamp(static_cast<int32_t>(std::lround(e.row)), 0, rows - 1);
+        int32_t ec = std::clamp(static_cast<int32_t>(std::lround(e.col)), 0, cols - 1);
+        int32_t ci = er * cols + ec;
+        cell_ecnt[ci] += 1.0f;
+        cell_ehp[ci] += e.hp;
+        float w = std::log1p(std::max(1.0f, e.hp)) * (unblk ? 1.5f : 0.8f);
+        live_enemy_pad[ci] += w;
+        total_live_w += w;
+
+        if (sp.type_slot >= 0 && sp.type_slot < ne) {
+            type_alive[sp.type_slot]++;
+            type_rem[sp.type_slot]++;
+            if (unblk) type_unblk[sp.type_slot]++;
+            if (e.route_idx >= 0 && e.route_idx < static_cast<int32_t>(ss->routes.size())) {
+                int32_t rlen = std::max(2, ss->routes[e.route_idx].length);
+                float pr = std::clamp(static_cast<float>(e.step_idx) / static_cast<float>(rlen - 1), 0.0f, 1.0f);
+                if (pr > type_prog[sp.type_slot]) type_prog[sp.type_slot] = pr;
+            }
+        }
+    }
+    if (total_live_w > 1e-4f) {
+        float inv_lw = 1.0f / total_live_w;
+        for (int32_t c = 0; c < gs; ++c) live_enemy_pad[c] *= inv_lw;
+    }
+
+    // Upcoming wave route threat (enemies spawning within next 24s)
+    const float horizon = ss->t + 24.0f;
+    float total_up_w = 0.0f;
+    for (int32_t si = ss->next_spawn; si < num_spawns; ++si) {
+        const CSpawnSpec& sp = ss->spawns[si];
+        if (sp.type_slot >= 0 && sp.type_slot < ne) {
+            type_rem[sp.type_slot]++;
+        }
+        if (sp.spawn_time <= horizon && sp.route_idx >= 0 && sp.route_idx < static_cast<int32_t>(ss->route_cells.size())) {
+            float decay = 1.0f - 0.65f * std::clamp((sp.spawn_time - ss->t) / 24.0f, 0.0f, 1.0f);
+            float w = decay * std::log1p(std::max(1.0f, sp.max_hp)) * 0.15f;
+            for (int32_t ci : ss->route_cells[sp.route_idx]) {
+                upcoming_enemy_pad[ci] += w;
+                total_up_w += w;
+            }
+        }
+    }
+    if (total_up_w > 1e-4f) {
+        float inv_uw = 1.0f / total_up_w;
+        for (int32_t c = 0; c < gs; ++c) upcoming_enemy_pad[c] *= inv_uw;
+    }
+
+    for (int32_t k = 0; k < ne; ++k) {
+        int32_t tot_k = std::max(1, ss->type_total_counts[k]);
+        float* ed = enemy_dyn + k * 4;
+        ed[0] = static_cast<float>(type_rem[k]) / static_cast<float>(tot_k);
+        ed[1] = std::min(1.5f, static_cast<float>(type_alive[k]) / static_cast<float>(std::min(10, tot_k)));
+        ed[2] = type_prog[k];
+        ed[3] = std::min(1.5f, static_cast<float>(type_unblk[k]) / static_cast<float>(std::min(8, tot_k)));
+    }
+
+    // Min live ally HP & ally_cells_pad
+    float min_live_hp = 1.0f;
+    for (int32_t u = 0; u < ss->num_pool; ++u) {
+        const PoolSlotState& s = ss->slots[u];
+        if (s.state == 1) {
+            float r = std::clamp(s.hp / std::max(1.0f, ss->specs[u].max_hp), 0.0f, 1.0f);
+            if (r < min_live_hp) min_live_hp = r;
+            if (ss->specs[u].cannot_be_healed == 0) {
+                ally_cells_pad[s.row * cols + s.col] = 1.0f;
+            }
+        }
+    }
+
+    // meta_dyn[12]
+    float est_dur = std::max(20.0f, ss->last_spawn_t + 30.0f);
+    float next_sp_in = (ss->next_spawn < num_spawns) ? std::max(0.0f, ss->spawns[ss->next_spawn].spawn_time - ss->t) : 20.0f;
+    int32_t rem_total = (num_spawns - ss->next_spawn) + alive_now;
+    meta_dyn[0] = std::min(1.5f, ss->t / est_dur);
+    meta_dyn[1] = std::clamp(ss->dp / std::max(1.0f, ss->cfg.max_dp), 0.0f, 1.0f);
+    meta_dyn[2] = std::clamp(ss->dp / 40.0f, 0.0f, 2.0f);
+    meta_dyn[3] = std::clamp(static_cast<float>(ss->lp) / static_cast<float>(ss->max_lp), 0.0f, 1.0f);
+    meta_dyn[4] = std::min(1.0f, static_cast<float>(ss->ally_deaths) / 3.0f);
+    meta_dyn[5] = std::min(1.0f, static_cast<float>(ss->leaked) / static_cast<float>(ss->max_lp));
+    meta_dyn[6] = std::clamp(static_cast<float>(ss->active_deploy_used) / static_cast<float>(ss->char_limit), 0.0f, 1.0f);
+    meta_dyn[7] = std::min(1.5f, static_cast<float>(alive_now) / static_cast<float>(std::max(1, std::min(20, num_spawns))));
+    meta_dyn[8] = static_cast<float>(rem_total) / static_cast<float>(std::max(1, num_spawns));
+    meta_dyn[9] = std::min(1.5f, static_cast<float>(unblocked_now) / static_cast<float>(std::max(1, std::min(12, num_spawns))));
+    meta_dyn[10] = min_live_hp;
+    meta_dyn[11] = std::min(1.0f, next_sp_in / 20.0f);
+
+    // tile_dyn[num_tiles * 11]
+    for (int32_t ti = 0; ti < num_tiles; ++ti) {
+        int32_t r = tile_rows[ti];
+        int32_t c = tile_cols[ti];
+        int32_t ci = r * cols + c;
+        float* td = tile_dyn + ti * 11;
+        int32_t occ_u = ss->occ_grid[ci];
+        td[0] = (occ_u >= 0) ? 1.0f : 0.0f;
+        td[1] = std::min(1.0f, static_cast<float>(ss->dmg_cov_cnt[ci]) / 3.0f);
+        td[2] = std::min(1.0f, static_cast<float>(ss->heal_cov_cnt[ci]) / 2.0f);
+        if (occ_u >= 0) {
+            const PoolSlotState& s = ss->slots[occ_u];
+            const CAllySpec& as = ss->specs[occ_u];
+            int32_t cap = (s.skill_left > 0.0f || s.inf_active) ? as.skill_block_cnt : as.block_cnt;
+            td[3] = std::min(1.0f, static_cast<float>(std::max(0, cap - s.used_block)) / 4.0f);
+            td[4] = std::min(1.0f, static_cast<float>(s.used_block) / 4.0f);
+            td[5] = std::clamp(s.hp / std::max(1.0f, as.max_hp), 0.0f, 1.0f);
+        } else {
+            td[3] = 0.0f;
+            td[4] = 0.0f;
+            td[5] = 0.0f;
+        }
+        td[6] = std::min(1.5f, cell_ecnt[ci] / 4.0f);
+        td[7] = std::min(1.2f, std::log1p(cell_ehp[ci]) / 10.0f);
+        // Count live unblocked enemies within 1.65 tiles
+        float un_near = 0.0f;
+        for (const auto& e : ss->enemies) {
+            if (!e.alive || e.blocked_by >= 0) continue;
+            float dr = e.row - static_cast<float>(r);
+            float dc = e.col - static_cast<float>(c);
+            if (dr * dr + dc * dc <= 1.65f * 1.65f) un_near += 1.0f;
+        }
+        td[8] = std::min(1.5f, un_near / 4.0f);
+        td[9] = std::min(1.0f, upcoming_enemy_pad[ci] * 6.0f);
+        float bsc = 0.0f;
+        if (ss->tile_def_mult[ci] > 1.05f) bsc += 0.4f;
+        if (ss->tile_def_mult[ci] < 0.95f) bsc -= 0.4f;
+        if (ss->tile_regen_hps[ci] > 1.0f) bsc += 0.5f;
+        if (ss->tile_hazard_dps[ci] > 1.0f) bsc -= 0.5f;
+        if (ss->tile_air_mult[ci] > 1.05f) bsc += 0.25f;
+        if (ss->tile_camo[ci] != 0) bsc += 0.45f;
+        td[10] = std::clamp(bsc, -1.0f, 1.0f);
+    }
+
+    // unit_dyn[num_pool * 20] + legal action masks
+    const float inv_r = 1.0f / std::max(1.0f, static_cast<float>(rows - 1));
+    const float inv_c = 1.0f / std::max(1.0f, static_cast<float>(cols - 1));
+    for (int32_t u = 0; u < ss->num_pool; ++u) {
+        const PoolSlotState& s = ss->slots[u];
+        const CAllySpec& as = ss->specs[u];
+        float* ud = unit_dyn + u * 20;
+        std::memset(ud, 0, 20 * sizeof(float));
+
+        float nc = next_deploy_cost(as, s.deploy_count);
+        ud[0] = (s.state == 0) ? 1.0f : 0.0f;
+        ud[1] = (s.state == 1) ? 1.0f : 0.0f;
+        ud[2] = (s.state == 2) ? 1.0f : 0.0f;
+        ud[3] = std::clamp((ss->dp - nc) / 20.0f, -1.0f, 1.0f);
+        ud[4] = std::clamp(nc / 40.0f, 0.0f, 2.0f);
+        ud[5] = (s.state == 2) ? std::clamp(s.cooldown_left / std::max(1.0f, as.respawn_time), 0.0f, 1.0f) : 0.0f;
+
+        bool can_dep = false;
+        bool can_sk = false;
+        bool can_ret = false;
+
+        if (s.state == 0) {
+            ud[6] = 1.0f;  // full HP ready
+            bool slot_ok = (as.uses_deploy_limit == 0) || (ss->active_deploy_used < ss->char_limit);
+            can_dep = (!ss->done) && slot_ok && (ss->dp + 1e-4f >= nc);
+        } else if (s.state == 1) {
+            float hpr = std::clamp(s.hp / std::max(1.0f, as.max_hp), 0.0f, 1.0f);
+            ud[6] = hpr;
+            ud[7] = std::clamp(s.recent_dmg / std::max(1.0f, as.max_hp), 0.0f, 1.5f);
+            ud[8] = (as.sp_cost > 0.0f) ? std::clamp(s.sp / as.sp_cost, 0.0f, 1.0f) : 0.0f;
+            can_sk = (!ss->done) && ss->can_activate_manual_skill(u);
+            ud[9] = can_sk ? 1.0f : 0.0f;
+            ud[10] = s.inf_active ? 1.0f : ((as.skill_duration > 0.0f) ? std::clamp(s.skill_left / as.skill_duration, 0.0f, 1.0f) : 0.0f);
+            int32_t cap = (s.skill_left > 0.0f || s.inf_active) ? as.skill_block_cnt : as.block_cnt;
+            ud[11] = (cap > 0) ? std::clamp(static_cast<float>(s.used_block) / static_cast<float>(cap), 0.0f, 1.0f) : 0.0f;
+
+            float hp_sum = 0.0f;
+            int32_t e_in = ss->count_enemies_in_range(u, can_sk || s.skill_left > 0.0f || s.inf_active, &hp_sum);
+            ud[12] = std::min(1.5f, static_cast<float>(e_in) / 4.0f);
+            ud[13] = std::min(1.2f, std::log1p(hp_sum) / 10.5f);
+
+            float min_ahp = 1.0f;
+            int32_t inj = ss->count_injured_allies_in_range(u, can_sk || s.skill_left > 0.0f || s.inf_active, 0.85f, &min_ahp);
+            ud[14] = (as.is_heal != 0 || as.skill_is_heal != 0)
+                         ? std::min(1.0f, 0.5f * (static_cast<float>(inj) / 3.0f) + 0.5f * (1.0f - min_ahp))
+                         : 0.0f;
+            ud[15] = static_cast<float>(s.row) * inv_r;
+            ud[16] = static_cast<float>(s.col) * inv_c;
+            ud[17] = static_cast<float>(s.dir) / 3.0f;
+            // Allow immediate emergency retreat when hurt (< 55% HP), otherwise respect tiny stay grace to prevent churn
+            can_ret = (!ss->done) && (s.time_on_field >= retreat_min_stay_sec || hpr < 0.55f);
+        }
+        ud[18] = std::min(1.0f, static_cast<float>(s.deploy_count) / 3.0f);
+        ud[19] = (s.state == 1) ? std::min(1.0f, s.time_on_field / 40.0f) : 0.0f;
+
+        legal_deploy[u] = can_dep ? 1 : 0;
+        legal_skill[u] = can_sk ? 1 : 0;
+        legal_retreat[u] = can_ret ? 1 : 0;
+    }
+}
+
+// =========================================================================
+// Legacy Open-Loop Single-Call Wrapper (shares exact physics with SimSession)
+// =========================================================================
+void simulate_battle(
+    const CStageConfig* cfg,
+    const CRouteStep* route_steps,
+    int32_t num_route_steps,
+    const CRouteMeta* routes,
+    int32_t num_routes,
+    const CSpawnSpec* spawns,
+    int32_t num_spawns,
+    const CAllySpec* allies,
+    int32_t num_allies,
+    const int32_t* range_cells,
+    int32_t num_range_cells,
+    const float* tile_def_mult,
+    const float* tile_regen_hps,
+    const float* tile_hazard_dps,
+    const float* tile_air_mult,
+    const uint8_t* tile_camo,
+    CSimResult* out
+) {
+    SimSession* ss = rt_create(
+        cfg, route_steps, num_route_steps, routes, num_routes, spawns, num_spawns,
+        tile_def_mult, tile_regen_hps, tile_hazard_dps, tile_air_mult, tile_camo, 1
+    );
+    rt_reset(ss, allies, num_allies);
+    ss->auto_fire_manual_skills = true;
+
+    int32_t next_dep = 0;
+    const int32_t max_steps = static_cast<int32_t>(std::ceil(ss->max_t / ss->dt)) + 2;
+    for (int32_t step = 0; step < max_steps && !ss->done; ++step) {
+        bool deployed_any = false;
+        while (next_dep < num_allies) {
+            const CAllySpec& a = allies[next_dep];
+            bool slot_ok = (a.uses_deploy_limit == 0) || (ss->active_deploy_used < ss->char_limit);
+            if (!slot_ok || ss->dp + 1e-4f < a.cost) break;
+            const int32_t* bp = (a.base_range_offset >= 0 && a.base_range_offset + a.base_range_len <= num_range_cells)
+                                    ? (range_cells + a.base_range_offset)
+                                    : nullptr;
+            int32_t bl = bp ? a.base_range_len : 0;
+            const int32_t* sp = (a.skill_range_offset >= 0 && a.skill_range_offset + a.skill_range_len <= num_range_cells)
+                                    ? (range_cells + a.skill_range_offset)
+                                    : nullptr;
+            int32_t sl = sp ? a.skill_range_len : 0;
+            int32_t ok = rt_deploy(ss, next_dep, next_dep, a.row, a.col, 0, bp, bl, sp, sl);
+            next_dep++;
+            if (ok) deployed_any = true;
+        }
+        if (deployed_any) {
+            ss->cur_dp_wait = 0.0f;
+        } else if (next_dep < num_allies && ss->active_deploy_used < ss->char_limit) {
+            ss->cur_dp_wait += ss->dt;
+            if (ss->cur_dp_wait > ss->peak_dp_wait) ss->peak_dp_wait = ss->cur_dp_wait;
+        }
+        ss->tick_one();
+    }
+    ss->fill_result(out);
+    rt_destroy(ss);
 }
 
 }  // extern "C"
