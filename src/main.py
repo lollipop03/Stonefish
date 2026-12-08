@@ -151,12 +151,15 @@ def _cmd_train(args: argparse.Namespace) -> int:
     from src.rl_model import TacticalTransformer, TransformerConfig
     from src.rl_train import (
         PPOConfig,
+        ReSTConfig,
+        ReSTRoundMetrics,
         UpdateMetrics,
         evaluate_greedy_baseline,
         evaluate_policy,
         evaluate_random_baseline,
         format_eval_report,
         train_ppo,
+        train_rest_em,
     )
 
     torch.set_num_threads(max(1, int(args.threads)))
@@ -274,10 +277,12 @@ def _cmd_train(args: argparse.Namespace) -> int:
         randomize_pool=not args.fixed_pool,
         curriculum=not args.no_curriculum,
         bc_trials_per_stage=args.bc_trials,
+        bc_hard_extra_trials=args.bc_hard_extra,
         bc_epochs=args.bc_epochs,
         bc_lr=args.bc_lr,
         sil_coef=args.sil_coef,
         sil_batch_size=args.sil_batch,
+        sil_steps_per_epoch=args.sil_steps,
         sil_max_per_stage=args.sil_per_stage,
         sil_max_total_eps=args.sil_max_eps,
         exit_every=args.exit_every,
@@ -317,15 +322,63 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
     resume = Path(args.resume) if args.resume else None
     try:
-        best_model, _, best_path = train_ppo(
-            env,
-            m_cfg,
-            p_cfg,
-            val_env=val_env,
-            resume_path=resume,
-            on_update=_log,
-            on_status=lambda msg: print(msg, flush=True),
-        )
+        if args.rest_rounds > 0:
+            r_cfg = ReSTConfig(
+                rounds=args.rest_rounds,
+                seed_heur_trials=args.bc_trials,
+                seed_hard_extra=args.bc_hard_extra,
+                m_steps_per_round=args.rest_m_steps,
+                batch_size=args.minibatch,
+                lr=args.lr,
+                aux_s3_coef=args.aux_s3_coef,
+                max_per_stage=args.sil_per_stage,
+                max_total_eps=args.sil_max_eps,
+                randomize_pool=not args.fixed_pool,
+                batch_envs=args.batch_envs,
+                val_pool_seeds=val_pool_seeds,
+                seed=args.seed,
+                threads=args.threads,
+                checkpoint_dir=Path(args.ckpt_dir),
+                run_name=f"{args.name}_rest" if args.updates > 0 else args.name,
+            )
+
+            def _log_r(rm: ReSTRoundMetrics) -> None:
+                vs = (
+                    f" | val 3★={rm.val_s3_rate*100:4.0f}% clr={rm.val_clr_rate*100:4.0f}% rew={rm.val_reward:+.2f}"
+                    if rm.val_s3_rate is not None
+                    else ""
+                )
+                print(
+                    f"[ReST {rm.round_idx:02d}/{r_cfg.rounds:02d} ep={rm.total_episodes:04d}] "
+                    f"+{rm.new_elites:2d} elite buf={rm.buf_eps} ({rm.stages_covered}/{rm.num_stages}) "
+                    f"ce={rm.ce_loss:.3f} ul={rm.unlik_loss:.3f} ent={rm.entropy:.2f} "
+                    f"tr 3★={rm.train_s3_rate*100:4.1f}% clr={rm.train_clr_rate*100:4.0f}% "
+                    f"u={rm.train_units:.1f} clk={rm.train_clicks:.1f} ret={rm.train_retreats:.1f} "
+                    f"cplx={rm.train_complexity:.2f} {rm.wall_sec:.0f}s {rm.rss_mb:.0f}MB{vs}",
+                    flush=True,
+                )
+
+            best_model, _, best_path = train_rest_em(
+                env,
+                m_cfg,
+                r_cfg,
+                val_env=val_env,
+                resume_path=resume,
+                on_round=_log_r,
+                on_status=lambda msg: print(msg, flush=True),
+            )
+            resume = best_path
+
+        if args.updates > 0 or args.rest_rounds <= 0:
+            best_model, _, best_path = train_ppo(
+                env,
+                m_cfg,
+                p_cfg,
+                val_env=val_env,
+                resume_path=resume,
+                on_update=_log,
+                on_status=lambda msg: print(msg, flush=True),
+            )
         print(f"\nSaved best checkpoint -> {best_path} ({best_path.stat().st_size / 1024:.1f} KB)", flush=True)
 
         show_tr_rows = len(prepared) <= 20 or args.show_maps
@@ -606,16 +659,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--step-shaping", type=float, default=0.05)
     p_tr.add_argument("--complexity-weight", type=float, default=1.0)
     p_tr.add_argument("--bc-trials", type=int, default=0, help="Heuristic trials/stage to seed Elite 3★ buffer.")
+    p_tr.add_argument("--bc-hard-extra", type=int, default=12, help="Extra jittered trials on unsolved train stages.")
     p_tr.add_argument("--bc-epochs", type=int, default=0, help="BC warm-start epochs on seeded 3★ clears.")
     p_tr.add_argument("--bc-lr", type=float, default=3.0e-3)
     p_tr.add_argument("--sil-coef", type=float, default=0.20, help="Elite 3★ Self-Imitation Learning coef (0=off).")
     p_tr.add_argument("--sil-batch", type=int, default=64)
-    p_tr.add_argument("--sil-per-stage", type=int, default=4)
-    p_tr.add_argument("--sil-max-eps", type=int, default=160)
+    p_tr.add_argument("--sil-steps", type=int, default=2, help="SIL minibatch steps per PPO epoch.")
+    p_tr.add_argument("--sil-per-stage", type=int, default=5)
+    p_tr.add_argument("--sil-max-eps", type=int, default=240)
     p_tr.add_argument("--exit-every", type=int, default=0, help="Run hard-stage ExIt discovery every N updates.")
     p_tr.add_argument("--exit-stages", type=int, default=6)
     p_tr.add_argument("--exit-samples", type=int, default=6)
     p_tr.add_argument("--exit-temp", type=float, default=1.10)
+    p_tr.add_argument("--rest-rounds", type=int, default=0, help=">0 runs AlphaZero-style ReST-EM 3★ distillation rounds (before optional PPO polish).")
+    p_tr.add_argument("--rest-m-steps", type=int, default=140, help="Gradient steps per ReST-EM M-step round.")
     p_tr.add_argument("--dt", type=float, default=0.25)
     p_tr.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
     p_tr.add_argument("--threads", type=int, default=1)

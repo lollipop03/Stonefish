@@ -84,9 +84,11 @@ class PPOConfig:
     bc_lr: float = 3.0e-3
     sil_coef: float = 0.20             # 0 disables online Elite 3★ Self-Imitation Learning
     sil_batch_size: int = 64
-    sil_max_per_stage: int = 4
-    sil_max_total_eps: int = 160
+    sil_steps_per_epoch: int = 2
+    sil_max_per_stage: int = 5
+    sil_max_total_eps: int = 240
     sil_min_stars: int = 3
+    bc_hard_extra_trials: int = 12     # extra jittered C++ trials on train stages with 0 seeded 3★
     exit_every: int = 0                # >0 runs hard-stage stochastic search every N updates
     exit_num_stages: int = 6
     exit_samples: int = 6
@@ -621,13 +623,24 @@ def _choose_heuristic_action(
                 if tof >= 26.0 and blk_used <= 0.01 and e_in_v <= 0.01 and dp_now + refund >= min_w_cost:
                     return ret_off + u_i, 0, 0
 
-    # 5) HOLD (AFK finish) when squad is full/all auto and healthy late in stage, else WAIT
+    # 5) HOLD (AFK finish) when squad is healthy & well-established (also supports compact low-unit jitter during seeding!)
     if am[hold_id]:
         any_manual_dep = any(
             units[u, UNIT_COL_IS_DEPLOYED] > 0.5 and cat.templates[pool[u]].skill_trigger != TRIGGER_AUTO_OR_PASSIVE
             for u in range(nu)
         )
         if active_full and (not any_manual_dep) and float(meta[12 + 10]) > 0.80 and t_now >= 45.0:
+            return hold_id, 0, 0
+        if (
+            noise > 0.0
+            and rng is not None
+            and (not any_manual_dep)
+            and float(meta[12 + 10]) > 0.88
+            and float(meta[24]) >= 0.48
+            and t_now >= 26.0
+            and int((units[:nu, UNIT_COL_IS_DEPLOYED] > 0.5).sum()) >= 3
+            and rng.random() < 0.14
+        ):
             return hold_id, 0, 0
 
     return wait_id, 0, 0
@@ -948,22 +961,26 @@ def _seed_heuristic_buffer(
     env: TacticalDeploymentEnv,
     buf: EliteStar3Buffer,
     trials_per_stage: int,
+    hard_extra_trials: int,
     randomize_pool: bool,
     rng: np.random.Generator,
-) -> tuple[int, int, int]:
-    """Collect general interactive heuristic 3★ clears (zero per-map hardcoding) into `buf`."""
+    max_neg_eps: int = 60,
+) -> tuple[int, int, int, list[_CompactEpisode]]:
+    """Collect general interactive heuristic 3★ clears + balanced non-3★ critic calibration episodes."""
     worker = env.clone_shared()
     total_runs = 0
     s3_runs = 0
+    neg_eps: list[_CompactEpisode] = []
     try:
         for si in range(len(env.stages)):
+            got_s3 = False
             for tr in range(trials_per_stage):
-                if (not randomize_pool) or tr == 0:
+                if (not randomize_pool) or tr == 0 or (trials_per_stage >= 6 and tr == 1):
                     pool = list(env.default_pool)
                     noise = 0.0 if tr == 0 else 0.14
                 else:
                     pool = env.catalog.sample_pool(env.pool_size, rng=rng)
-                    noise = 0.0 if tr == 1 else 0.16
+                    noise = 0.0 if tr == 2 else 0.16
                 out, trs = run_greedy_danger_episode(
                     worker, si, pool_indices=pool, rng=rng, noise=noise, record_transitions=True
                 )
@@ -971,15 +988,62 @@ def _seed_heuristic_buffer(
                 total_runs += 1
                 if out.stars == 3:
                     s3_runs += 1
+                    got_s3 = True
                     buf.add(si, pool, out, trs, min_stars=3)
+                elif len(neg_eps) < max_neg_eps and trs and rng.random() < 0.35:
+                    sig = tuple(sorted(int(x) for x in pool))
+                    neg_eps.append(_CompactEpisode(si, sig, out.stars, out.reward, trs, buf.gamma))
+            # Spend extra fast jittered C++ trials on hard training stages still lacking a 3★ seed
+            if not got_s3 and hard_extra_trials > 0:
+                for et in range(hard_extra_trials):
+                    use_canon = (not randomize_pool) or (et % 2 == 0)
+                    pool = list(env.default_pool) if use_canon else env.catalog.sample_pool(env.pool_size, rng=rng)
+                    noise = 0.16 + 0.015 * min(10, et)
+                    out, trs = run_greedy_danger_episode(
+                        worker, si, pool_indices=pool, rng=rng, noise=noise, record_transitions=True
+                    )
+                    assert isinstance(out, EpisodeOutcome)
+                    total_runs += 1
+                    if out.stars == 3:
+                        s3_runs += 1
+                        buf.add(si, pool, out, trs, min_stars=3)
+                        if len(buf.by_stage.get(si, ())) >= 2:
+                            break
+                    elif len(neg_eps) < max_neg_eps and trs and et == 0:
+                        sig = tuple(sorted(int(x) for x in pool))
+                        neg_eps.append(_CompactEpisode(si, sig, out.stars, out.reward, trs, buf.gamma))
     finally:
         worker.close()
-    return total_runs, s3_runs, buf.num_stages_covered
+    return total_runs, s3_runs, buf.num_stages_covered, neg_eps
+
+
+def _merge_compact_batches(
+    episodes: Sequence[_CompactEpisode], batch_size: int, rng: np.random.Generator
+) -> list[dict[str, torch.Tensor]]:
+    if not episodes:
+        return []
+    keys_f16 = ("meta", "tiles", "units", "enemies", "tile_pair_feats", "dir_feats")
+    keys_bool = ("tile_valid", "unit_valid", "enemy_valid", "action_mask", "tile_action_mask")
+    merged: dict[str, torch.Tensor] = {}
+    for k in keys_f16:
+        merged[k] = torch.cat([ep.tensors[k] for ep in episodes], dim=0).to(torch.float32)
+    for k in keys_bool:
+        merged[k] = torch.cat([ep.tensors[k] for ep in episodes], dim=0)
+    merged["act_id"] = torch.cat([ep.tensors["act_id"] for ep in episodes], dim=0).to(torch.long)
+    merged["t_act"] = torch.cat([ep.tensors["t_act"] for ep in episodes], dim=0).to(torch.long)
+    merged["d_act"] = torch.cat([ep.tensors["d_act"] for ep in episodes], dim=0).to(torch.long)
+    merged["ret"] = torch.cat([ep.tensors["ret"] for ep in episodes], dim=0).to(torch.float32)
+    merged["is_s3"] = torch.cat([ep.tensors["is_s3"] for ep in episodes], dim=0).to(torch.float32)
+    n = merged["act_id"].size(0)
+    perm = torch.from_numpy(rng.permutation(n))
+    mb = max(8, int(batch_size))
+    return [{k: v[perm[s : s + mb]] for k, v in merged.items()} for s in range(0, n, mb)]
 
 
 def _run_bc_warmstart(
     model: TacticalTransformer,
     buf: EliteStar3Buffer,
+    neg_eps: Sequence[_CompactEpisode],
     *,
     epochs: int,
     batch_size: int,
@@ -988,27 +1052,34 @@ def _run_bc_warmstart(
     aux_s3_coef: float,
     rng: np.random.Generator,
 ) -> tuple[float, int]:
-    """Supervised Behavior Cloning on elite 3★ interactive demonstrations."""
+    """Supervised BC on 3★ demonstrations + balanced critic/P(3★) calibration on non-3★ episodes."""
     if epochs <= 0 or buf.num_episodes == 0:
         return 0.0, 0
+    pos_eps = [ep for v in buf.by_stage.values() for ep in v]
+    all_eps = list(pos_eps) + list(neg_eps)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=lr * 0.25)
     model.train()
     last_loss = 0.0
     total_steps = 0
     for _ in range(epochs):
         losses: list[float] = []
-        for mb in buf.iter_all_minibatches(batch_size, rng):
+        for mb in _merge_compact_batches(all_eps, batch_size, rng):
             lp, _, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
-            bc_loss = -lp.mean()
-            v_loss = 0.10 * F.mse_loss(val, mb["ret"])
-            aux_loss = aux_s3_coef * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
+            is_pos = mb["is_s3"] > 0.5
+            # Policy cross-entropy ONLY on genuine 3★ clears; critic & P(3★) learn from BOTH 3★ and non-3★!
+            bc_loss = (-lp[is_pos]).mean() if bool(is_pos.any().item()) else (lp.sum() * 0.0)
+            v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
+            aux_loss = max(0.25, aux_s3_coef) * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
             loss = bc_loss + v_loss + aux_loss
             opt.zero_grad(set_to_none=True)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
-            losses.append(float(bc_loss.item()))
+            if bool(is_pos.any().item()):
+                losses.append(float(bc_loss.item()))
             total_steps += int(mb["act_id"].size(0))
+        sched.step()
         if losses:
             last_loss = float(np.mean(losses))
     return last_loss, total_steps
@@ -1105,8 +1176,8 @@ def train_ppo(
 
     if cfg.bc_trials_per_stage > 0:
         t_bc = time.perf_counter()
-        tot_h, s3_h, st_cov = _seed_heuristic_buffer(
-            env, sil_buf, cfg.bc_trials_per_stage, cfg.randomize_pool, rng
+        tot_h, s3_h, st_cov, neg_eps = _seed_heuristic_buffer(
+            env, sil_buf, cfg.bc_trials_per_stage, cfg.bc_hard_extra_trials, cfg.randomize_pool, rng
         )
         bc_loss = 0.0
         bc_steps = 0
@@ -1114,6 +1185,7 @@ def train_ppo(
             bc_loss, bc_steps = _run_bc_warmstart(
                 model,
                 sil_buf,
+                neg_eps,
                 epochs=cfg.bc_epochs,
                 batch_size=cfg.minibatch_size,
                 lr=cfg.bc_lr,
@@ -1121,6 +1193,7 @@ def train_ppo(
                 aux_s3_coef=cfg.aux_s3_coef,
                 rng=rng,
             )
+        neg_eps.clear()  # free immediately before PPO loop
         if on_status is not None:
             on_status(
                 f"[BC warmstart] runs={tot_h} 3★={s3_h} ({100.0*s3_h/max(1,tot_h):.1f}%) "
@@ -1135,11 +1208,13 @@ def train_ppo(
 
     cfg.checkpoint_dir.mkdir(parents=True, exist_ok=True)
     best_path = cfg.checkpoint_dir / f"{cfg.run_name}.best.pt"
+    best_val_path = cfg.checkpoint_dir / f"{cfg.run_name}.best_val.pt"
     last_path = cfg.checkpoint_dir / f"{cfg.run_name}.last.pt"
     log_path = cfg.checkpoint_dir / f"{cfg.run_name}.metrics.jsonl"
 
     history: list[UpdateMetrics] = []
     best_score = -1e9
+    best_val_score = -1e9
     total_episodes = 0
     num_stages = len(env.stages)
     nu = env.max_units
@@ -1153,9 +1228,23 @@ def train_ppo(
         for upd in range(1, cfg.updates + 1):
             t0 = time.perf_counter()
 
-            # Adaptive curriculum weights emphasizing stages below 100% 3★ while keeping replay
+            # Zone-of-Proximal-Development (ZPD) curriculum:
+            # concentrate on learnable stages (0.05..0.85) & stages with a known 3★ in SIL buffer,
+            # retain mastered stages (0.40), and avoid drowning PPO in currently-unsolvable 0★ noise (0.50).
             if cfg.curriculum and num_stages > 1:
-                weights = np.where(stage_ema_seen, 0.28 + (1.0 - stage_ema_s3), 1.25)
+                weights = np.empty(num_stages, dtype=np.float64)
+                for si in range(num_stages):
+                    if not stage_ema_seen[si]:
+                        weights[si] = 1.25
+                    else:
+                        e = stage_ema_s3[si]
+                        has_seed = si in sil_buf.by_stage and len(sil_buf.by_stage[si]) > 0
+                        if e > 0.85:
+                            weights[si] = 0.40
+                        elif e >= 0.05:
+                            weights[si] = 1.15 + 0.55 * (1.0 - e)
+                        else:
+                            weights[si] = 1.15 if has_seed else 0.50
                 probs = weights / weights.sum()
                 if cfg.episodes_per_update >= num_stages:
                     stage_seq = list(range(num_stages))
@@ -1353,15 +1442,16 @@ def train_ppo(
                     aux_losses.append(float(aux_loss.item()))
                     ents.append(float(ent_mean.item()))
 
-                # One compact Elite-3★ SIL consolidation step per PPO epoch
+                # Compact Elite-3★ SIL consolidation steps per PPO epoch
                 if cfg.sil_coef > 0.0 and sil_buf.num_episodes > 0:
-                    s_mb = sil_buf.sample_batch(cfg.sil_batch_size, rng, stage_weights=probs)
-                    if s_mb is not None:
+                    for _ in range(max(1, int(cfg.sil_steps_per_epoch))):
+                        s_mb = sil_buf.sample_batch(cfg.sil_batch_size, rng, stage_weights=probs)
+                        if s_mb is None:
+                            break
                         s_lp, _, s_val, s_s3 = model.evaluate_actions(s_mb, return_star3_logit=True)
-                        # Advantage-weighted / clipped SIL: reinforce only where return beats predicted V (or gentle anchor)
-                        adv_pos = (s_mb["ret"] - s_val.detach()).clamp(min=0.20, max=4.0) / 2.0
+                        adv_pos = (s_mb["ret"] - s_val.detach()).clamp(min=0.25, max=4.0) / 2.0
                         sl = (adv_pos * (-s_lp).clamp(max=8.0)).mean()
-                        sv = 0.15 * F.mse_loss(s_val, s_mb["ret"])
+                        sv = 0.20 * F.smooth_l1_loss(s_val, s_mb["ret"], beta=2.0)
                         sa = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s_s3, s_mb["is_s3"])
                         tot_sil = cfg.sil_coef * (sl + sv + sa)
                         optimizer.zero_grad(set_to_none=True)
@@ -1416,7 +1506,11 @@ def train_ppo(
                     extra["val_clicks"] = round(vev.mean_clicks, 3)
                     extra["val_retreats"] = round(vev.mean_retreats, 3)
                     extra["val_complexity"] = round(vev.mean_complexity, 4)
-                    score = 0.50 * _selection_score(vev) + 0.50 * _selection_score(ev)
+                    val_sc = _selection_score(vev)
+                    if val_sc >= best_val_score:
+                        best_val_score = val_sc
+                        model.save_checkpoint(best_val_path, extra=extra)
+                    score = 0.50 * val_sc + 0.50 * _selection_score(ev)
                 else:
                     score = _selection_score(ev)
 
@@ -1494,3 +1588,449 @@ def train_ppo(
         best_model, _ = TacticalTransformer.load_checkpoint(best_path)
         return best_model, history, best_path
     return model, history, last_path
+
+
+# ------------------------------------------------------------------ AlphaZero-Style ReST-EM (3★ Distillation)
+@dataclass
+class ReSTConfig:
+    """Reinforced Self-Training (ReST-EM / Expert Iteration) optimizing 3★ rate & low complexity."""
+
+    rounds: int = 8
+    seed_heur_trials: int = 8          # Round-0 heuristic trials/stage across canon + random rosters
+    seed_hard_extra: int = 24          # Extra jittered heuristic trials on hard unsolved train stages
+    samples_canon: int = 4             # Stochastic policy rollouts/stage on canonical pool per round
+    samples_rand: int = 6              # Stochastic policy rollouts/stage on random limited rosters per round
+    miss_mult: int = 2                 # Extra sampling multiplier for stages missed by greedy K=1
+    temperatures: tuple[float, ...] = (0.65, 0.90, 1.15)
+    m_steps_per_round: int = 120       # Gradient steps per M-step round (stage-balanced, miss-boosted)
+    batch_size: int = 64
+    lr: float = 1.4e-3
+    lr_min_ratio: float = 0.12
+    weight_decay: float = 4e-4
+    ent_bonus: float = 0.002           # Mild calibration floor to preserve search diversity
+    aux_s3_coef: float = 0.30
+    unlik_coef: float = 0.0            # Disabled by default (unlikelihood on WAIT suppresses DP patience!)
+    max_per_stage: int = 8
+    max_total_eps: int = 420
+    max_neg_steps: int = 1200          # Compact memory cap for leak/death unlikelihood & critic calibration
+    miss_weight_boost: float = 2.2     # Extra M-step sampling weight for stages missed by greedy K=1
+    reward_temp: float = 1.8           # Softmax temperature favoring simpler / higher-reward 3★ clears
+    randomize_pool: bool = True
+    batch_envs: int = 12
+    val_pool_seeds: tuple[int, ...] = (0,)
+    seed: int = 42
+    threads: int = 1
+    checkpoint_dir: Path = CHECKPOINTS_DIR
+    run_name: str = "tactical_rest_v3"
+
+
+@dataclass(frozen=True)
+class ReSTRoundMetrics:
+    round_idx: int
+    total_episodes: int
+    new_elites: int
+    buf_eps: int
+    stages_covered: int
+    num_stages: int
+    e_step_s3_rate: float
+    ce_loss: float
+    unlik_loss: float
+    entropy: float
+    lr: float
+    wall_sec: float
+    rss_mb: float
+    train_s3_rate: float
+    train_clr_rate: float
+    train_reward: float
+    train_units: float
+    train_clicks: float
+    train_retreats: float
+    train_redeploys: float
+    train_complexity: float
+    val_s3_rate: float | None = None
+    val_clr_rate: float | None = None
+    val_reward: float | None = None
+    val_complexity: float | None = None
+
+
+def _pack_single_step(tr: _RawTrans, ret: float, is_s3: float) -> dict[str, torch.Tensor]:
+    o = tr[0]
+    return {
+        "meta": o["meta"].to(torch.float16),
+        "tiles": o["tiles"].to(torch.float16),
+        "tile_valid": o["tile_valid"],
+        "units": o["units"].to(torch.float16),
+        "unit_valid": o["unit_valid"],
+        "enemies": o["enemies"].to(torch.float16),
+        "enemy_valid": o["enemy_valid"],
+        "action_mask": o["action_mask"],
+        "tile_action_mask": tr[1],
+        "tile_pair_feats": tr[2].to(torch.float16),
+        "dir_feats": tr[3].to(torch.float16),
+        "act_id": torch.tensor(tr[4], dtype=torch.int16),
+        "t_act": torch.tensor(tr[5], dtype=torch.int16),
+        "d_act": torch.tensor(tr[6], dtype=torch.int8),
+        "ret": torch.tensor(ret, dtype=torch.float32),
+        "is_s3": torch.tensor(is_s3, dtype=torch.float32),
+    }
+
+
+def _stack_step_dicts(items: Sequence[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
+    f16_keys = ("meta", "tiles", "units", "enemies", "tile_pair_feats", "dir_feats")
+    bool_keys = ("tile_valid", "unit_valid", "enemy_valid", "action_mask", "tile_action_mask")
+    out: dict[str, torch.Tensor] = {}
+    for k in f16_keys:
+        out[k] = torch.stack([it[k] for it in items]).to(torch.float32)
+    for k in bool_keys:
+        out[k] = torch.stack([it[k] for it in items])
+    out["act_id"] = torch.stack([it["act_id"] for it in items]).to(torch.long)
+    out["t_act"] = torch.stack([it["t_act"] for it in items]).to(torch.long)
+    out["d_act"] = torch.stack([it["d_act"] for it in items]).to(torch.long)
+    out["ret"] = torch.stack([it["ret"] for it in items]).to(torch.float32)
+    out["is_s3"] = torch.stack([it["is_s3"] for it in items]).to(torch.float32)
+    return out
+
+
+def _sample_weighted_elite_batch(
+    buf: EliteStar3Buffer,
+    batch_size: int,
+    rng: np.random.Generator,
+    stage_weights: np.ndarray,
+    reward_temp: float,
+) -> dict[str, torch.Tensor] | None:
+    stages = [si for si, v in buf.by_stage.items() if v]
+    if not stages:
+        return None
+    sw = np.array([max(0.05, float(stage_weights[si])) for si in stages], dtype=np.float64)
+    sw /= sw.sum()
+    chosen_st = rng.choice(stages, size=batch_size, p=sw)
+
+    picks: list[tuple[_CompactEpisode, int]] = []
+    inv_t = 1.0 / max(0.2, float(reward_temp))
+    for si_raw in chosen_st:
+        bucket = buf.by_stage[int(si_raw)]
+        if len(bucket) == 1:
+            ep = bucket[0]
+        else:
+            rews = np.array([e.reward for e in bucket], dtype=np.float64)
+            lw = (rews - rews.max()) * inv_t
+            p = np.exp(np.clip(lw, -10.0, 0.0))
+            p /= p.sum()
+            ep = bucket[int(rng.choice(len(bucket), p=p))]
+        ti = int(rng.integers(0, ep.length))
+        picks.append((ep, ti))
+
+    def _f32(k: str) -> torch.Tensor:
+        return torch.stack([ep.tensors[k][ti] for ep, ti in picks]).to(torch.float32)
+
+    def _raw(k: str, dt: torch.dtype | None = None) -> torch.Tensor:
+        t = torch.stack([ep.tensors[k][ti] for ep, ti in picks])
+        return t if dt is None else t.to(dt)
+
+    return {
+        "meta": _f32("meta"),
+        "tiles": _f32("tiles"),
+        "tile_valid": _raw("tile_valid"),
+        "units": _f32("units"),
+        "unit_valid": _raw("unit_valid"),
+        "enemies": _f32("enemies"),
+        "enemy_valid": _raw("enemy_valid"),
+        "action_mask": _raw("action_mask"),
+        "tile_action_mask": _raw("tile_action_mask"),
+        "tile_pair_feats": _f32("tile_pair_feats"),
+        "dir_feats": _f32("dir_feats"),
+        "act_id": _raw("act_id", torch.long),
+        "t_act": _raw("t_act", torch.long),
+        "d_act": _raw("d_act", torch.long),
+        "ret": _raw("ret", torch.float32),
+        "is_s3": _raw("is_s3", torch.float32),
+    }
+
+
+def train_rest_em(
+    env: TacticalDeploymentEnv,
+    model_cfg: TransformerConfig,
+    cfg: ReSTConfig,
+    *,
+    val_env: TacticalDeploymentEnv | None = None,
+    resume_path: Path | None = None,
+    on_round: Callable[[ReSTRoundMetrics], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
+) -> tuple[TacticalTransformer, list[ReSTRoundMetrics], Path]:
+    """Train interactive `TacticalTransformer` v3 via iterative AlphaZero-style ReST-EM 3★ distillation."""
+    torch.set_num_threads(max(1, int(cfg.threads)))
+    torch.manual_seed(cfg.seed)
+    rng = np.random.default_rng(cfg.seed)
+
+    if resume_path is not None and resume_path.exists():
+        model, _ = TacticalTransformer.load_checkpoint(resume_path)
+    else:
+        model = TacticalTransformer(model_cfg)
+
+    buf = EliteStar3Buffer(
+        max_per_stage=cfg.max_per_stage,
+        max_total_eps=cfg.max_total_eps,
+        gamma=0.99,
+    )
+    bad_steps: list[dict[str, torch.Tensor]] = []
+    num_stages = len(env.stages)
+    nu = env.max_units
+    total_episodes = 0
+
+    def _record_bad_steps(trs: list[_RawTrans], out: EpisodeOutcome) -> None:
+        if out.stars == 3 or not trs:
+            return
+        g = 0.0
+        rets = [0.0] * len(trs)
+        for i in range(len(trs) - 1, -1, -1):
+            g = float(trs[i][9]) + 0.99 * g
+            rets[i] = g
+        for i, tr in enumerate(trs):
+            # Capture non-WAIT/non-HOLD mistake actions for optional unlikelihood + critic calibration
+            if tr[4] < 3 * nu and tr[9] <= -1.1:
+                pkt = _pack_single_step(tr, rets[i], 0.0)
+                if len(bad_steps) < cfg.max_neg_steps:
+                    bad_steps.append(pkt)
+                else:
+                    bad_steps[int(rng.integers(0, cfg.max_neg_steps))] = pkt
+            elif (i == len(trs) - 1 and not out.cleared and rng.random() < 0.25) or (rng.random() < 0.06):
+                pkt = _pack_single_step(tr, rets[i], 0.0)
+                if len(bad_steps) < cfg.max_neg_steps:
+                    bad_steps.append(pkt)
+                else:
+                    bad_steps[int(rng.integers(0, cfg.max_neg_steps))] = pkt
+
+    # Round-0 general interactive heuristic seeding (zero per-map hardcoding, strictly train maps only!)
+    if cfg.seed_heur_trials > 0:
+        t_s = time.perf_counter()
+        tot_h, s3_h, st_cov, neg_eps = _seed_heuristic_buffer(
+            env, buf, cfg.seed_heur_trials, cfg.seed_hard_extra, cfg.randomize_pool, rng, max_neg_eps=80
+        )
+        total_episodes += tot_h
+        for nep in neg_eps:
+            # Take up to 4 representative steps per negative episode for critic/P(3★) calibration
+            pick_n = min(4, nep.length)
+            for ti in rng.choice(nep.length, size=pick_n, replace=False):
+                pkt = {k: nep.tensors[k][int(ti)] for k in nep.tensors}
+                if len(bad_steps) < cfg.max_neg_steps:
+                    bad_steps.append(pkt)
+        neg_eps.clear()
+        if on_status is not None:
+            on_status(
+                f"[ReST seed] heur runs={tot_h} 3★={s3_h} ({100.0*s3_h/max(1,tot_h):.1f}%) "
+                f"buf={buf.num_episodes} eps ({st_cov}/{num_stages} stages = {100.0*st_cov/num_stages:.1f}%) "
+                f"neg_steps={len(bad_steps)} ({time.perf_counter()-t_s:.1f}s)"
+            )
+
+    cfg.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    best_path = cfg.checkpoint_dir / f"{cfg.run_name}.best.pt"
+    best_val_path = cfg.checkpoint_dir / f"{cfg.run_name}.best_val.pt"
+    best_tr_path = cfg.checkpoint_dir / f"{cfg.run_name}.best_train.pt"
+    last_path = cfg.checkpoint_dir / f"{cfg.run_name}.last.pt"
+    log_path = cfg.checkpoint_dir / f"{cfg.run_name}.metrics.jsonl"
+
+    total_grad_steps = max(1, cfg.rounds * cfg.m_steps_per_round)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=total_grad_steps, eta_min=cfg.lr * cfg.lr_min_ratio
+    )
+
+    history: list[ReSTRoundMetrics] = []
+    best_blend = -1e9
+    best_val_sc = -1e9
+    best_tr_sc = -1e9
+    missed_stages = np.ones(num_stages, dtype=bool)
+    workers = [env.clone_shared() for _ in range(max(1, cfg.batch_envs))]
+
+    try:
+        for r_idx in range(1, cfg.rounds + 1):
+            t0 = time.perf_counter()
+            new_elites = 0
+            e_runs = 0
+            e_s3 = 0
+
+            # Skip policy E-step on Round 1 ONLY if starting from scratch (fresh random weights + heuristic seeds)
+            do_estep = (r_idx > 1) or (resume_path is not None and resume_path.exists()) or (buf.num_episodes == 0)
+            if do_estep:
+                jobs: list[tuple[int, list[int], float]] = []
+                temps = cfg.temperatures or (0.85,)
+                for si in range(num_stages):
+                    mult = cfg.miss_mult if missed_stages[si] else 1
+                    nc = max(0, cfg.samples_canon * mult)
+                    nr = max(0, cfg.samples_rand * (mult if missed_stages[si] else 1)) if cfg.randomize_pool else 0
+                    for k in range(nc):
+                        jobs.append((si, list(env.default_pool), float(temps[k % len(temps)])))
+                    for k in range(nr):
+                        pool = env.catalog.sample_pool(env.pool_size, rng=rng)
+                        jobs.append((si, pool, float(temps[k % len(temps)])))
+                rng.shuffle(jobs)
+
+                model.eval()
+                bsz = len(workers)
+                # Group by temperature so each batched forward pass uses a single temperature
+                jobs.sort(key=lambda x: x[2])
+                idx_pos = 0
+                while idx_pos < len(jobs):
+                    cur_temp = jobs[idx_pos][2]
+                    chunk: list[tuple[int, list[int], float]] = []
+                    while idx_pos < len(jobs) and len(chunk) < bsz and jobs[idx_pos][2] == cur_temp:
+                        chunk.append(jobs[idx_pos])
+                        idx_pos += 1
+                    active = list(range(len(chunk)))
+                    obs_cur = [workers[k].reset(chunk[k][0], pool_indices=chunk[k][1]) for k in active]
+                    ep_trs: list[list[_RawTrans]] = [[] for _ in chunk]
+                    while active:
+                        acts = model.act_batch(
+                            [obs_cur[k] for k in active],
+                            [workers[k].tile_pair_features for k in active],
+                            [workers[k].dir_features for k in active],
+                            deterministic=False,
+                            temperature=cur_temp,
+                        )
+                        nxt: list[int] = []
+                        for pos, k in enumerate(active):
+                            a_i, t_i, d_i, lp, val, pf, df = acts[pos]
+                            o = obs_cur[k]
+                            n_obs, rw, done, out = workers[k].step(a_i, t_i, d_i)
+                            safe_u = min(a_i, nu - 1)
+                            ep_trs[k].append((o, o["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, rw))
+                            if done:
+                                assert out is not None
+                                e_runs += 1
+                                if out.stars == 3:
+                                    e_s3 += 1
+                                    if buf.add(chunk[k][0], chunk[k][1], out, ep_trs[k], min_stars=3):
+                                        new_elites += 1
+                                else:
+                                    _record_bad_steps(ep_trs[k], out)
+                            else:
+                                obs_cur[k] = n_obs
+                                nxt.append(k)
+                        active = nxt
+                total_episodes += e_runs
+
+            # M-step: stage-balanced, miss-boosted, reward-weighted pure-3★ distillation + critic/unlikelihood
+            model.train()
+            st_w = np.where(missed_stages, float(cfg.miss_weight_boost), 1.0)
+            ce_vals, ul_vals, ent_vals = [], [], []
+            for _ in range(cfg.m_steps_per_round):
+                mb = _sample_weighted_elite_batch(buf, cfg.batch_size, rng, st_w, cfg.reward_temp)
+                if mb is None:
+                    break
+                lp, ent, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
+                ce = (-lp).mean()
+                v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
+                aux = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
+                loss = ce + v_loss + aux - cfg.ent_bonus * ent.mean()
+
+                ul_scalar = 0.0
+                if bad_steps and (cfg.unlik_coef > 0.0 or cfg.aux_s3_coef > 0.0):
+                    nb = min(len(bad_steps), max(8, cfg.batch_size // 3))
+                    b_idx = rng.integers(0, len(bad_steps), size=nb)
+                    nmb = _stack_step_dicts([bad_steps[int(j)] for j in b_idx])
+                    n_lp, _, n_val, n_s3 = model.evaluate_actions(nmb, return_star3_logit=True)
+                    nv = 0.20 * F.smooth_l1_loss(n_val, nmb["ret"], beta=2.0)
+                    na = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(n_s3, nmb["is_s3"])
+                    loss = loss + nv + na
+                    if cfg.unlik_coef > 0.0:
+                        non_wait = nmb["act_id"] < (3 * nu)
+                        if bool(non_wait.any().item()):
+                            p_bad = torch.exp(n_lp[non_wait].clamp(max=-1e-4))
+                            ul = (-torch.log((1.0 - p_bad).clamp(min=1e-4))).mean()
+                            loss = loss + cfg.unlik_coef * ul
+                            ul_scalar = float(ul.item())
+
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                scheduler.step()
+
+                ce_vals.append(float(ce.item()))
+                ul_vals.append(ul_scalar)
+                ent_vals.append(float(ent.mean().item()))
+
+            # Deterministic K=1 evaluation on train (& optional unseen val)
+            tr_ev = evaluate_policy(model, env, batch_size=cfg.batch_envs, label="rest-tr")
+            missed_stages = np.array([o.stars < 3 for o in tr_ev.outcomes], dtype=bool)
+            tr_sc = _selection_score(tr_ev)
+
+            extra: dict = {
+                "algorithm": "rest-em-v3",
+                "update": r_idx,
+                "round": r_idx,
+                "total_episodes": total_episodes,
+                "buf_eps": buf.num_episodes,
+                "stages_covered": buf.num_stages_covered,
+                "max_rarity": env.catalog.max_rarity,
+                "min_rarity": env.catalog.min_rarity,
+                "auto_only": env.catalog.auto_only,
+                "train_star3_rate": round(tr_ev.star3_rate, 4),
+                "train_clear_rate": round(tr_ev.clear_rate, 4),
+                "train_reward": round(tr_ev.mean_reward, 4),
+                "train_complexity": round(tr_ev.mean_complexity, 4),
+            }
+            if tr_sc >= best_tr_sc:
+                best_tr_sc = tr_sc
+                model.save_checkpoint(best_tr_path, extra=extra)
+
+            val_s3 = val_clr = val_rew = val_cplx = None
+            if val_env is not None:
+                v_seeds = cfg.val_pool_seeds if len(cfg.val_pool_seeds) > 1 or cfg.val_pool_seeds != (0,) else None
+                vev = evaluate_policy(model, val_env, pool_seeds=v_seeds, batch_size=cfg.batch_envs, label="rest-val")
+                val_s3, val_clr, val_rew, val_cplx = vev.star3_rate, vev.clear_rate, vev.mean_reward, vev.mean_complexity
+                extra["val_star3_rate"] = round(vev.star3_rate, 4)
+                extra["val_clear_rate"] = round(vev.clear_rate, 4)
+                extra["val_reward"] = round(vev.mean_reward, 4)
+                extra["val_pool_seeds"] = list(cfg.val_pool_seeds)
+                v_sc = _selection_score(vev)
+                if v_sc >= best_val_sc:
+                    best_val_sc = v_sc
+                    model.save_checkpoint(best_val_path, extra=extra)
+                blend = 0.50 * v_sc + 0.50 * tr_sc
+            else:
+                blend = tr_sc
+
+            if blend >= best_blend:
+                best_blend = blend
+                model.save_checkpoint(best_path, extra=extra)
+            model.save_checkpoint(last_path, extra=extra)
+
+            rm = ReSTRoundMetrics(
+                round_idx=r_idx,
+                total_episodes=total_episodes,
+                new_elites=new_elites,
+                buf_eps=buf.num_episodes,
+                stages_covered=buf.num_stages_covered,
+                num_stages=num_stages,
+                e_step_s3_rate=(e_s3 / e_runs) if e_runs > 0 else 0.0,
+                ce_loss=float(np.mean(ce_vals)) if ce_vals else 0.0,
+                unlik_loss=float(np.mean(ul_vals)) if ul_vals else 0.0,
+                entropy=float(np.mean(ent_vals)) if ent_vals else 0.0,
+                lr=float(optimizer.param_groups[0]["lr"]),
+                wall_sec=time.perf_counter() - t0,
+                rss_mb=current_rss_mb(),
+                train_s3_rate=tr_ev.star3_rate,
+                train_clr_rate=tr_ev.clear_rate,
+                train_reward=tr_ev.mean_reward,
+                train_units=tr_ev.mean_units,
+                train_clicks=tr_ev.mean_clicks,
+                train_retreats=tr_ev.mean_retreats,
+                train_redeploys=tr_ev.mean_redeploys,
+                train_complexity=tr_ev.mean_complexity,
+                val_s3_rate=val_s3,
+                val_clr_rate=val_clr,
+                val_reward=val_rew,
+                val_complexity=val_cplx,
+            )
+            history.append(rm)
+            with log_path.open("a" if r_idx > 1 else "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(asdict(rm), ensure_ascii=False) + "\n")
+            if on_round is not None:
+                on_round(rm)
+    finally:
+        for w in workers:
+            w.close()
+
+    best_m, _ = TacticalTransformer.load_checkpoint(best_path if best_path.exists() else last_path)
+    return best_m, history, (best_path if best_path.exists() else last_path)

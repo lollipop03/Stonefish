@@ -23,6 +23,7 @@ from src.placement import can_place_loadout_on_cell, create_manual_placement_hin
 from src.rl_env import (
     REAL_LOWSTAR_TRAIN_STAGES,
     REAL_LOWSTAR_VAL_STAGES,
+    STAGE_PRESETS,
     SYNTH_STAGE_NAMES,
     PreparedStage,
     TacticalDeploymentEnv,
@@ -42,10 +43,12 @@ from src.rl_model import (
 )
 from src.rl_train import (
     PPOConfig,
+    ReSTConfig,
     evaluate_greedy_baseline,
     evaluate_policy,
     evaluate_random_baseline,
     train_ppo,
+    train_rest_em,
 )
 from src.stage import StageRoutePreview
 
@@ -517,3 +520,57 @@ def test_bc_ppo_sil_exit_smoke_and_cli(tmp_path: Path) -> None:
     assert cli_main(["list-stages", "--limit", "5"]) == 0
     assert cli_main(["stage-info", "synth:corridor"]) == 0
     assert cli_main(["eval", str(best_path), "--stages", "synth:corridor", "--pool-size", "8", "--search-k", "2", "--threads", "1"]) == 0
+
+
+def test_stage_presets_disjoint_from_val() -> None:
+    """Every real training preset must have unique stage codes and zero overlap with held-out val."""
+    val_set = set(REAL_LOWSTAR_VAL_STAGES)
+    assert len(val_set) == 12
+    expected_counts = {
+        "real:lowstar-quick": 18,
+        "real:lowstar-train": 45,
+        "real:lowstar-wide": 76,
+        "real:lowstar-mega": 89,
+    }
+    for key, count in expected_counts.items():
+        stages = STAGE_PRESETS[key]
+        assert len(stages) == count, f"{key}: expected {count}, got {len(stages)}"
+        assert len(set(stages)) == count, f"{key} contains duplicate stages"
+        assert set(stages).isdisjoint(val_set), f"{key} overlaps with held-out val: {set(stages) & val_set}"
+
+
+def test_rest_em_smoke(lowstar_catalog: UnitCatalog, tmp_path: Path) -> None:
+    """Verify clean ReST-EM (unlik_coef=0.0 default) completes rounds and writes expected checkpoints."""
+    prof, sched = build_synthetic_stage("synth:corridor")
+    ps = PreparedStage(prof, schedule=sched, dt=0.25)
+    env = TacticalDeploymentEnv([ps], lowstar_catalog, pool_size=8, backend="cpp", max_deploy=5, max_steps=18)
+    try:
+        cfg = ReSTConfig(
+            rounds=2,
+            seed_heur_trials=2,
+            seed_hard_extra=0,
+            samples_canon=2,
+            samples_rand=1,
+            miss_mult=1,
+            temperatures=(0.8,),
+            m_steps_per_round=4,
+            batch_size=16,
+            lr=1e-3,
+            batch_envs=2,
+            seed=3,
+            threads=1,
+            checkpoint_dir=tmp_path,
+            run_name="smoke_rest",
+        )
+        assert cfg.unlik_coef == 0.0
+        model, hist, best_path = train_rest_em(env, TransformerConfig.from_preset("nano"), cfg, val_env=env)
+        assert len(hist) == 2
+        assert best_path.exists()
+        assert (tmp_path / "smoke_rest.best_train.pt").exists()
+        assert (tmp_path / "smoke_rest.best_val.pt").exists()
+        assert (tmp_path / "smoke_rest.last.pt").exists()
+        assert all(np.isfinite(rm.ce_loss) and np.isfinite(rm.entropy) for rm in hist)
+        ev = evaluate_policy(model, env, batch_size=1)
+        assert np.isfinite(ev.mean_reward)
+    finally:
+        env.close()

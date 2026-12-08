@@ -111,6 +111,34 @@ REAL_LOWSTAR_VAL_STAGES: tuple[str, ...] = (
     "S3-2", "LS-3", "CE-3", "SK-3",
 )
 
+# 31 extra verified non-predefined Ch.2-Ch.4 / S2-S4 / Daily combat stages (zero overlap with val!)
+REAL_LOWSTAR_EXTRA_STAGES: tuple[str, ...] = (
+    "S2-1", "S2-2", "S2-3", "S2-4", "S2-5", "S2-6",
+    "S2-7", "S2-8", "S2-9", "S2-10", "S2-11", "S2-12",
+    "3-5", "3-8", "S3-5", "S3-6", "S3-7",
+    "4-1", "4-2", "4-3", "4-4", "4-5", "4-6",
+    "S4-1", "S4-2", "S4-3",
+    "LS-4", "CE-4", "SK-4", "CA-3", "AP-2",
+)
+
+# 32 verified early classic Side-Story stages (GT/OF/CB/MB/MN/RI/DH/NL 1..4; rich low-star map diversity!)
+REAL_LOWSTAR_SIDESTORY_STAGES: tuple[str, ...] = (
+    "GT-1", "GT-2", "GT-3", "GT-4",
+    "OF-1", "OF-2", "OF-3", "OF-4",
+    "CB-1", "CB-2", "CB-3", "CB-4",
+    "MB-1", "MB-2", "MB-3", "MB-4",
+    "MN-1", "MN-2", "MN-3", "MN-4",
+    "RI-1", "RI-2", "RI-3", "RI-4",
+    "DH-1", "DH-2", "DH-3", "DH-4",
+    "NL-1", "NL-2", "NL-3", "NL-4",
+)
+
+# 12 verified Sub-Ch.2 stages (great mid-tier <=4★ geometry diversity)
+REAL_LOWSTAR_S2_STAGES: tuple[str, ...] = (
+    "S2-1", "S2-2", "S2-3", "S2-4", "S2-5", "S2-6",
+    "S2-7", "S2-8", "S2-9", "S2-10", "S2-11", "S2-12",
+)
+
 # Compact 18-stage quick split for fast controlled ablations
 REAL_LOWSTAR_QUICK_STAGES: tuple[str, ...] = (
     "0-1", "0-4", "0-8", "0-10",
@@ -122,6 +150,8 @@ REAL_LOWSTAR_QUICK_STAGES: tuple[str, ...] = (
 STAGE_PRESETS: dict[str, tuple[str, ...]] = {
     "synth:all": SYNTH_STAGE_NAMES,
     "real:lowstar-train": REAL_LOWSTAR_TRAIN_STAGES,
+    "real:lowstar-wide": REAL_LOWSTAR_TRAIN_STAGES + REAL_LOWSTAR_EXTRA_STAGES,
+    "real:lowstar-mega": REAL_LOWSTAR_TRAIN_STAGES + REAL_LOWSTAR_S2_STAGES + REAL_LOWSTAR_SIDESTORY_STAGES,
     "real:lowstar-val": REAL_LOWSTAR_VAL_STAGES,
     "real:lowstar-quick": REAL_LOWSTAR_QUICK_STAGES,
     "real:lowstar-all": REAL_LOWSTAR_TRAIN_STAGES + REAL_LOWSTAR_VAL_STAGES,
