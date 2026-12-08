@@ -185,10 +185,22 @@ _RawTrans = tuple[
 ]
 
 
+def _compute_elite_rank_score(reward: float, min_hp: float, rank_mode: str) -> float:
+    """Rank score within equal-star clears (`safety`, `balanced`, or `reward`)."""
+    hp = float(np.clip(min_hp, 0.0, 1.0))
+    if rank_mode == "safety":
+        return 2.5 * hp + 0.15 * float(reward)
+    if rank_mode == "balanced":
+        return float(reward) + 1.25 * hp
+    if rank_mode == "reward":
+        return float(reward)
+    raise ValueError(f"Unknown rank_mode '{rank_mode}' (expected 'safety', 'balanced', or 'reward').")
+
+
 class _CompactEpisode:
     """Memory-frugal (`float16` features) stored 3★ trajectory for Self-Imitation Learning."""
 
-    __slots__ = ("stage_idx", "pool_sig", "stars", "reward", "length", "tensors")
+    __slots__ = ("stage_idx", "pool_sig", "stars", "reward", "min_hp", "rank_score", "length", "tensors")
 
     def __init__(
         self,
@@ -198,11 +210,16 @@ class _CompactEpisode:
         reward: float,
         transitions: list[_RawTrans],
         gamma: float,
+        *,
+        min_hp: float = 0.0,
+        rank_score: float | None = None,
     ) -> None:
         self.stage_idx = int(stage_idx)
         self.pool_sig = pool_sig
         self.stars = int(stars)
         self.reward = float(reward)
+        self.min_hp = float(np.clip(min_hp, 0.0, 1.0))
+        self.rank_score = float(reward) if rank_score is None else float(rank_score)
         self.length = len(transitions)
 
         # Compute exact discounted returns for value critic supervision
@@ -231,14 +248,46 @@ class _CompactEpisode:
             "is_s3": torch.full((self.length,), 1.0 if stars == 3 else 0.0, dtype=torch.float32),
         }
 
+    @classmethod
+    def from_tensors(
+        cls,
+        *,
+        stage_idx: int,
+        pool_sig: tuple[int, ...],
+        stars: int,
+        reward: float,
+        min_hp: float,
+        rank_score: float,
+        tensors: dict[str, torch.Tensor],
+    ) -> "_CompactEpisode":
+        obj = cls.__new__(cls)
+        obj.stage_idx = int(stage_idx)
+        obj.pool_sig = tuple(int(x) for x in pool_sig)
+        obj.stars = int(stars)
+        obj.reward = float(reward)
+        obj.min_hp = float(np.clip(min_hp, 0.0, 1.0))
+        obj.rank_score = float(rank_score)
+        obj.length = int(tensors["act_id"].shape[0])
+        obj.tensors = tensors
+        return obj
+
 
 class EliteStar3Buffer:
     """Per-stage capped elite 3★ replay buffer preserving operator-roster diversity."""
 
-    def __init__(self, *, max_per_stage: int = 4, max_total_eps: int = 160, gamma: float = 0.99) -> None:
+    def __init__(
+        self,
+        *,
+        max_per_stage: int = 4,
+        max_total_eps: int = 160,
+        gamma: float = 0.99,
+        rank_mode: str = "balanced",
+    ) -> None:
         self.max_per_stage = max(1, int(max_per_stage))
         self.max_total_eps = max(4, int(max_total_eps))
         self.gamma = float(gamma)
+        _compute_elite_rank_score(0.0, 0.0, rank_mode)
+        self.rank_mode = str(rank_mode)
         self.by_stage: dict[int, list[_CompactEpisode]] = {}
 
     @property
@@ -248,6 +297,35 @@ class EliteStar3Buffer:
     @property
     def num_stages_covered(self) -> int:
         return sum(1 for v in self.by_stage.values() if any(ep.stars == 3 for ep in v))
+
+    def _insert_episode(self, ep: _CompactEpisode) -> bool:
+        bucket = self.by_stage.setdefault(ep.stage_idx, [])
+        key_new = (ep.stars, ep.rank_score)
+
+        # If same pool signature exists, replace only if strictly better under `rank_mode`
+        for k, old in enumerate(bucket):
+            if old.pool_sig == ep.pool_sig:
+                if (ep.stars > old.stars) or (
+                    ep.stars == old.stars and ep.rank_score > old.rank_score + 1e-4
+                ):
+                    bucket[k] = ep
+                    bucket.sort(key=lambda e: (e.stars, e.rank_score), reverse=True)
+                    return True
+                return False
+
+        if len(bucket) < self.max_per_stage:
+            bucket.append(ep)
+            bucket.sort(key=lambda e: (e.stars, e.rank_score), reverse=True)
+            self._enforce_global_cap()
+            return True
+
+        worst = bucket[-1]
+        if key_new > (worst.stars, worst.rank_score):
+            bucket[-1] = ep
+            bucket.sort(key=lambda e: (e.stars, e.rank_score), reverse=True)
+            self._enforce_global_cap()
+            return True
+        return False
 
     def add(
         self,
@@ -261,33 +339,144 @@ class EliteStar3Buffer:
         if not transitions or not outcome.cleared or outcome.stars < min_stars:
             return False
         sig = tuple(sorted(int(x) for x in pool_indices))
-        bucket = self.by_stage.setdefault(stage_idx, [])
-        key_new = (outcome.stars, outcome.reward)
+        r_sc = _compute_elite_rank_score(outcome.reward, outcome.min_ally_hp_ratio, self.rank_mode)
+        ep = _CompactEpisode(
+            stage_idx,
+            sig,
+            outcome.stars,
+            outcome.reward,
+            transitions,
+            self.gamma,
+            min_hp=outcome.min_ally_hp_ratio,
+            rank_score=r_sc,
+        )
+        return self._insert_episode(ep)
 
-        # If same pool signature exists, replace only if strictly better (e.g., lower complexity 3★!)
-        for k, old in enumerate(bucket):
-            if old.pool_sig == sig:
-                if (outcome.stars > old.stars) or (
-                    outcome.stars == old.stars and outcome.reward > old.reward + 1e-4
-                ):
-                    bucket[k] = _CompactEpisode(stage_idx, sig, outcome.stars, outcome.reward, transitions, self.gamma)
-                    bucket.sort(key=lambda e: (e.stars, e.reward), reverse=True)
-                    return True
-                return False
+    def save(self, path: Path, stage_codes: Sequence[str]) -> None:
+        """Persist compact elite 3★ trajectories keyed by `stage_code` for safe resumes/distillation."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        items: list[dict[str, object]] = []
+        for si, bucket in sorted(self.by_stage.items()):
+            if not (0 <= si < len(stage_codes)):
+                continue
+            code = str(stage_codes[si])
+            for ep in bucket:
+                items.append({
+                    "stage_code": code,
+                    "pool_sig": list(ep.pool_sig),
+                    "stars": ep.stars,
+                    "reward": ep.reward,
+                    "min_hp": ep.min_hp,
+                    "tensors": ep.tensors,
+                })
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        torch.save({"format": "stonefish-elite-buf-v1", "rank_mode": self.rank_mode, "episodes": items}, tmp)
+        tmp.replace(path)
 
-        if len(bucket) < self.max_per_stage:
-            bucket.append(_CompactEpisode(stage_idx, sig, outcome.stars, outcome.reward, transitions, self.gamma))
-            bucket.sort(key=lambda e: (e.stars, e.reward), reverse=True)
-            self._enforce_global_cap()
-            return True
-
-        worst = bucket[-1]
-        if key_new > (worst.stars, worst.reward):
-            bucket[-1] = _CompactEpisode(stage_idx, sig, outcome.stars, outcome.reward, transitions, self.gamma)
-            bucket.sort(key=lambda e: (e.stars, e.reward), reverse=True)
-            self._enforce_global_cap()
-            return True
-        return False
+    def load(
+        self,
+        path: Path,
+        stage_codes: Sequence[str],
+        *,
+        max_tiles: int | None = None,
+        max_enemies: int | None = None,
+        max_units: int | None = None,
+        enemy_dim: int | None = None,
+        pair_tile_dim: int | None = None,
+        dir_feat_dim: int | None = None,
+    ) -> int:
+        """Load persisted trajectories matching `stage_codes` (zero-padding dims/grid when expanded)."""
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        if payload.get("format") != "stonefish-elite-buf-v1":
+            raise ValueError(f"Unsupported elite buffer format: {payload.get('format')!r}")
+        code_to_idx = {str(c): i for i, c in enumerate(stage_codes)}
+        added = 0
+        for item in payload.get("episodes", []):
+            si = code_to_idx.get(str(item["stage_code"]))
+            if si is None:
+                continue
+            tens: dict[str, torch.Tensor] = dict(item["tensors"])
+            cur_nt = int(tens["tiles"].shape[1])
+            cur_nu = int(tens["units"].shape[1])
+            cur_ne = int(tens["enemies"].shape[1])
+            cur_ed = int(tens["enemies"].shape[2])
+            if max_units is not None and cur_nu != max_units:
+                continue
+            if enemy_dim is not None and cur_ed != enemy_dim:
+                if cur_ed < enemy_dim:
+                    pad = torch.zeros(
+                        (tens["enemies"].shape[0], cur_ne, enemy_dim - cur_ed), dtype=tens["enemies"].dtype
+                    )
+                    tens["enemies"] = torch.cat([tens["enemies"], pad], dim=2)
+                else:
+                    continue
+            cur_pd = int(tens["tile_pair_feats"].shape[2])
+            if pair_tile_dim is not None and cur_pd != pair_tile_dim:
+                if cur_pd < pair_tile_dim:
+                    pad_p = torch.zeros(
+                        (tens["tile_pair_feats"].shape[0], cur_nt, pair_tile_dim - cur_pd),
+                        dtype=tens["tile_pair_feats"].dtype,
+                    )
+                    tens["tile_pair_feats"] = torch.cat([tens["tile_pair_feats"], pad_p], dim=2)
+                else:
+                    continue
+            cur_dd = int(tens["dir_feats"].shape[2])
+            if dir_feat_dim is not None and cur_dd != dir_feat_dim:
+                if cur_dd < dir_feat_dim:
+                    pad_d = torch.zeros(
+                        (tens["dir_feats"].shape[0], tens["dir_feats"].shape[1], dir_feat_dim - cur_dd),
+                        dtype=tens["dir_feats"].dtype,
+                    )
+                    tens["dir_feats"] = torch.cat([tens["dir_feats"], pad_d], dim=2)
+                else:
+                    continue
+            if max_tiles is not None and cur_nt != max_tiles:
+                if cur_nt > max_tiles:
+                    continue
+                dp = max_tiles - cur_nt
+                t_len = tens["tiles"].shape[0]
+                tens["tiles"] = torch.cat(
+                    [tens["tiles"], torch.zeros((t_len, dp, tens["tiles"].shape[2]), dtype=tens["tiles"].dtype)], dim=1
+                )
+                tens["tile_valid"] = torch.cat(
+                    [tens["tile_valid"], torch.zeros((t_len, dp), dtype=tens["tile_valid"].dtype)], dim=1
+                )
+                tens["tile_action_mask"] = torch.cat(
+                    [tens["tile_action_mask"], torch.zeros((t_len, dp), dtype=tens["tile_action_mask"].dtype)], dim=1
+                )
+                tens["tile_pair_feats"] = torch.cat(
+                    [
+                        tens["tile_pair_feats"],
+                        torch.zeros((t_len, dp, tens["tile_pair_feats"].shape[2]), dtype=tens["tile_pair_feats"].dtype),
+                    ],
+                    dim=1,
+                )
+            if max_enemies is not None and cur_ne != max_enemies:
+                if cur_ne > max_enemies:
+                    continue
+                de = max_enemies - cur_ne
+                t_len = tens["enemies"].shape[0]
+                tens["enemies"] = torch.cat(
+                    [tens["enemies"], torch.zeros((t_len, de, tens["enemies"].shape[2]), dtype=tens["enemies"].dtype)],
+                    dim=1,
+                )
+                tens["enemy_valid"] = torch.cat(
+                    [tens["enemy_valid"], torch.zeros((t_len, de), dtype=tens["enemy_valid"].dtype)], dim=1
+                )
+            rew = float(item["reward"])
+            mhp = float(item.get("min_hp", 0.0))
+            ep = _CompactEpisode.from_tensors(
+                stage_idx=si,
+                pool_sig=tuple(int(x) for x in item["pool_sig"]),
+                stars=int(item["stars"]),
+                reward=rew,
+                min_hp=mhp,
+                rank_score=_compute_elite_rank_score(rew, mhp, self.rank_mode),
+                tensors=tens,
+            )
+            if self._insert_episode(ep):
+                added += 1
+        return added
 
     def _enforce_global_cap(self) -> None:
         while self.num_episodes > self.max_total_eps:
@@ -753,6 +942,268 @@ def evaluate_greedy_baseline(
     return _summarize(label, outs)
 
 
+@torch.inference_mode()
+def search_stage_repair(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None = None,
+    *,
+    budget: int = 12,
+    base_temp: float = 0.85,
+    root_temp: float = 0.0,
+    record_transitions: bool = False,
+    stop_on_star3: bool = True,
+) -> tuple[EpisodeOutcome, list[_RawTrans]]:
+    """Failure-guided C++ `SimSnapshot` rollback search for hard maps.
+
+    Runs one base rollout (greedy when `root_temp == 0`) saving mutable C++ snapshots at every
+    decision step. If a leak or ally death occurs at step `t_fail` (or during `HOLD`), rewinds
+    directly to `t_fail - {1, 2, 3, 5, 7, 10, 14, root}` via `rt_snapshot_restore` (< 2 us),
+    forces an alternative action (with explicit low-HP `[SAVE]` retreat & ready-`SKILL` probes),
+    and rolls forward. Optionally returns the full repaired `_RawTrans` list for ReST-EM distillation.
+    """
+    model.eval()
+    nu = env.max_units
+    obs = env.reset(stage_idx, pool_indices=pool_indices)
+    snaps: list[dict[str, object]] = []
+    prefix_acts: list[int] = []
+    prefix_trs: list[_RawTrans] = []
+    first_fail_step: int | None = None
+    best_out: EpisodeOutcome | None = None
+    best_trs: list[_RawTrans] = []
+    max_b = max(1, int(budget))
+    try:
+        # 1) Base rollout capturing snapshots before each step
+        while True:
+            sp = env.create_snapshot()
+            env.save_snapshot(sp)
+            snaps.append(sp)
+            det_root = root_temp <= 1e-4
+            a_i, t_i, d_i, lp, val, pf, df = model.act(
+                obs, env.tile_pair_features, env.dir_features,
+                deterministic=det_root, temperature=1.0 if det_root else root_temp,
+            )
+            prefix_acts.append(a_i)
+            n_obs, rw, done, out = env.step(a_i, t_i, d_i)
+            if first_fail_step is None and rw <= -1.05:
+                first_fail_step = len(snaps) - 1
+            if record_transitions:
+                safe_u = min(a_i, nu - 1)
+                prefix_trs.append((obs, obs["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, rw))
+            if done:
+                assert out is not None
+                best_out = out
+                best_trs = list(prefix_trs) if record_transitions else []
+                break
+            obs = n_obs
+
+        assert best_out is not None
+        if max_b <= 1 or (stop_on_star3 and best_out.stars == 3) or not snaps:
+            return best_out, best_trs
+
+        # 2) Build prioritized rollback step indices right before the first leak/death or HOLD
+        t_fail = first_fail_step if first_fail_step is not None else (len(snaps) - 1)
+        offsets = (0, 1, 2, 3, 5, 7, 10, 14)
+        branch_pts: list[int] = []
+        seen_bp: set[int] = set()
+        for off in offsets:
+            tb = max(0, t_fail - off)
+            if tb not in seen_bp:
+                seen_bp.add(tb)
+                branch_pts.append(tb)
+        if 0 not in seen_bp:
+            branch_pts.append(0)
+
+        tried_first: dict[int, set[tuple[int, int, int]]] = {tb: set() for tb in branch_pts}
+        tail_temps = (0.0, 0.45, 0.72, 0.95)
+        for attempt in range(max_b - 1):
+            round_k = attempt // len(branch_pts)
+            tb = branch_pts[attempt % len(branch_pts)]
+            b_obs = env.restore_snapshot(snaps[tb])
+            am = b_obs["action_mask"].clone()
+            failed_a = prefix_acts[tb]
+
+            # Explicit tactical rescue on attempt 0 at the failure step (emergency retreat / burst skill / block HOLD)
+            forced: tuple[int, int, int] | None = None
+            if round_k == 0 and tb in (t_fail, max(0, t_fail - 1)):
+                # Probe retreating lowest-HP deployed unit if hurt (< 0.65 HP) and legal
+                best_ret_u = -1
+                best_hp = 0.65
+                for u_i in range(nu):
+                    if bool(am[env.act_retreat_offset + u_i].item()):
+                        hp_r = float(b_obs["units"][u_i, 24 + 6].item())
+                        if hp_r < best_hp:
+                            best_hp = hp_r
+                            best_ret_u = u_i
+                cand_ret = (env.act_retreat_offset + best_ret_u, 0, 0) if best_ret_u >= 0 else None
+                if cand_ret is not None and cand_ret[0] != failed_a and cand_ret not in tried_first[tb]:
+                    forced = cand_ret
+                else:
+                    # Probe firing a ready manual skill that wasn't chosen
+                    for u_i in range(nu):
+                        sk_a = env.act_skill_offset + u_i
+                        if sk_a != failed_a and bool(am[sk_a].item()) and (sk_a, 0, 0) not in tried_first[tb]:
+                            forced = (sk_a, 0, 0)
+                            break
+
+            suf_trs: list[_RawTrans] = []
+            if forced is not None:
+                a_i, t_i, d_i = forced
+                pf = torch.zeros((env.max_tiles, model.cfg.pair_tile_dim), dtype=torch.float32)
+                df = torch.zeros((4, model.cfg.dir_feat_dim), dtype=torch.float32)
+                lp, val = 0.0, 0.0
+            else:
+                # Mask out the failed primary action (or premature HOLD) whenever alternatives exist
+                alt_mask = am.clone()
+                if int(alt_mask.sum().item()) > 1 and failed_a >= nu:
+                    alt_mask[failed_a] = False
+                if failed_a == env.act_hold_id and int(alt_mask.sum().item()) > 1:
+                    alt_mask[env.act_hold_id] = False
+                mod_obs = dict(b_obs)
+                mod_obs["action_mask"] = alt_mask
+                b_temp = min(1.50, base_temp + 0.18 * round_k)
+                a_i, t_i, d_i, lp, val, pf, df = model.act(
+                    mod_obs, env.tile_pair_features, env.dir_features,
+                    deterministic=(round_k == 0 and failed_a >= nu),
+                    temperature=b_temp,
+                )
+            tried_first[tb].add((a_i, t_i, d_i))
+
+            n_obs, rw, done, out = env.step(a_i, t_i, d_i)
+            if record_transitions:
+                safe_u = min(a_i, nu - 1)
+                suf_trs.append((b_obs, b_obs["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, rw))
+
+            t_tail = tail_temps[min(round_k, len(tail_temps) - 1)]
+            cur_o = n_obs
+            while not done:
+                det_t = t_tail <= 1e-4
+                a2, t2, d2, lp2, val2, pf2, df2 = model.act(
+                    cur_o, env.tile_pair_features, env.dir_features,
+                    deterministic=det_t, temperature=1.0 if det_t else t_tail,
+                )
+                n_obs, rw, done, out = env.step(a2, t2, d2)
+                if record_transitions:
+                    safe_u2 = min(a2, nu - 1)
+                    suf_trs.append((cur_o, cur_o["tile_action_mask"][safe_u2], pf2, df2, a2, t2, d2, lp2, val2, rw))
+                cur_o = n_obs
+
+            assert out is not None
+            if (out.stars, out.reward) > (best_out.stars, best_out.reward):
+                best_out = out
+                if record_transitions:
+                    best_trs = prefix_trs[:tb] + suf_trs
+                if stop_on_star3 and best_out.stars == 3:
+                    return best_out, best_trs
+        return best_out, best_trs
+    finally:
+        for sp in snaps:
+            env.destroy_snapshot(sp)
+
+
+@torch.inference_mode()
+def search_stage_beam(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None = None,
+    *,
+    width: int = 4,
+    branches_per_beam: int = 2,
+    temp: float = 0.85,
+) -> EpisodeOutcome:
+    """Critic (`V(s)` + `P(3★ | s)`) & live-state guided beam search using fast C++ snapshots."""
+    model.eval()
+    w = max(2, int(width))
+    br = max(2, int(branches_per_beam))
+    obs0 = env.reset(stage_idx, pool_indices=pool_indices)
+    sp0 = env.create_snapshot()
+    env.save_snapshot(sp0)
+    # Each beam entry: (score, snap, obs, leaks, deaths)
+    beams: list[tuple[float, dict[str, object], dict[str, torch.Tensor], int, int]] = [(0.0, sp0, obs0, 0, 0)]
+    done_outs: list[EpisodeOutcome] = []
+    alloc_snaps: list[dict[str, object]] = [sp0]
+    try:
+        for _ in range(env.max_steps + 2):
+            if not beams:
+                break
+            next_cands: list[tuple[float, dict[str, object], dict[str, torch.Tensor], int, int]] = []
+            for _, sp, b_obs, lk0, dt0 in beams:
+                used_a: set[tuple[int, int, int]] = set()
+                for bi in range(br):
+                    cur_o = env.restore_snapshot(sp)
+                    det = (bi == 0)
+                    a_i, t_i, d_i, _, val, _, _ = model.act(
+                        cur_o, env.tile_pair_features, env.dir_features,
+                        deterministic=det, temperature=1.0 if det else temp,
+                    )
+                    if (a_i, t_i, d_i) in used_a:
+                        a_i, t_i, d_i, _, val, _, _ = model.act(
+                            cur_o, env.tile_pair_features, env.dir_features,
+                            deterministic=False, temperature=min(1.4, temp + 0.35),
+                        )
+                        if (a_i, t_i, d_i) in used_a:
+                            continue
+                    used_a.add((a_i, t_i, d_i))
+                    n_obs, rw, done, out = env.step(a_i, t_i, d_i)
+                    if done:
+                        assert out is not None
+                        done_outs.append(out)
+                        continue
+                    nsp = env.create_snapshot()
+                    env.save_snapshot(nsp)
+                    alloc_snaps.append(nsp)
+                    # Estimate live leaks/deaths & P(3★) directly from meta_dyn + dual critic
+                    assert env._sess is not None
+                    cur_res = env._sess.get_result()
+                    lk = cur_res.leaked_count
+                    dt = cur_res.ally_deaths
+                    kill_f = cur_res.enemies_killed / max(1, cur_res.total_enemies)
+                    _, _, _, _, v_nxt, s3_lgt = model.encode(
+                        n_obs["meta"].unsqueeze(0),
+                        n_obs["tiles"].unsqueeze(0),
+                        n_obs["tile_valid"].unsqueeze(0),
+                        n_obs["units"].unsqueeze(0),
+                        n_obs["unit_valid"].unsqueeze(0),
+                        n_obs["enemies"].unsqueeze(0),
+                        n_obs["enemy_valid"].unsqueeze(0),
+                    )
+                    p_s3 = float(torch.sigmoid(s3_lgt[0]).item())
+                    sc = (
+                        (3.0 if (lk == 0 and dt == 0) else 0.0)
+                        - 2.2 * lk
+                        - 2.6 * dt
+                        + 0.25 * float(v_nxt[0].item())
+                        + 1.6 * p_s3
+                        + 0.6 * kill_f
+                        + 0.05 * rw
+                    )
+                    next_cands.append((sc, nsp, n_obs, lk, dt))
+            # Prune to top-W and release discarded C++ snapshots immediately
+            next_cands.sort(key=lambda x: x[0], reverse=True)
+            keep = next_cands[:w]
+            drop = next_cands[w:]
+            keep_ids = {id(x[1]) for x in keep}
+            for _, old_sp, _, _, _ in beams:
+                if id(old_sp) not in keep_ids:
+                    env.destroy_snapshot(old_sp)
+            for _, d_sp, _, _, _ in drop:
+                env.destroy_snapshot(d_sp)
+            beams = keep
+            if sum(1 for o in done_outs if o.stars == 3) >= 2:
+                break
+        if not done_outs and beams:
+            env.restore_snapshot(beams[0][1])
+            _, _, _, o_end = env.step(env.act_hold_id)
+            if o_end is not None:
+                done_outs.append(o_end)
+        return max(done_outs, key=lambda o: (o.stars, o.reward))
+    finally:
+        for sp in alloc_snaps:
+            env.destroy_snapshot(sp)
+
+
 def evaluate_policy(
     model: TacticalTransformer,
     env: TacticalDeploymentEnv,
@@ -764,9 +1215,11 @@ def evaluate_policy(
     batch_size: int = 12,
     search_k: int = 1,
     search_temp: float = 0.85,
+    search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid"
     search_seed: int = 0,
+    stop_on_star3: bool = False,
 ) -> EvalSummary:
-    """Batched evaluation supporting canonical, multi-seed random rosters & optional `K`-rollout search."""
+    """Batched evaluation supporting canonical/random rosters & test-time search modes."""
     model.eval()
     tasks: list[tuple[int, list[int] | None]] = []
     if pool_seeds:
@@ -783,67 +1236,169 @@ def evaluate_policy(
             tasks.append((si, None))
 
     k_runs = max(1, int(search_k))
-    if k_runs == 1:
+    mode = str(search_mode).lower().strip()
+    if mode not in ("sample", "portfolio", "repair", "beam", "hybrid"):
+        raise ValueError(f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid.")
+
+    if k_runs == 1 and mode != "beam":
         outcomes = _run_batched_eval_tasks(
             model, env, tasks, deterministic=deterministic, temperature=1.0,
             verify_backend=verify_backend, batch_size=batch_size,
         )
         return _summarize(label, outcomes)
 
-    # K-rollout test-time search: 1 deterministic + (K-1) sampled -> pick highest (stars, reward)
     torch_state = torch.random.get_rng_state()
     torch.manual_seed(search_seed)
     try:
-        all_candidates: list[list[tuple[EpisodeOutcome, TacticalDeploymentEnv | None]]] = [[] for _ in tasks]
+        if mode == "beam":
+            w_env = env.clone_shared()
+            width = max(2, min(8, k_runs))
+            try:
+                best_outs: list[EpisodeOutcome] = []
+                for si, pool in tasks:
+                    bo = search_stage_beam(model, w_env, si, pool, width=width, branches_per_beam=2, temp=search_temp)
+                    if verify_backend is not None and verify_backend != env.backend:
+                        bo = _replay_outcome_in_python(env, si, pool, bo)
+                    best_outs.append(bo)
+                return _summarize(label, best_outs)
+            finally:
+                w_env.close()
+
+        if mode == "repair":
+            w_env = env.clone_shared()
+            try:
+                best_outs = []
+                for si, pool in tasks:
+                    bo, _ = search_stage_repair(
+                        model, w_env, si, pool, budget=k_runs, base_temp=search_temp, stop_on_star3=True
+                    )
+                    if verify_backend is not None and verify_backend != env.backend:
+                        bo = _replay_outcome_in_python(env, si, pool, bo)
+                    best_outs.append(bo)
+                return _summarize(label, best_outs)
+            finally:
+                w_env.close()
+
+        # Modes: "sample" | "portfolio" | "hybrid" — start with batched deterministic K=1
+        all_candidates: list[list[EpisodeOutcome]] = [[] for _ in tasks]
         det_outs = _run_batched_eval_tasks(
             model, env, tasks, deterministic=True, temperature=1.0,
             verify_backend=None, batch_size=batch_size,
         )
         for ti, o in enumerate(det_outs):
-            all_candidates[ti].append((o, None))
+            all_candidates[ti].append(o)
 
-        # Only spend extra K-1 samples on tasks that did NOT already achieve a clean low-complexity 3★?
-        # Even cleaner: expand all tasks so complexity also improves on easy stages!
-        sample_tasks = [(ti, tasks[ti][0], tasks[ti][1]) for ti in range(len(tasks)) for _ in range(k_runs - 1)]
-        bsz = max(1, min(batch_size, len(sample_tasks)))
-        workers = [env.clone_shared() for _ in range(bsz)]
-        try:
-            for start in range(0, len(sample_tasks), bsz):
-                chunk = sample_tasks[start : start + bsz]
-                active = list(range(len(chunk)))
-                obs_cur = [workers[k].reset(chunk[k][1], pool_indices=chunk[k][2]) for k in active]
-                while active:
-                    acts = model.act_batch(
-                        [obs_cur[k] for k in active],
-                        [workers[k].tile_pair_features for k in active],
-                        [workers[k].dir_features for k in active],
-                        deterministic=False,
-                        temperature=search_temp,
-                    )
-                    nxt_active: list[int] = []
-                    for pos, k in enumerate(active):
-                        a_i, t_i, d_i, _, _, _, _ = acts[pos]
-                        n_obs, _, done, out = workers[k].step(a_i, t_i, d_i)
-                        if done:
-                            assert out is not None
-                            all_candidates[chunk[k][0]].append((out, None))
-                        else:
-                            obs_cur[k] = n_obs
-                            nxt_active.append(k)
-                    active = nxt_active
-        finally:
-            for w in workers:
-                w.close()
+        if mode == "hybrid":
+            missed_idx = [ti for ti, o in enumerate(det_outs) if o.stars < 3]
+            if missed_idx and k_runs > 1:
+                rep_b = max(2, int(round((k_runs - 1) * 0.55)))
+                port_k = max(1, (k_runs - 1) - rep_b)
+                w_rep = env.clone_shared()
+                still_missed: list[int] = []
+                try:
+                    for ti in missed_idx:
+                        si, pool = tasks[ti]
+                        bo, _ = search_stage_repair(
+                            model, w_rep, si, pool, budget=rep_b + 1, base_temp=search_temp, stop_on_star3=True
+                        )
+                        all_candidates[ti].append(bo)
+                        if bo.stars < 3:
+                            still_missed.append(ti)
+                finally:
+                    w_rep.close()
+                if still_missed and port_k > 0:
+                    pt_temps = (0.55, 0.80, 1.05, 1.30, 0.68, 0.95)
+                    stasks = [
+                        (ti, tasks[ti][0], tasks[ti][1], pt_temps[r % len(pt_temps)])
+                        for ti in still_missed
+                        for r in range(port_k)
+                    ]
+                    _run_portfolio_tasks(model, env, stasks, all_candidates, batch_size=batch_size)
+                # Final focused warm-root rollback on stubborn stages when budget K >= 16
+                if k_runs >= 16:
+                    stub = [ti for ti in still_missed if max(o.stars for o in all_candidates[ti]) < 3]
+                    if stub:
+                        w_rep2 = env.clone_shared()
+                        try:
+                            for ti in stub:
+                                si, pool = tasks[ti]
+                                bo2, _ = search_stage_repair(
+                                    model, w_rep2, si, pool, budget=6, base_temp=0.95, root_temp=0.70, stop_on_star3=True
+                                )
+                                all_candidates[ti].append(bo2)
+                        finally:
+                            w_rep2.close()
+        else:
+            port_sched = (0.35, 0.55, 0.75, 0.95, 1.15, 1.35)
+            expand_idx = [ti for ti, o in enumerate(det_outs) if (not stop_on_star3 or o.stars < 3)]
+            stasks = [
+                (
+                    ti,
+                    tasks[ti][0],
+                    tasks[ti][1],
+                    port_sched[r % len(port_sched)] if mode == "portfolio" else float(search_temp),
+                )
+                for ti in expand_idx
+                for r in range(k_runs - 1)
+            ]
+            if stasks:
+                _run_portfolio_tasks(model, env, stasks, all_candidates, batch_size=batch_size)
 
-        best_outs: list[EpisodeOutcome] = []
+        best_outs = []
         for ti, cands in enumerate(all_candidates):
-            best_o = max((o for o, _ in cands), key=lambda o: (o.stars, o.reward))
+            best_o = max(cands, key=lambda o: (o.stars, o.reward))
             if verify_backend is not None and verify_backend != env.backend:
                 best_o = _replay_outcome_in_python(env, tasks[ti][0], tasks[ti][1], best_o)
             best_outs.append(best_o)
         return _summarize(label, best_outs)
     finally:
         torch.random.set_rng_state(torch_state)
+
+
+def _run_portfolio_tasks(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    stasks: list[tuple[int, int, list[int] | None, float]],
+    all_candidates: list[list[EpisodeOutcome]],
+    *,
+    batch_size: int,
+) -> None:
+    """Group stochastic rollouts by temperature for lockstep batched inference."""
+    stasks.sort(key=lambda x: x[3])
+    bsz = max(1, min(batch_size, len(stasks)))
+    workers = [env.clone_shared() for _ in range(bsz)]
+    try:
+        pos_i = 0
+        while pos_i < len(stasks):
+            cur_t = stasks[pos_i][3]
+            chunk: list[tuple[int, int, list[int] | None, float]] = []
+            while pos_i < len(stasks) and len(chunk) < bsz and stasks[pos_i][3] == cur_t:
+                chunk.append(stasks[pos_i])
+                pos_i += 1
+            active = list(range(len(chunk)))
+            obs_cur = [workers[k].reset(chunk[k][1], pool_indices=chunk[k][2]) for k in active]
+            while active:
+                acts = model.act_batch(
+                    [obs_cur[k] for k in active],
+                    [workers[k].tile_pair_features for k in active],
+                    [workers[k].dir_features for k in active],
+                    deterministic=False,
+                    temperature=cur_t,
+                )
+                nxt_active: list[int] = []
+                for pos, k in enumerate(active):
+                    a_i, t_i, d_i, _, _, _, _ = acts[pos]
+                    n_obs, _, done, out = workers[k].step(a_i, t_i, d_i)
+                    if done:
+                        assert out is not None
+                        all_candidates[chunk[k][0]].append(out)
+                    else:
+                        obs_cur[k] = n_obs
+                        nxt_active.append(k)
+                active = nxt_active
+    finally:
+        for w in workers:
+            w.close()
 
 
 def _replay_outcome_in_python(
@@ -1614,7 +2169,14 @@ class ReSTConfig:
     max_total_eps: int = 420
     max_neg_steps: int = 1200          # Compact memory cap for leak/death unlikelihood & critic calibration
     miss_weight_boost: float = 2.2     # Extra M-step sampling weight for stages missed by greedy K=1
-    reward_temp: float = 1.8           # Softmax temperature favoring simpler / higher-reward 3★ clears
+    reward_temp: float = 1.8           # Softmax temperature over `rank_score` favoring high-quality 3★ clears
+    rank_mode: str = "balanced"        # "safety" (HP-margin first) | "balanced" | "reward" (legacy)
+    balance_hold: bool = True          # Down-weight HOLD in short episodes to stop early-HOLD compression
+    seed_resume_k1: bool = True        # Preserve resumed model's existing greedy 3★ clears before Round 1
+    repair_budget: int = 0             # >0 runs snapshot rollback repair search on missed canonical train stages
+    repair_max_stages: int = 16        # Max missed stages per round given retroactive rollback repair
+    init_buffer_path: Path | None = None
+    save_buffer: bool = False
     randomize_pool: bool = True
     batch_envs: int = 12
     val_pool_seeds: tuple[int, ...] = (0,)
@@ -1697,6 +2259,9 @@ def _sample_weighted_elite_batch(
     rng: np.random.Generator,
     stage_weights: np.ndarray,
     reward_temp: float,
+    *,
+    hold_act_id: int | None = None,
+    balance_hold: bool = True,
 ) -> dict[str, torch.Tensor] | None:
     stages = [si for si, v in buf.by_stage.items() if v]
     if not stages:
@@ -1712,12 +2277,24 @@ def _sample_weighted_elite_batch(
         if len(bucket) == 1:
             ep = bucket[0]
         else:
-            rews = np.array([e.reward for e in bucket], dtype=np.float64)
-            lw = (rews - rews.max()) * inv_t
+            scores = np.array([e.rank_score for e in bucket], dtype=np.float64)
+            lw = (scores - scores.max()) * inv_t
             p = np.exp(np.clip(lw, -10.0, 0.0))
             p /= p.sum()
             ep = bucket[int(rng.choice(len(bucket), p=p))]
-        ti = int(rng.integers(0, ep.length))
+        if balance_hold and hold_act_id is not None and ep.length > 1 and ep.length < 18:
+            acts_ep = ep.tensors["act_id"]
+            if int(acts_ep[-1].item()) == hold_act_id:
+                hw = float(ep.length) / 18.0
+                w_non = float(ep.length - 1)
+                if rng.random() < (hw / (w_non + hw)):
+                    ti = ep.length - 1
+                else:
+                    ti = int(rng.integers(0, ep.length - 1))
+            else:
+                ti = int(rng.integers(0, ep.length))
+        else:
+            ti = int(rng.integers(0, ep.length))
         picks.append((ep, ti))
 
     def _f32(k: str) -> torch.Tensor:
@@ -1771,7 +2348,25 @@ def train_rest_em(
         max_per_stage=cfg.max_per_stage,
         max_total_eps=cfg.max_total_eps,
         gamma=0.99,
+        rank_mode=cfg.rank_mode,
     )
+    stage_codes = [ps.stage.code for ps in env.stages]
+    if cfg.init_buffer_path is not None and Path(cfg.init_buffer_path).exists():
+        loaded_n = buf.load(
+            Path(cfg.init_buffer_path),
+            stage_codes,
+            max_tiles=env.max_tiles,
+            max_enemies=env.max_enemies,
+            max_units=env.max_units,
+            enemy_dim=model.cfg.enemy_dim,
+            pair_tile_dim=model.cfg.pair_tile_dim,
+            dir_feat_dim=model.cfg.dir_feat_dim,
+        )
+        if on_status is not None:
+            on_status(
+                f"[ReST buf] loaded {loaded_n} eps from {Path(cfg.init_buffer_path).name} "
+                f"-> {buf.num_episodes} eps ({buf.num_stages_covered}/{len(env.stages)} stages, rank={cfg.rank_mode})"
+            )
     bad_steps: list[dict[str, torch.Tensor]] = []
     num_stages = len(env.stages)
     nu = env.max_units
@@ -1842,6 +2437,55 @@ def train_rest_em(
     missed_stages = np.ones(num_stages, dtype=bool)
     workers = [env.clone_shared() for _ in range(max(1, cfg.batch_envs))]
 
+    # When resuming a trained checkpoint, lock in its existing greedy K=1 3★ clears right away
+    # so continuation rounds never forget solved maps and focus miss_mult on genuinely missed maps.
+    if cfg.seed_resume_k1 and resume_path is not None and resume_path.exists():
+        t_rk = time.perf_counter()
+        model.eval()
+        rk_s3 = 0
+        rk_added = 0
+        pos_s = 0
+        bsz = len(workers)
+        while pos_s < num_stages:
+            chunk_si = list(range(pos_s, min(num_stages, pos_s + bsz)))
+            pos_s += len(chunk_si)
+            active = list(range(len(chunk_si)))
+            obs_cur = [workers[k].reset(chunk_si[k], pool_indices=list(env.default_pool)) for k in active]
+            ep_trs: list[list[_RawTrans]] = [[] for _ in chunk_si]
+            while active:
+                acts = model.act_batch(
+                    [obs_cur[k] for k in active],
+                    [workers[k].tile_pair_features for k in active],
+                    [workers[k].dir_features for k in active],
+                    deterministic=True,
+                )
+                nxt: list[int] = []
+                for p_i, k in enumerate(active):
+                    a_i, t_i, d_i, lp, val, pf, df = acts[p_i]
+                    o = obs_cur[k]
+                    n_obs, rw, done, out = workers[k].step(a_i, t_i, d_i)
+                    safe_u = min(a_i, nu - 1)
+                    ep_trs[k].append((o, o["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, rw))
+                    if done:
+                        assert out is not None
+                        total_episodes += 1
+                        if out.stars == 3:
+                            rk_s3 += 1
+                            missed_stages[chunk_si[k]] = False
+                            if buf.add(chunk_si[k], env.default_pool, out, ep_trs[k], min_stars=3):
+                                rk_added += 1
+                        else:
+                            _record_bad_steps(ep_trs[k], out)
+                    else:
+                        obs_cur[k] = n_obs
+                        nxt.append(k)
+                active = nxt
+        if on_status is not None:
+            on_status(
+                f"[ReST resume-K1] preserved {rk_s3}/{num_stages} 3★ (+{rk_added} buf={buf.num_episodes}, "
+                f"cov={buf.num_stages_covered}/{num_stages}, missed={int(missed_stages.sum())}, {time.perf_counter()-t_rk:.1f}s)"
+            )
+
     try:
         for r_idx in range(1, cfg.rounds + 1):
             t0 = time.perf_counter()
@@ -1909,12 +2553,50 @@ def train_rest_em(
                         active = nxt
                 total_episodes += e_runs
 
+                # Retroactive Snapshot-Rollback Repair on hard missed canonical stages (feeds 3★ repairs into buffer!)
+                if cfg.repair_budget > 1:
+                    miss_ids = [int(i) for i in np.flatnonzero(missed_stages)]
+                    if miss_ids:
+                        rng.shuffle(miss_ids)
+                        # Prioritize stages with ZERO 3★ solutions in buffer yet
+                        miss_ids.sort(key=lambda si: 0 if not buf.by_stage.get(si) else 1)
+                        rep_targets = miss_ids[: max(1, int(cfg.repair_max_stages))]
+                        rep_hits = 0
+                        w0 = workers[0]
+                        for si in rep_targets:
+                            ro, rtrs = search_stage_repair(
+                                model, w0, si, env.default_pool,
+                                budget=cfg.repair_budget,
+                                base_temp=0.90,
+                                root_temp=0.0 if (r_idx % 2 == 1) else 0.55,
+                                record_transitions=True,
+                                stop_on_star3=True,
+                            )
+                            total_episodes += cfg.repair_budget
+                            if ro.stars == 3 and rtrs:
+                                rep_hits += 1
+                                if buf.add(si, env.default_pool, ro, rtrs, min_stars=3):
+                                    new_elites += 1
+                        if rep_hits > 0 and on_status is not None:
+                            on_status(
+                                f"  [ReST repair R{r_idx:02d}] repaired {rep_hits}/{len(rep_targets)} missed stages "
+                                f"-> cov={buf.num_stages_covered}/{num_stages} buf={buf.num_episodes}"
+                            )
+
             # M-step: stage-balanced, miss-boosted, reward-weighted pure-3★ distillation + critic/unlikelihood
             model.train()
             st_w = np.where(missed_stages, float(cfg.miss_weight_boost), 1.0)
             ce_vals, ul_vals, ent_vals = [], [], []
             for _ in range(cfg.m_steps_per_round):
-                mb = _sample_weighted_elite_batch(buf, cfg.batch_size, rng, st_w, cfg.reward_temp)
+                mb = _sample_weighted_elite_batch(
+                    buf,
+                    cfg.batch_size,
+                    rng,
+                    st_w,
+                    cfg.reward_temp,
+                    hold_act_id=env.act_hold_id,
+                    balance_hold=cfg.balance_hold,
+                )
                 if mb is None:
                     break
                 lp, ent, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
@@ -2028,6 +2710,8 @@ def train_rest_em(
                 fh.write(json.dumps(asdict(rm), ensure_ascii=False) + "\n")
             if on_round is not None:
                 on_round(rm)
+            if cfg.save_buffer and buf.num_episodes > 0:
+                buf.save(cfg.checkpoint_dir / f"{cfg.run_name}.elite_buf.pt", stage_codes)
     finally:
         for w in workers:
             w.close()

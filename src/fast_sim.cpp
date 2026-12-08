@@ -227,6 +227,42 @@ struct EnemyState {
     bool near_goal_notified;
 };
 
+struct SimSnapshot {
+    int32_t num_pool = 0;
+    std::vector<PoolSlotState> slots;
+    std::vector<uint8_t> base_mask;
+    std::vector<uint8_t> skill_mask;
+    std::vector<int32_t> occ_grid;
+    std::vector<uint8_t> dmg_cov_cnt;
+    std::vector<uint8_t> heal_cov_cnt;
+    std::vector<uint8_t> stealth_grid;
+    std::vector<EnemyState> enemies;
+    std::vector<uint8_t> was_affordable;
+    int32_t next_spawn = 0;
+    int32_t deploy_seq = 0;
+    int32_t active_deploy_used = 0;
+    int32_t lp = 1;
+    int32_t killed = 0;
+    int32_t leaked = 0;
+    int32_t ally_deaths = 0;
+    int32_t manual_casts = 0;
+    int32_t total_deploys = 0;
+    int32_t unique_deployed = 0;
+    int32_t retreat_count = 0;
+    int32_t redeploy_count = 0;
+    int32_t save_retreat_count = 0;
+    int32_t alive_enemies = 0;
+    float dp = 0.0f;
+    float total_dp_spent = 0.0f;
+    float damage_dealt = 0.0f;
+    float min_hp_ratio = 1.0f;
+    float cur_dp_wait = 0.0f;
+    float peak_dp_wait = 0.0f;
+    float t = 0.0f;
+    bool done = false;
+    bool any_reveal_ally = false;
+};
+
 struct SimSession {
     CStageConfig cfg{};
     int32_t rows = 1;
@@ -1273,11 +1309,11 @@ void rt_advance(
 
         float elapsed = ss->t - t0;
         // Urgent safety events wake immediately (even before min_wait_sec)
-        if ((wake_on_events != 0) && (ev & (EV_LOW_HP | EV_LEAK | EV_ALLY_DEATH))) {
+        if ((wake_on_events != 0) && (ev & (EV_LOW_HP | EV_LEAK | EV_ALLY_DEATH | EV_NEAR_GOAL))) {
             break;
         }
         if ((wake_on_events != 0) && elapsed + 1e-5f >= min_wait_sec) {
-            if (ev & (EV_DP_UNLOCK | EV_SKILL_READY | EV_REDEPLOY_READY | EV_NEAR_GOAL)) {
+            if (ev & (EV_DP_UNLOCK | EV_SKILL_READY | EV_REDEPLOY_READY)) {
                 break;
             }
         }
@@ -1348,6 +1384,89 @@ void rt_run_to_end(SimSession* ss, CStepDelta* out) {
 void rt_get_result(const SimSession* ss, CSimResult* out) {
     if (!ss || !out) return;
     ss->fill_result(out);
+}
+
+// Fast mutable-only battle snapshots (< 2 us reuse, zero stage-data copy) for rollback/beam search.
+SimSnapshot* rt_snapshot_create() {
+    return new SimSnapshot();
+}
+
+void rt_snapshot_destroy(SimSnapshot* snap) {
+    delete snap;
+}
+
+void rt_snapshot_save(const SimSession* ss, SimSnapshot* snap) {
+    if (!ss || !snap) return;
+    snap->num_pool = ss->num_pool;
+    snap->slots = ss->slots;
+    snap->base_mask = ss->base_mask;
+    snap->skill_mask = ss->skill_mask;
+    snap->occ_grid = ss->occ_grid;
+    snap->dmg_cov_cnt = ss->dmg_cov_cnt;
+    snap->heal_cov_cnt = ss->heal_cov_cnt;
+    snap->stealth_grid = ss->stealth_grid;
+    snap->enemies = ss->enemies;
+    snap->was_affordable = ss->was_affordable;
+    snap->next_spawn = ss->next_spawn;
+    snap->deploy_seq = ss->deploy_seq;
+    snap->active_deploy_used = ss->active_deploy_used;
+    snap->lp = ss->lp;
+    snap->killed = ss->killed;
+    snap->leaked = ss->leaked;
+    snap->ally_deaths = ss->ally_deaths;
+    snap->manual_casts = ss->manual_casts;
+    snap->total_deploys = ss->total_deploys;
+    snap->unique_deployed = ss->unique_deployed;
+    snap->retreat_count = ss->retreat_count;
+    snap->redeploy_count = ss->redeploy_count;
+    snap->save_retreat_count = ss->save_retreat_count;
+    snap->alive_enemies = ss->alive_enemies;
+    snap->dp = ss->dp;
+    snap->total_dp_spent = ss->total_dp_spent;
+    snap->damage_dealt = ss->damage_dealt;
+    snap->min_hp_ratio = ss->min_hp_ratio;
+    snap->cur_dp_wait = ss->cur_dp_wait;
+    snap->peak_dp_wait = ss->peak_dp_wait;
+    snap->t = ss->t;
+    snap->done = ss->done;
+    snap->any_reveal_ally = ss->any_reveal_ally;
+}
+
+int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
+    if (!ss || !snap || ss->num_pool != snap->num_pool) return 0;
+    ss->slots = snap->slots;
+    ss->base_mask = snap->base_mask;
+    ss->skill_mask = snap->skill_mask;
+    ss->occ_grid = snap->occ_grid;
+    ss->dmg_cov_cnt = snap->dmg_cov_cnt;
+    ss->heal_cov_cnt = snap->heal_cov_cnt;
+    ss->stealth_grid = snap->stealth_grid;
+    ss->enemies = snap->enemies;
+    ss->was_affordable = snap->was_affordable;
+    ss->next_spawn = snap->next_spawn;
+    ss->deploy_seq = snap->deploy_seq;
+    ss->active_deploy_used = snap->active_deploy_used;
+    ss->lp = snap->lp;
+    ss->killed = snap->killed;
+    ss->leaked = snap->leaked;
+    ss->ally_deaths = snap->ally_deaths;
+    ss->manual_casts = snap->manual_casts;
+    ss->total_deploys = snap->total_deploys;
+    ss->unique_deployed = snap->unique_deployed;
+    ss->retreat_count = snap->retreat_count;
+    ss->redeploy_count = snap->redeploy_count;
+    ss->save_retreat_count = snap->save_retreat_count;
+    ss->alive_enemies = snap->alive_enemies;
+    ss->dp = snap->dp;
+    ss->total_dp_spent = snap->total_dp_spent;
+    ss->damage_dealt = snap->damage_dealt;
+    ss->min_hp_ratio = snap->min_hp_ratio;
+    ss->cur_dp_wait = snap->cur_dp_wait;
+    ss->peak_dp_wait = snap->peak_dp_wait;
+    ss->t = snap->t;
+    ss->done = snap->done;
+    ss->any_reveal_ally = snap->any_reveal_ally;
+    return 1;
 }
 
 // Fill live observation vectors & legal action masks in a single native C++ pass.
@@ -1604,8 +1723,9 @@ void rt_fill_obs(
             ud[15] = static_cast<float>(s.row) * inv_r;
             ud[16] = static_cast<float>(s.col) * inv_c;
             ud[17] = static_cast<float>(s.dir) / 3.0f;
-            // Allow immediate emergency retreat when hurt (< 55% HP), otherwise respect tiny stay grace to prevent churn
-            can_ret = (!ss->done) && (s.time_on_field >= retreat_min_stay_sec || hpr < 0.55f);
+            // Allow immediate emergency retreat when hurt (< 55% HP) or fast-redeploy helidrop cycling (>= 1.5s)
+            const float min_stay = (as.is_fast_redeploy != 0) ? std::min(retreat_min_stay_sec, 1.5f) : retreat_min_stay_sec;
+            can_ret = (!ss->done) && (s.time_on_field >= min_stay || hpr < 0.55f);
         }
         ud[18] = std::min(1.0f, static_cast<float>(s.deploy_count) / 3.0f);
         ud[19] = (s.state == 1) ? std::min(1.0f, s.time_on_field / 40.0f) : 0.0f;

@@ -384,6 +384,18 @@ def load_fast_sim_lib(auto_build: bool = False) -> ctypes.CDLL | None:
     lib.rt_get_result.argtypes = [c_vp, ctypes.POINTER(CSimResult)]
     lib.rt_get_result.restype = None
 
+    lib.rt_snapshot_create.argtypes = []
+    lib.rt_snapshot_create.restype = c_vp
+
+    lib.rt_snapshot_destroy.argtypes = [c_vp]
+    lib.rt_snapshot_destroy.restype = None
+
+    lib.rt_snapshot_save.argtypes = [c_vp, c_vp]
+    lib.rt_snapshot_save.restype = None
+
+    lib.rt_snapshot_restore.argtypes = [c_vp, c_vp]
+    lib.rt_snapshot_restore.restype = ctypes.c_int32
+
     lib.rt_fill_obs.argtypes = [
         c_vp,
         c_ip,
@@ -1068,3 +1080,46 @@ class InteractiveSimSession:
         assert self._ptr is not None
         self._lib.rt_get_result(self._ptr, ctypes.byref(self._res))
         return _result_to_outcome(self._res)
+
+    def create_snapshot(self) -> "SimSnapshotHandle":
+        return SimSnapshotHandle(self._lib)
+
+    def save_snapshot(self, snap: "SimSnapshotHandle") -> None:
+        assert self._ptr is not None and snap._ptr is not None
+        self._lib.rt_snapshot_save(self._ptr, snap._ptr)
+        snap.cur_time = self.cur_time
+        snap.cur_dp = self.cur_dp
+        snap.done = self.done
+        snap.num_pool = self.num_pool
+
+    def restore_snapshot(self, snap: "SimSnapshotHandle") -> bool:
+        assert self._ptr is not None and snap._ptr is not None
+        ok = int(self._lib.rt_snapshot_restore(self._ptr, snap._ptr)) != 0
+        if ok:
+            self.cur_time = snap.cur_time
+            self.cur_dp = snap.cur_dp
+            self.done = snap.done
+        return ok
+
+
+class SimSnapshotHandle:
+    """Reusable C++ mutable battle-state snapshot handle (< 2 us save/restore)."""
+
+    __slots__ = ("_lib", "_ptr", "cur_time", "cur_dp", "done", "num_pool")
+
+    def __init__(self, lib: ctypes.CDLL) -> None:
+        self._lib = lib
+        self._ptr: int | None = lib.rt_snapshot_create()
+        self.cur_time: float = 0.0
+        self.cur_dp: float = 0.0
+        self.done: bool = False
+        self.num_pool: int = 0
+
+    def close(self) -> None:
+        ptr = getattr(self, "_ptr", None)
+        if ptr:
+            self._lib.rt_snapshot_destroy(ptr)
+            self._ptr = None
+
+    def __del__(self) -> None:
+        self.close()

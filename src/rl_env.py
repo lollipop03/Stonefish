@@ -22,6 +22,7 @@ Upgrade over v2:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Sequence
@@ -48,6 +49,7 @@ from src.fast_sim import (
     InteractiveSimSession,
     PackedAllyTemplate,
     PackedStageSim,
+    SimSnapshotHandle,
     pack_loadout_template,
 )
 from src.loadout import LoadoutSimilarityEngine, OperatorLoadout
@@ -147,6 +149,71 @@ REAL_LOWSTAR_QUICK_STAGES: tuple[str, ...] = (
     "3-1", "S3-1", "LS-1", "CE-1", "SK-1", "CA-1",
 )
 
+# 20 verified Ch.5-Ch.6 mid-tier EASY story stages (bridge for Easy -> Hard curriculum)
+REAL_EASY_CH56_STAGES: tuple[str, ...] = (
+    "5-1", "5-2", "5-3", "5-4", "5-5", "5-6", "5-7", "5-8", "5-9", "5-10",
+    "6-1", "6-2", "6-3", "6-4", "6-5", "6-8", "6-9", "6-10", "6-11", "6-12",
+)
+
+# 20 verified held-out UNSEEN HARD stages (every 1 map = exact 5.0%; zero overlap with ANY train preset!)
+# Balanced: 8 story Ch.7-12 + 4 daily 2nd-half + 8 side-story/EX 2nd-half
+REAL_HARD_VAL_STAGES: tuple[str, ...] = (
+    "7-6", "7-14", "R8-4", "R8-9", "9-7", "10-8", "11-8", "12-8",
+    "LS-6", "CE-6", "SK-5", "CA-5",
+    "GT-6", "OF-7", "CB-8", "MB-7", "MN-7", "RI-8", "DH-8", "MB-EX-6",
+)
+
+# 60 verified balanced HARD training stages (Story Ch.7-12 + Daily 2nd-half + Side-Story 2nd-half;
+# strictly disjoint from BOTH REAL_HARD_VAL_STAGES and REAL_LOWSTAR_VAL_STAGES!)
+REAL_HARD_TRAIN_STAGES: tuple[str, ...] = (
+    # Story Ch.7 (10)
+    "7-2", "7-3", "7-4", "7-5", "7-8", "7-9", "7-10", "7-12", "7-15", "S7-1",
+    # Story Ch.8 (8)
+    "R8-1", "R8-2", "R8-3", "R8-5", "R8-6", "R8-7", "R8-8", "M8-6",
+    # Story Ch.9 (6)
+    "9-2", "9-3", "9-4", "9-5", "9-9", "9-11",
+    # Story Ch.10 (4)
+    "10-2", "10-3", "10-5", "10-6",
+    # Story Ch.11 (4)
+    "11-1", "11-2", "11-3", "11-5",
+    # Story Ch.12 (4)
+    "12-2", "12-3", "12-5", "12-6",
+    # Daily Supply & Chip 2nd-half (12; SK-3 excluded since it is in REAL_LOWSTAR_VAL_STAGES)
+    "LS-4", "LS-5", "CE-4", "CE-5", "SK-4", "CA-3", "CA-4", "AP-3", "AP-4", "AP-5", "PR-A-2", "PR-B-2",
+    # Side-Story 2nd-half (12)
+    "GT-4", "GT-5", "OF-5", "OF-6", "CB-6", "CB-7", "MB-5", "MB-6", "MN-5", "MN-6", "RI-5", "DH-5",
+)
+
+# 60 extra late-chapter / boss / hell / 2nd-half side-story HARD stages (-> real:hard-mega = 120)
+REAL_HARD_EXTRA_STAGES: tuple[str, ...] = (
+    "7-11", "7-13", "7-16", "7-17", "7-18", "S7-2", "H7-1", "H7-2",
+    "R8-10", "R8-11", "M8-7", "M8-8", "JT8-2", "JT8-3",
+    "9-6", "9-10", "9-12", "9-13", "9-14", "9-15", "9-16",
+    "10-4", "10-7", "10-9", "10-10", "10-11", "10-12",
+    "11-6", "11-7", "11-9", "11-11", "11-12",
+    "12-4", "12-7", "12-9", "12-10",
+    "PR-C-2", "PR-D-2",
+    "OF-8", "CB-9", "CB-10", "MB-8", "MN-8",
+    "RI-6", "RI-7", "RI-9", "DH-6", "DH-7", "DH-9",
+    "NL-6", "NL-7", "NL-8", "DM-5", "DM-6", "TW-5", "TW-6", "WD-5", "WD-6", "SV-5", "BI-5",
+)
+
+# 20 verified 2nd-half Side-Story EX HARD stages (excludes held-out MB-EX-6)
+REAL_HARD_EX_STAGES: tuple[str, ...] = (
+    "GT-EX-2", "GT-EX-3",
+    "MB-EX-5", "MB-EX-7", "MB-EX-8",
+    "MN-EX-5", "MN-EX-6", "MN-EX-7", "MN-EX-8",
+    "RI-EX-5", "RI-EX-6", "RI-EX-7", "RI-EX-8",
+    "DH-EX-5", "DH-EX-6", "DH-EX-7", "DH-EX-8",
+    "DM-EX-4", "DM-EX-5", "DM-EX-6",
+)
+
+# 16 compact balanced HARD stages for fast controlled ablations (subset of REAL_HARD_TRAIN_STAGES)
+REAL_HARD_QUICK_STAGES: tuple[str, ...] = (
+    "7-3", "7-8", "7-15", "R8-2", "R8-6", "9-3", "10-3", "11-2",
+    "12-3", "LS-5", "CE-5", "SK-4", "CA-4", "PR-A-2", "OF-6", "MB-6",
+)
+
 STAGE_PRESETS: dict[str, tuple[str, ...]] = {
     "synth:all": SYNTH_STAGE_NAMES,
     "real:lowstar-train": REAL_LOWSTAR_TRAIN_STAGES,
@@ -155,7 +222,65 @@ STAGE_PRESETS: dict[str, tuple[str, ...]] = {
     "real:lowstar-val": REAL_LOWSTAR_VAL_STAGES,
     "real:lowstar-quick": REAL_LOWSTAR_QUICK_STAGES,
     "real:lowstar-all": REAL_LOWSTAR_TRAIN_STAGES + REAL_LOWSTAR_VAL_STAGES,
+    "real:easy-ch56": REAL_EASY_CH56_STAGES,
+    "real:hard-quick": REAL_HARD_QUICK_STAGES,
+    "real:hard-train": REAL_HARD_TRAIN_STAGES,
+    "real:hard-val": REAL_HARD_VAL_STAGES,
+    "real:hard-mega": REAL_HARD_TRAIN_STAGES + REAL_HARD_EXTRA_STAGES,
+    "real:hard-ex": REAL_HARD_EX_STAGES,
+    "real:hard-all": REAL_HARD_TRAIN_STAGES + REAL_HARD_VAL_STAGES,
 }
+
+_STORY_CODE_RE = re.compile(r"^(?:[A-Za-z]+)?(\d+)-(\d+)$")
+_SERIES_CODE_RE = re.compile(r"^(.+)-(\d+)$")
+
+
+def classify_stage_difficulty(
+    code: str,
+    *,
+    stage_type: str | None = None,
+    series_nums: Sequence[int] | None = None,
+) -> Literal["easy", "hard"]:
+    """Classify an Arknights stage as `'easy'` or `'hard'` using explicit chapter/series rules.
+
+    - Story maps (`*<chap>-<num>`, `MAIN`/`SUB` or optional-letter prefix + digits-hyphen-digits):
+      `chap <= 6` -> `'easy'`, `chap >= 7` -> `'hard'`.
+    - Other numbered maps (`<prefix>-<num>`, e.g. Daily/Side-Story/EX):
+      first half of sorted unique stage numbers in that series (`rank < len(nums) // 2`) -> `'easy'`,
+      remaining second half -> `'hard'`.
+    """
+    c = str(code).strip()
+    st = (stage_type or "").upper()
+    m_story = _STORY_CODE_RE.match(c)
+    is_story = (st in ("MAIN", "SUB") and m_story is not None) or (st == "" and m_story is not None)
+    if is_story and m_story is not None:
+        return "easy" if int(m_story.group(1)) <= 6 else "hard"
+
+    m_ser = _SERIES_CODE_RE.match(c)
+    if m_ser is not None:
+        num = int(m_ser.group(2))
+        if series_nums:
+            uniq = sorted(set(int(x) for x in series_nums))
+            if len(uniq) >= 2:
+                rank = sum(1 for x in uniq if x < num)
+                return "easy" if rank < (len(uniq) // 2) else "hard"
+        pref = m_ser.group(1).upper()
+        if any(tok in pref for tok in ("-EX", "-S", "-MO")):
+            return "hard"
+        return "easy" if num <= 3 else "hard"
+    return "hard" if any(tok in c.upper() for tok in ("EX", "MO", "H7", "H8")) else "easy"
+
+
+def build_series_number_index(stage_codes_and_types: Sequence[tuple[str, str]]) -> dict[str, list[int]]:
+    """Collect sorted unique trailing stage numbers per non-story series prefix."""
+    buckets: dict[str, set[int]] = {}
+    for code, st_type in stage_codes_and_types:
+        if str(st_type).upper() in ("MAIN", "SUB"):
+            continue
+        m = _SERIES_CODE_RE.match(str(code).strip())
+        if m:
+            buckets.setdefault(m.group(1), set()).add(int(m.group(2)))
+    return {k: sorted(v) for k, v in buckets.items()}
 
 
 @dataclass(frozen=True)
@@ -917,11 +1042,96 @@ class PreparedStage:
             dt=dt,
         )
 
+        # Wave-timing & spawn-lane lookahead (+4 static cols [16:20], +2 live ETA/surge cols [20:22])
+        slot_times: list[list[float]] = [[] for _ in range(self.num_enemies)]
+        slot_rows: list[list[float]] = [[] for _ in range(self.num_enemies)]
+        slot_cols: list[list[float]] = [[] for _ in range(self.num_enemies)]
+        for sp in self.schedule.spawns:
+            s_idx = enemy_id_to_slot.get(sp.enemy.enemy_id)
+            if s_idx is None:
+                continue
+            slot_times[s_idx].append(float(sp.spawn_time))
+            rt = self.schedule.routes.get(sp.route_index)
+            if rt is not None and rt.steps:
+                slot_rows[s_idx].append(float(rt.steps[0].row))
+                slot_cols[s_idx].append(float(rt.steps[0].col))
+        span = max(30.0, float(self.packed_sim.last_spawn_time))
+        r_div = float(max(1, self.rows - 1))
+        c_div = float(max(1, self.cols - 1))
+        self.enemy_wave_static = np.zeros((self.num_enemies, 4), dtype=np.float32)
+        spawn_arrs: list[np.ndarray] = []
+        for i in range(self.num_enemies):
+            if slot_times[i]:
+                arr = np.sort(np.asarray(slot_times[i], dtype=np.float32))
+                spawn_arrs.append(arr)
+                self.enemy_wave_static[i, 0] = float(np.clip(arr[0] / span, 0.0, 1.0))
+                self.enemy_wave_static[i, 1] = float(np.clip(np.median(arr) / span, 0.0, 1.0))
+                if slot_rows[i]:
+                    self.enemy_wave_static[i, 2] = float(np.clip(np.mean(slot_rows[i]) / r_div, 0.0, 1.0))
+                    self.enemy_wave_static[i, 3] = float(np.clip(np.mean(slot_cols[i]) / c_div, 0.0, 1.0))
+            else:
+                spawn_arrs.append(np.empty(0, dtype=np.float32))
+        self.enemy_spawn_times: tuple[np.ndarray, ...] = tuple(spawn_arrs)
+
         self.threat_flat = self.danger_map.enemy_threat.astype(np.float32).reshape(-1)
         self.threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
         self.threat_pad[: self.grid_size] = self.threat_flat
         self.exposure_flat = self.danger_map.tile_exposure.astype(np.float32).reshape(-1)
         self.total_threat = float(np.maximum(self.threat_flat.sum(), 1e-4))
+
+        # Per-cell damage-type / anti-air / elite threat maps for hard-map role-matching features
+        route_cell_cache: dict[int, list[int]] = {}
+        for r_idx, rt in self.schedule.routes.items():
+            seen_c: set[int] = set()
+            for st_i, st_p in enumerate(rt.steps):
+                r0 = max(0, min(self.rows - 1, int(round(st_p.row))))
+                c0 = max(0, min(self.cols - 1, int(round(st_p.col))))
+                seen_c.add(r0 * self.cols + c0)
+                if st_i + 1 < len(rt.steps) and not rt.steps[st_i + 1].teleport_jump:
+                    nxt = rt.steps[st_i + 1]
+                    steps_n = max(1, int(math.ceil(math.hypot(nxt.row - st_p.row, nxt.col - st_p.col) * 2.0)))
+                    for k in range(1, steps_n):
+                        frac = k / float(steps_n)
+                        rr = max(0, min(self.rows - 1, int(round(st_p.row + (nxt.row - st_p.row) * frac))))
+                        cc = max(0, min(self.cols - 1, int(round(st_p.col + (nxt.col - st_p.col) * frac))))
+                        seen_c.add(rr * self.cols + cc)
+            route_cell_cache[r_idx] = sorted(seen_c)
+        armor_g = np.zeros(self.grid_size, dtype=np.float32)
+        res_g = np.zeros(self.grid_size, dtype=np.float32)
+        phys_g = np.zeros(self.grid_size, dtype=np.float32)
+        fly_g = np.zeros(self.grid_size, dtype=np.float32)
+        elite_g = np.zeros(self.grid_size, dtype=np.float32)
+        for sp in self.schedule.spawns:
+            cells_r = route_cell_cache.get(sp.route_index)
+            if not cells_r:
+                continue
+            en = sp.enemy
+            w = float(self.enemy_threat_cache.get(en.enemy_id, 1.0))
+            if en.defense >= 400.0:
+                armor_g[cells_r] += w * min(2.0, en.defense / 600.0)
+            else:
+                phys_g[cells_r] += w
+            if en.magic_resistance >= 30.0:
+                res_g[cells_r] += w * min(2.0, en.magic_resistance / 45.0)
+            if en.motion == "FLY":
+                fly_g[cells_r] += w
+            if en.level_type in ("ELITE", "BOSS"):
+                elite_g[cells_r] += w * (2.0 if en.level_type == "BOSS" else 1.0)
+        self.armor_threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
+        self.res_threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
+        self.phys_threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
+        self.fly_threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
+        self.elite_threat_pad = np.zeros(self.grid_size + 1, dtype=np.float32)
+        if armor_g.sum() > 1e-4:
+            self.armor_threat_pad[: self.grid_size] = armor_g / float(armor_g.sum())
+        if res_g.sum() > 1e-4:
+            self.res_threat_pad[: self.grid_size] = res_g / float(res_g.sum())
+        if phys_g.sum() > 1e-4:
+            self.phys_threat_pad[: self.grid_size] = phys_g / float(phys_g.sum())
+        if fly_g.sum() > 1e-4:
+            self.fly_threat_pad[: self.grid_size] = fly_g / float(fly_g.sum())
+        if elite_g.sum() > 1e-4:
+            self.elite_threat_pad[: self.grid_size] = elite_g / float(elite_g.sum())
 
         self.route_flat = np.zeros(self.grid_size, dtype=np.float32)
         ground_flat = np.zeros(self.grid_size, dtype=np.float32)
@@ -972,6 +1182,15 @@ class PreparedStage:
         self.tile_is_ranged = np.array([t.buildable_type in ("RANGED", "ALL") for t in self.tiles], dtype=bool)
         self.tile_exposure = self.exposure_flat[self.tile_flat_idx] if self.num_tiles > 0 else np.zeros(0, dtype=np.float32)
         self.tile_ground_route = ground_flat[self.tile_flat_idx] if self.num_tiles > 0 else np.zeros(0, dtype=np.float32)
+        self.tile_sustain_static = np.array(
+            [
+                1.0 if t.tile_key in ("tile_healing", "tile_defup", "tile_grass", "tile_gazebo") else (
+                    -0.5 if t.tile_key in ("tile_volcano", "tile_corrosion", "tile_poison", "tile_infection") else 0.0
+                )
+                for t in self.tiles
+            ],
+            dtype=np.float32,
+        )
 
         # Static tile features `(Nt, 13)` — cols 13..23 filled live by C++ `rt_fill_obs`!
         diag = max(1.0, math.hypot(self.rows, self.cols))
@@ -1217,6 +1436,51 @@ class TacticalDeploymentEnv:
             max_enemies=self.max_enemies,
         )
 
+    def create_snapshot(self) -> dict[str, Any]:
+        """Allocate a reusable fast battle snapshot for rollback/beam search on the active stage."""
+        assert self._sess is not None
+        cpp_snap: SimSnapshotHandle = self._sess.create_snapshot()
+        return {"cpp": cpp_snap}
+
+    def save_snapshot(self, snap: dict[str, Any]) -> None:
+        """Save live C++ & Python episode state into `snap` (< 2 us C++ copy)."""
+        assert self._sess is not None
+        self._sess.save_snapshot(snap["cpp"])
+        snap["stage_idx"] = self._stage_idx
+        snap["pool_idx"] = list(self._pool_idx)
+        snap["max_deploy"] = self._max_deploy
+        snap["step_count"] = self._step_count
+        snap["leaks_so_far"] = self._leaks_so_far
+        snap["ever_deployed_u"] = set(self._ever_deployed_u)
+        snap["first_hints"] = dict(self._first_hints)
+        snap["first_order"] = list(self._first_order)
+        snap["timeline"] = list(self._timeline)
+        snap["done"] = self._done
+
+    def restore_snapshot(self, snap: dict[str, Any]) -> dict[str, torch.Tensor]:
+        """Restore live C++ & Python episode state from `snap` and return fresh obs dict."""
+        assert self._sess is not None and snap["stage_idx"] == self._stage_idx
+        ok = self._sess.restore_snapshot(snap["cpp"])
+        if not ok:
+            raise RuntimeError("Failed to restore C++ SimSnapshot (pool mismatch).")
+        self._max_deploy = int(snap["max_deploy"])
+        self._step_count = int(snap["step_count"])
+        self._leaks_so_far = int(snap["leaks_so_far"])
+        self._ever_deployed_u = set(snap["ever_deployed_u"])
+        self._first_hints = dict(snap["first_hints"])
+        self._first_order = list(snap["first_order"])
+        self._timeline = list(snap["timeline"])
+        self._done = bool(snap["done"])
+        self._obs_dirty = True
+        return self.observe()
+
+    @staticmethod
+    def destroy_snapshot(snap: dict[str, Any]) -> None:
+        ch = snap.get("cpp")
+        if ch is not None:
+            ch.close()
+            snap["cpp"] = None
+
     def close(self) -> None:
         for ss in self._sessions.values():
             ss.close()
@@ -1368,6 +1632,18 @@ class TacticalDeploymentEnv:
         enemy_valid = np.zeros((self.max_enemies,), dtype=bool)
         enemies[:ne, :12] = cur.enemy_static_feats
         enemies[:ne, 12:16] = self._enemy_dyn[:ne]
+        enemies[:ne, 16:20] = cur.enemy_wave_static
+        cur_t = float(self._sess.cur_time) if self._sess is not None else 0.0
+        for ei in range(ne):
+            ts = cur.enemy_spawn_times[ei]
+            if ts.size == 0:
+                continue
+            idx0 = int(np.searchsorted(ts, cur_t - 1e-4, side="left"))
+            if idx0 < ts.size:
+                eta = max(0.0, float(ts[idx0]) - cur_t)
+                enemies[ei, 20] = max(0.0, min(1.0, 1.0 - eta * (1.0 / 30.0)))
+                idx1 = int(np.searchsorted(ts, cur_t + 20.0, side="right"))
+                enemies[ei, 21] = float(idx1 - idx0) / float(ts.size)
         enemy_valid[:ne] = cur.enemy_valid
 
         free_tiles = (self._tile_dyn[:nt, 0] < 0.5) if nt > 0 else np.zeros(0, dtype=bool)
@@ -1439,8 +1715,13 @@ class TacticalDeploymentEnv:
         if lf_idx.size == 0:
             return torch.from_numpy(out)
 
+        tpl = self.catalog.templates[cat_idx]
+        eff_dmg_t = tpl.skill_dmg_type if tpl.skill_dmg_type in (1, 2) else tpl.base_dmg_type
         out[lf_idx, 0] = proj.static_danger_max[lf_idx]
         out[lf_idx, 2] = proj.static_route_max[lf_idx]
+        if PAIR_TILE_FEAT_DIM >= 12:
+            in_heal = (self._heal_cov_pad[cur.tile_flat_idx[lf_idx]] > 0.0).astype(np.float32)
+            out[lf_idx, 11] = np.clip(0.5 * cur.tile_sustain_static[lf_idx] + 0.5 * in_heal, -0.5, 1.0)
         if proj.idx_pad.shape[2] > 0:
             sub_idx = proj.idx_pad[lf_idx]  # (M, 4, K)
             if is_heal:
@@ -1449,15 +1730,29 @@ class TacticalDeploymentEnv:
                 unc = unc_buf[sub_idx].sum(axis=2).max(axis=1)
                 out[lf_idx, 1] = np.minimum(1.0, unc * (1.0 / 3.0))
                 out[lf_idx, 3] = np.minimum(1.0, ac * (1.0 / 3.0))
+                if PAIR_TILE_FEAT_DIM >= 12:
+                    out[lf_idx, 10] = np.minimum(1.0, cur.elite_threat_pad[sub_idx].sum(axis=2).max(axis=1) * 3.0)
             else:
                 unc_buf = cur.threat_pad * np.maximum(0.0, 1.0 - 0.5 * self._dmg_cov_pad)
                 out[lf_idx, 1] = unc_buf[sub_idx].sum(axis=2).max(axis=1) * (1.0 / cur.total_threat)
                 out[lf_idx, 6] = self._live_enemy_pad[sub_idx].sum(axis=2).max(axis=1)
                 out[lf_idx, 7] = self._upcoming_enemy_pad[sub_idx].sum(axis=2).max(axis=1)
+                if PAIR_TILE_FEAT_DIM >= 12:
+                    if eff_dmg_t == 2:
+                        dm_buf = 0.5 * (cur.armor_threat_pad + cur.res_threat_pad)
+                    elif eff_dmg_t == 1:
+                        dm_buf = cur.armor_threat_pad
+                    else:
+                        dm_buf = 0.65 * cur.res_threat_pad + 0.35 * cur.phys_threat_pad
+                    out[lf_idx, 8] = np.minimum(1.0, dm_buf[sub_idx].sum(axis=2).max(axis=1) * 3.0)
+                    if tpl.can_hit_air:
+                        aa_scale = 4.0 if tpl.air_priority else 2.5
+                        out[lf_idx, 9] = np.minimum(1.0, cur.fly_threat_pad[sub_idx].sum(axis=2).max(axis=1) * aa_scale)
+                    out[lf_idx, 10] = np.minimum(1.0, cur.elite_threat_pad[sub_idx].sum(axis=2).max(axis=1) * 3.0)
         return torch.from_numpy(out)
 
     def dir_features(self, u_idx: int, t_idx: int) -> torch.Tensor:
-        """Vectorized exact 4-direction `(4, 6)` static + LIVE tactical coverage for `(unit, tile)`."""
+        """Vectorized exact 4-direction `(4, 9)` static + LIVE + role-match tactical coverage."""
         if self._obs_dirty:
             self._refresh_cpp_obs()
         cur = self._cur
@@ -1466,6 +1761,8 @@ class TacticalDeploymentEnv:
             return torch.from_numpy(out)
         cat_idx = self._pool_idx[u_idx]
         is_heal = bool(self.catalog.is_healer[cat_idx])
+        tpl = self.catalog.templates[cat_idx]
+        eff_dmg_t = tpl.skill_dmg_type if tpl.skill_dmg_type in (1, 2) else tpl.base_dmg_type
         proj = cur.get_range_proj(self.catalog.base_shapes[cat_idx])
         out[:, 0] = proj.static_danger[t_idx]
         out[:, 2] = proj.static_route[t_idx]
@@ -1476,12 +1773,26 @@ class TacticalDeploymentEnv:
                 out[:, 3] = np.minimum(1.0, ally_cnt * (1.0 / 3.0))
                 unc_buf = np.where(self._heal_cov_pad < 0.5, self._ally_cells_pad, 0.0)
                 out[:, 1] = np.minimum(1.0, unc_buf[sub_idx].sum(axis=1) * (1.0 / 3.0))
+                if DIR_FEAT_DIM >= 9:
+                    out[:, 8] = np.minimum(1.0, cur.elite_threat_pad[sub_idx].sum(axis=1) * 3.0)
             else:
                 unc_buf = cur.threat_pad * np.maximum(0.0, 1.0 - 0.5 * self._dmg_cov_pad)
                 out[:, 1] = unc_buf[sub_idx].sum(axis=1) * (1.0 / cur.total_threat)
                 out[:, 3] = np.minimum(1.0, ally_cnt * 0.25)
                 out[:, 4] = self._live_enemy_pad[sub_idx].sum(axis=1)
                 out[:, 5] = self._upcoming_enemy_pad[sub_idx].sum(axis=1)
+                if DIR_FEAT_DIM >= 9:
+                    if eff_dmg_t == 2:
+                        dm_buf = 0.5 * (cur.armor_threat_pad + cur.res_threat_pad)
+                    elif eff_dmg_t == 1:
+                        dm_buf = cur.armor_threat_pad
+                    else:
+                        dm_buf = 0.65 * cur.res_threat_pad + 0.35 * cur.phys_threat_pad
+                    out[:, 6] = np.minimum(1.0, dm_buf[sub_idx].sum(axis=1) * 3.0)
+                    if tpl.can_hit_air:
+                        aa_scale = 4.0 if tpl.air_priority else 2.5
+                        out[:, 7] = np.minimum(1.0, cur.fly_threat_pad[sub_idx].sum(axis=1) * aa_scale)
+                    out[:, 8] = np.minimum(1.0, cur.elite_threat_pad[sub_idx].sum(axis=1) * 3.0)
         return torch.from_numpy(out)
 
     def _delta_reward(self, delta_kills: int, delta_leaks: int, delta_deaths: int, delta_dmg: float) -> float:

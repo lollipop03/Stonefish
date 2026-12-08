@@ -82,26 +82,36 @@ def _cmd_build(args: argparse.Namespace) -> int:
 
 
 def _cmd_list_stages(args: argparse.Namespace) -> int:
+    from src.rl_env import build_series_number_index, classify_stage_difficulty
     from src.stage import StageRepository
 
     repo = StageRepository()
     entries = repo.list_playable_stages()
+    ser_idx = build_series_number_index([(e.code, e.stage_type) for e in entries])
     counts: dict[str, int] = {}
+    diff_counts = {"easy": 0, "hard": 0}
+    entry_diffs: dict[str, str] = {}
     for e in entries:
         counts[e.stage_type] = counts.get(e.stage_type, 0) + 1
-    print(f"Total playable stages: {len(entries)} | by type: {counts}")
+        pref = e.code.rsplit("-", 1)[0] if "-" in e.code else ""
+        df = classify_stage_difficulty(e.code, stage_type=e.stage_type, series_nums=ser_idx.get(pref))
+        entry_diffs[e.stage_id] = df
+        diff_counts[df] += 1
+    print(f"Total playable stages: {len(entries)} | easy={diff_counts['easy']} hard={diff_counts['hard']} | by type: {counts}")
 
     filtered = entries
     if args.type:
         want = {t.upper() for t in _parse_csv(args.type)}
         filtered = [e for e in filtered if e.stage_type.upper() in want]
+    if args.difficulty:
+        filtered = [e for e in filtered if entry_diffs.get(e.stage_id) == args.difficulty]
     if args.prefix:
         pf = args.prefix.upper()
         filtered = [e for e in filtered if e.code.upper().startswith(pf)]
     if args.limit > 0:
         filtered = filtered[: args.limit]
     for e in filtered:
-        print(f"  {e.code:<10s} [{e.stage_type:<11s}] {e.name}")
+        print(f"  {e.code:<10s} [{e.stage_type:<11s}] [{entry_diffs[e.stage_id]:<4s}] {e.name}")
     return 0
 
 
@@ -231,6 +241,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         n_layers=args.layers,
         dim_ff=args.ff,
         spatial_bias=not args.no_spatial_bias,
+        enemy_spatial_bias=bool(args.enemy_spatial_bias),
         ffn_type=args.ffn_type,
     )
     probe = TacticalTransformer(m_cfg)
@@ -333,6 +344,10 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 aux_s3_coef=args.aux_s3_coef,
                 max_per_stage=args.sil_per_stage,
                 max_total_eps=args.sil_max_eps,
+                rank_mode=args.rest_rank_mode,
+                repair_budget=int(args.rest_repair_budget),
+                init_buffer_path=Path(args.rest_buffer) if args.rest_buffer else None,
+                save_buffer=bool(args.save_buffer),
                 randomize_pool=not args.fixed_pool,
                 batch_envs=args.batch_envs,
                 val_pool_seeds=val_pool_seeds,
@@ -487,9 +502,10 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             model,
             env,
             pool_seeds=pool_seeds,
-            label=f"transformer(K={args.search_k})" if args.search_k > 1 else "transformer",
+            label=f"transformer({args.search_mode},K={args.search_k})" if args.search_k > 1 else "transformer",
             search_k=args.search_k,
             search_temp=args.search_temp,
+            search_mode=args.search_mode,
         )
         print(format_eval_report(ev, show_maps=args.show_maps, show_per_stage=not pool_seeds, env=env))
         if args.verify_python and backend != "python":
@@ -501,6 +517,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                 label="transformer(py-verify)",
                 search_k=args.search_k,
                 search_temp=args.search_temp,
+                search_mode=args.search_mode,
             )
             print(format_eval_report(py_ev, show_per_stage=not pool_seeds, env=env))
     finally:
@@ -612,6 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ls = sub.add_parser("list-stages", help="List available playable Arknights stages.")
     p_ls.add_argument("--type", default=None)
+    p_ls.add_argument("--difficulty", choices=("easy", "hard"), default=None)
     p_ls.add_argument("--prefix", default=None)
     p_ls.add_argument("--limit", type=int, default=40)
     p_ls.set_defaults(func=_cmd_list_stages)
@@ -625,13 +643,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--stages", default="real:lowstar-train")
     p_tr.add_argument("--val-stages", default="real:lowstar-val")
     p_tr.add_argument("--val-pool-seeds", default="0", help="CSV of pool seeds for checkpoint selection (e.g. `0,101,202`).")
-    p_tr.add_argument("--preset", choices=("nano", "micro", "tiny", "small"), default="tiny")
+    p_tr.add_argument("--preset", choices=("nano", "micro", "tiny", "small", "medium", "large"), default="tiny")
     p_tr.add_argument("--ffn-type", choices=("gelu", "swiglu"), default="gelu")
     p_tr.add_argument("--d-model", type=int, default=None)
     p_tr.add_argument("--heads", type=int, default=None)
     p_tr.add_argument("--layers", type=int, default=None)
     p_tr.add_argument("--ff", type=int, default=None)
     p_tr.add_argument("--no-spatial-bias", action="store_true")
+    p_tr.add_argument("--enemy-spatial-bias", action="store_true", help="Assign enemy spawn coords in 2D ALiBi.")
     p_tr.add_argument("--min-rarity", type=int, default=1)
     p_tr.add_argument("--max-rarity", type=int, default=4)
     p_tr.add_argument("--auto-only", action="store_true")
@@ -673,6 +692,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--exit-temp", type=float, default=1.10)
     p_tr.add_argument("--rest-rounds", type=int, default=0, help=">0 runs AlphaZero-style ReST-EM 3★ distillation rounds (before optional PPO polish).")
     p_tr.add_argument("--rest-m-steps", type=int, default=140, help="Gradient steps per ReST-EM M-step round.")
+    p_tr.add_argument("--rest-rank-mode", choices=("balanced", "safety", "reward"), default="balanced", help="EliteStar3Buffer 3★ tie-breaking rule.")
+    p_tr.add_argument("--rest-repair-budget", type=int, default=0, help=">0 runs snapshot-rollback repair search on missed canonical stages per ReST round.")
+    p_tr.add_argument("--rest-buffer", default=None, help="Optional persisted .elite_buf.pt path to warm-load into ReST-EM.")
+    p_tr.add_argument("--save-buffer", action="store_true", help="Save <name>.elite_buf.pt after each ReST-EM round.")
     p_tr.add_argument("--dt", type=float, default=0.25)
     p_tr.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
     p_tr.add_argument("--threads", type=int, default=1)
@@ -704,6 +727,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--complexity-weight", type=float, default=1.0)
     p_ev.add_argument("--search-k", type=int, default=1)
     p_ev.add_argument("--search-temp", type=float, default=0.85)
+    p_ev.add_argument("--search-mode", choices=("sample", "portfolio", "repair", "beam", "hybrid"), default="sample")
     p_ev.add_argument("--dt", type=float, default=0.25)
     p_ev.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
     p_ev.add_argument("--threads", type=int, default=1)
@@ -714,7 +738,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bn = sub.add_parser("bench", help="Benchmark C++17 interactive sim, Python timeline replay & NN.")
     p_bn.add_argument("--stage", default="2-7")
-    p_bn.add_argument("--preset", choices=("nano", "micro", "tiny", "small"), default="tiny")
+    p_bn.add_argument("--preset", choices=("nano", "micro", "tiny", "small", "medium", "large"), default="tiny")
     p_bn.add_argument("--ffn-type", choices=("gelu", "swiglu"), default="gelu")
     p_bn.add_argument("--max-rarity", type=int, default=4)
     p_bn.add_argument("--pool-size", type=int, default=12)

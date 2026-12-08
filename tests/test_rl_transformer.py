@@ -21,6 +21,7 @@ from src.fast_sim import (
 from src.main import main as cli_main
 from src.placement import can_place_loadout_on_cell, create_manual_placement_hint, route_passes_cell
 from src.rl_env import (
+    REAL_HARD_VAL_STAGES,
     REAL_LOWSTAR_TRAIN_STAGES,
     REAL_LOWSTAR_VAL_STAGES,
     STAGE_PRESETS,
@@ -28,13 +29,18 @@ from src.rl_env import (
     PreparedStage,
     TacticalDeploymentEnv,
     UnitCatalog,
+    build_series_number_index,
     build_synthetic_stage,
+    classify_stage_difficulty,
     compute_complexity_score,
     compute_rl_reward,
     load_prepared_stages,
     render_ascii_map,
 )
 from src.rl_model import (
+    DIR_FEAT_DIM,
+    ENEMY_DIM,
+    PAIR_TILE_FEAT_DIM,
     TacticalTransformer,
     TransformerConfig,
     UNIT_COL_IS_COOLDOWN,
@@ -42,6 +48,7 @@ from src.rl_model import (
     UNIT_COL_IS_READY,
 )
 from src.rl_train import (
+    EliteStar3Buffer,
     PPOConfig,
     ReSTConfig,
     evaluate_greedy_baseline,
@@ -572,5 +579,199 @@ def test_rest_em_smoke(lowstar_catalog: UnitCatalog, tmp_path: Path) -> None:
         assert all(np.isfinite(rm.ce_loss) and np.isfinite(rm.entropy) for rm in hist)
         ev = evaluate_policy(model, env, batch_size=1)
         assert np.isfinite(ev.mean_reward)
+    finally:
+        env.close()
+
+
+def test_wave_lookahead_and_legacy_enemy_dim_compat(lowstar_catalog: UnitCatalog, tmp_path: Path) -> None:
+    """Verify 22-dim wave-timing lookahead features and exact step-0 parity for legacy 16-dim checkpoints."""
+    prof, sched = build_synthetic_stage("synth:split")
+    ps = PreparedStage(prof, schedule=sched, dt=0.25)
+    env = TacticalDeploymentEnv([ps], lowstar_catalog, pool_size=8, backend="cpp", max_steps=16)
+    try:
+        obs0 = env.reset(0)
+        en0 = obs0["enemies"]
+        assert en0.shape[-1] == ENEMY_DIM == 22
+        valid_en = obs0["enemy_valid"]
+        wave_slice = en0[valid_en, 16:22]
+        assert torch.all(torch.isfinite(wave_slice))
+        assert torch.all((wave_slice >= 0.0) & (wave_slice <= 1.0))
+        # At least one enemy type has imminent/soon spawn at t=0 or after waiting
+        obs1, _, done, _ = env.step(env.act_wait_id)
+        if not done:
+            w1 = obs1["enemies"][valid_en, 16:22]
+            assert torch.all((w1 >= 0.0) & (w1 <= 1.0))
+            assert torch.allclose(en0[valid_en, 16:20], w1[:, :4], atol=1e-6)
+
+        # Build a legacy (16, 8, 6)-dim v3 checkpoint and verify zero-padded load matches bit-for-bit
+        torch.manual_seed(11)
+        m_old = TacticalTransformer(
+            TransformerConfig.from_preset("nano", enemy_dim=16, pair_tile_dim=8, dir_feat_dim=6)
+        )
+        m_old.eval()
+        legacy_path = tmp_path / "legacy_ed16.pt"
+        m_old.save_checkpoint(legacy_path, extra={"legacy": True})
+
+        m_new, meta = TacticalTransformer.load_checkpoint(legacy_path)
+        m_new.eval()
+        assert meta["legacy"] is True
+        assert m_new.cfg.enemy_dim == ENEMY_DIM == 22
+        assert m_new.cfg.pair_tile_dim == PAIR_TILE_FEAT_DIM == 12
+        assert m_new.cfg.dir_feat_dim == DIR_FEAT_DIM == 9
+        assert torch.all(m_new.enemy_proj.weight[:, 16:] == 0.0)
+        assert torch.all(m_new.pair_gate.weight[8:, :] == 0.0)
+        assert torch.all(m_new.dir_feat_proj.weight[:, 6:] == 0.0)
+
+        obs_old = dict(obs0)
+        obs_old["enemies"] = obs0["enemies"][:, :16].clone()
+        r_old = m_old.act(
+            obs_old,
+            lambda u: env.tile_pair_features(u)[:, :8],
+            lambda u, t: env.dir_features(u, t)[:, :6],
+            deterministic=True,
+        )
+        r_new = m_new.act(obs0, env.tile_pair_features, env.dir_features, deterministic=True)
+        assert r_new[:3] == r_old[:3]
+        assert r_new[3] == pytest.approx(r_old[3], abs=1e-6)
+        assert r_new[4] == pytest.approx(r_old[4], abs=1e-6)
+    finally:
+        env.close()
+
+
+def test_elite_buffer_safety_ranking_and_persistence(lowstar_catalog: UnitCatalog, tmp_path: Path) -> None:
+    """Verify `safety` vs `reward` 3★ tie-breaking and shape-padding save/load round-trip."""
+    prof, sched = build_synthetic_stage("synth:corridor")
+    ps = PreparedStage(prof, schedule=sched, dt=0.25)
+    env = TacticalDeploymentEnv([ps], lowstar_catalog, pool_size=6, backend="cpp", max_steps=10, allow_empty_stop=True)
+    try:
+        obs = env.reset(0)
+        pf = env.tile_pair_features(0)
+        df = env.dir_features(0, 0)
+        tr_dummy = [(obs, obs["tile_action_mask"][0], pf, df, env.act_hold_id, 0, 0, -0.5, 1.0, 7.0)]
+        _, _, _, base_out = env.step(env.act_hold_id)
+        assert base_out is not None
+        out_fragile = replace(base_out, cleared=True, stars=3, reward=7.90, min_ally_hp_ratio=0.05)
+        out_safe = replace(base_out, cleared=True, stars=3, reward=7.20, min_ally_hp_ratio=0.92)
+
+        buf_rew = EliteStar3Buffer(max_per_stage=2, max_total_eps=8, rank_mode="reward")
+        assert buf_rew.add(0, env.default_pool, out_fragile, tr_dummy)
+        assert not buf_rew.add(0, env.default_pool, out_safe, tr_dummy)
+        assert buf_rew.by_stage[0][0].min_hp == pytest.approx(0.05)
+
+        buf_safe = EliteStar3Buffer(max_per_stage=2, max_total_eps=8, rank_mode="safety")
+        assert buf_safe.add(0, env.default_pool, out_fragile, tr_dummy)
+        assert buf_safe.add(0, env.default_pool, out_safe, tr_dummy)
+        assert buf_safe.by_stage[0][0].min_hp == pytest.approx(0.92)
+
+        bpath = tmp_path / "test.elite_buf.pt"
+        buf_safe.save(bpath, [ps.stage.code])
+        buf_wide = EliteStar3Buffer(max_per_stage=2, max_total_eps=8, rank_mode="balanced")
+        n_loaded = buf_wide.load(
+            bpath,
+            ["OTHER-1", ps.stage.code],
+            max_tiles=env.max_tiles + 4,
+            max_enemies=env.max_enemies + 2,
+            max_units=env.max_units,
+            enemy_dim=ENEMY_DIM,
+        )
+        assert n_loaded == 1
+        assert 1 in buf_wide.by_stage and 0 not in buf_wide.by_stage
+        ep = buf_wide.by_stage[1][0]
+        assert ep.tensors["tiles"].shape[1] == env.max_tiles + 4
+        assert ep.tensors["enemies"].shape[1] == env.max_enemies + 2
+        assert ep.tensors["enemies"].shape[2] == ENEMY_DIM
+    finally:
+        env.close()
+
+
+def test_easy_hard_classifier_and_disjoint_hard_presets() -> None:
+    """Story Ch.<=6 is easy, Ch.>=7 is hard; other numbered series split first half easy / rest hard."""
+    assert classify_stage_difficulty("0-1", stage_type="MAIN") == "easy"
+    assert classify_stage_difficulty("6-16", stage_type="MAIN") == "easy"
+    assert classify_stage_difficulty("S6-4", stage_type="SUB") == "easy"
+    assert classify_stage_difficulty("7-2", stage_type="MAIN") == "hard"
+    assert classify_stage_difficulty("R8-5", stage_type="MAIN") == "hard"
+    assert classify_stage_difficulty("JT8-3", stage_type="MAIN") == "hard"
+    assert classify_stage_difficulty("12-10", stage_type="MAIN") == "hard"
+
+    ser = build_series_number_index(
+        [(f"LS-{i}", "DAILY") for i in range(1, 7)]
+        + [(f"SK-{i}", "DAILY") for i in range(1, 6)]
+        + [(f"PR-A-{i}", "DAILY") for i in (1, 2)]
+        + [(f"OF-{i}", "ACTIVITY") for i in range(1, 9)]
+    )
+    assert [classify_stage_difficulty(f"LS-{i}", stage_type="DAILY", series_nums=ser["LS"]) for i in range(1, 7)] == [
+        "easy", "easy", "easy", "hard", "hard", "hard"
+    ]
+    assert [classify_stage_difficulty(f"SK-{i}", stage_type="DAILY", series_nums=ser["SK"]) for i in range(1, 6)] == [
+        "easy", "easy", "hard", "hard", "hard"
+    ]
+    assert classify_stage_difficulty("PR-A-1", stage_type="DAILY", series_nums=ser["PR-A"]) == "easy"
+    assert classify_stage_difficulty("PR-A-2", stage_type="DAILY", series_nums=ser["PR-A"]) == "hard"
+    assert classify_stage_difficulty("OF-4", stage_type="ACTIVITY", series_nums=ser["OF"]) == "easy"
+    assert classify_stage_difficulty("OF-5", stage_type="ACTIVITY", series_nums=ser["OF"]) == "hard"
+
+    hv = set(REAL_HARD_VAL_STAGES)
+    lv = set(REAL_LOWSTAR_VAL_STAGES)
+    assert len(hv) == 20 and hv.isdisjoint(lv)
+    for key, cnt in (
+        ("real:hard-quick", 16),
+        ("real:hard-train", 60),
+        ("real:hard-mega", 120),
+        ("real:hard-ex", 20),
+        ("real:easy-ch56", 20),
+    ):
+        st = STAGE_PRESETS[key]
+        assert len(st) == cnt and len(set(st)) == cnt, f"{key}: len={len(st)} uniq={len(set(st))}"
+        assert set(st).isdisjoint(hv), f"{key} overlaps hard-val: {set(st) & hv}"
+        assert set(st).isdisjoint(lv), f"{key} overlaps lowstar-val: {set(st) & lv}"
+    for old_key in ("real:lowstar-train", "real:lowstar-wide", "real:lowstar-mega"):
+        assert set(STAGE_PRESETS[old_key]).isdisjoint(hv), f"{old_key} overlaps hard-val: {set(STAGE_PRESETS[old_key]) & hv}"
+
+
+def test_snapshot_restore_all_search_modes_and_medium_large_presets(lowstar_catalog: UnitCatalog) -> None:
+    """Verify exact C++ SimSnapshot restore, all 5 search modes, and medium/large presets."""
+    m_med = TacticalTransformer(TransformerConfig.from_preset("medium", ffn_type="swiglu", enemy_spatial_bias=True))
+    m_lrg = TacticalTransformer(TransformerConfig.from_preset("large", ffn_type="swiglu"))
+    assert 200_000 < m_med.num_parameters < 420_000
+    assert 320_000 < m_lrg.num_parameters < 600_000
+
+    prof, sched = build_synthetic_stage("synth:armor")
+    ps = PreparedStage(prof, schedule=sched, dt=0.25)
+    env = TacticalDeploymentEnv([ps], lowstar_catalog, pool_size=8, backend="cpp", max_steps=16, allow_empty_stop=True)
+    try:
+        obs0 = env.reset(0)
+        pf = env.tile_pair_features(0)
+        df = env.dir_features(0, 0)
+        assert pf.shape[-1] == PAIR_TILE_FEAT_DIM == 12
+        assert df.shape == (4, DIR_FEAT_DIM) and DIR_FEAT_DIM == 9
+        assert torch.all(torch.isfinite(pf)) and torch.all(torch.isfinite(df))
+
+        snap = env.create_snapshot()
+        try:
+            obs_a, _, done_a, _ = env.step(env.act_wait_id)
+            assert not done_a
+            env.save_snapshot(snap)
+            t_saved = env.current_time
+            dp_saved = env.current_dp
+            # Diverge by finishing episode, then rewind cleanly to `snap`
+            _, _, done_end, out1 = env.step(env.act_hold_id)
+            assert done_end and out1 is not None
+            obs_rest = env.restore_snapshot(snap)
+            assert not env._done
+            assert env.current_time == pytest.approx(t_saved, abs=1e-5)
+            assert env.current_dp == pytest.approx(dp_saved, abs=1e-4)
+            assert torch.allclose(obs_rest["meta"], obs_a["meta"], atol=1e-5)
+            _, _, done_end2, out2 = env.step(env.act_hold_id)
+            assert done_end2 and out2 is not None
+            assert out2.enemies_killed == out1.enemies_killed and out2.reward == pytest.approx(out1.reward, abs=1e-5)
+        finally:
+            env.destroy_snapshot(snap)
+
+        torch.manual_seed(5)
+        model = TacticalTransformer(TransformerConfig.from_preset("nano", enemy_spatial_bias=True))
+        for mode in ("sample", "portfolio", "repair", "beam", "hybrid"):
+            ev = evaluate_policy(model, env, search_k=3, search_mode=mode, batch_size=2)
+            assert len(ev.outcomes) == 1 and np.isfinite(ev.mean_reward), f"mode={mode} failed"
     finally:
         env.close()

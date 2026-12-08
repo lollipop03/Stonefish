@@ -37,9 +37,9 @@ TILE_DIM = 24             # 13 static + 11 live C++ tile_dyn
 UNIT_STATIC_DIM = 24
 UNIT_DYN_DIM = 20
 UNIT_DIM = UNIT_STATIC_DIM + UNIT_DYN_DIM  # 44
-ENEMY_DIM = 16            # 12 static + 4 live C++ enemy_dyn
-PAIR_TILE_FEAT_DIM = 8    # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov, up_cov)
-DIR_FEAT_DIM = 6          # (st_dng, new_st_dng, st_rt, heal_ally, live_cov, up_cov)
+ENEMY_DIM = 22            # 12 static + 4 live C++ enemy_dyn + 4 wave timing/lane + 2 live ETA/surge
+PAIR_TILE_FEAT_DIM = 12   # +4 hard-map role-match: (dmg_match, anti_air_match, elite_cov, sustain_tile)
+DIR_FEAT_DIM = 9          # +3 hard-map role-match: (dmg_match, anti_air_match, elite_cov)
 
 # Canonical column indices inside UNIT token (avoid magic numbers across env/model)
 UNIT_COL_DP_GEN = 15
@@ -71,6 +71,8 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
     "micro": {"d_model": 40, "n_heads": 4, "n_layers": 2, "dim_ff": 80},
     "tiny": {"d_model": 48, "n_heads": 4, "n_layers": 2, "dim_ff": 96},
     "small": {"d_model": 64, "n_heads": 4, "n_layers": 2, "dim_ff": 128},
+    "medium": {"d_model": 80, "n_heads": 4, "n_layers": 3, "dim_ff": 160},
+    "large": {"d_model": 96, "n_heads": 6, "n_layers": 3, "dim_ff": 192},
 }
 
 
@@ -87,6 +89,7 @@ class TransformerConfig:
     pair_tile_dim: int = PAIR_TILE_FEAT_DIM
     dir_feat_dim: int = DIR_FEAT_DIM
     spatial_bias: bool = True
+    enemy_spatial_bias: bool = False  # If True, assign enemy tokens their spawn (row, col) in 2D ALiBi
     ffn_type: str = "gelu"  # "gelu" | "swiglu"
 
     @classmethod
@@ -213,6 +216,10 @@ def _build_spatial_distances(
     units: torch.Tensor,       # (B, Nu, UNIT_DIM)
     unit_valid: torch.Tensor,  # (B, Nu) bool
     num_enemies: int,
+    *,
+    enemies: torch.Tensor | None = None,
+    enemy_valid: torch.Tensor | None = None,
+    enemy_spatial_bias: bool = False,
 ) -> torch.Tensor:
     """Compute pairwise normalized Euclidean distance `(B, L, L)` for spatial tokens only."""
     bsz, nt, _ = tiles.shape
@@ -231,6 +238,11 @@ def _build_spatial_distances(
     coords[:, 1 + nt : 1 + nt + nu, 0] = units[:, :, UNIT_COL_DEP_ROW]
     coords[:, 1 + nt : 1 + nt + nu, 1] = units[:, :, UNIT_COL_DEP_COL]
     has_pos[:, 1 + nt : 1 + nt + nu] = dep_mask
+
+    if enemy_spatial_bias and enemies is not None and enemy_valid is not None and enemies.size(-1) >= 20:
+        coords[:, 1 + nt + nu :, 0] = enemies[:, :, 18]
+        coords[:, 1 + nt + nu :, 1] = enemies[:, :, 19]
+        has_pos[:, 1 + nt + nu :] = enemy_valid
 
     dist = torch.cdist(coords, coords, p=2.0)
     pair_spatial = has_pos.unsqueeze(2) & has_pos.unsqueeze(1)
@@ -331,9 +343,15 @@ class TacticalTransformer(nn.Module):
         nn.init.orthogonal_(self.pair_gate.weight, gain=0.15)
         with torch.no_grad():
             self.pair_gate.bias.zero_()
-            if self.cfg.pair_tile_dim >= 8:
+            if self.cfg.pair_tile_dim >= 12:
+                # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov, up_cov,
+                #  dmg_match, anti_air_match, elite_cov, sustain_tile)
+                self.pair_gate.bias[:12].copy_(
+                    torch.tensor([0.25, 0.55, 0.15, 0.40, -0.10, 0.10, 0.45, 0.30, 0.40, 0.45, 0.25, 0.25])
+                )
+            elif self.cfg.pair_tile_dim >= 8:
                 # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov, up_cov)
-                self.pair_gate.bias.copy_(torch.tensor([0.25, 0.55, 0.15, 0.40, -0.10, 0.10, 0.45, 0.30]))
+                self.pair_gate.bias[:8].copy_(torch.tensor([0.25, 0.55, 0.15, 0.40, -0.10, 0.10, 0.45, 0.30]))
 
         nn.init.orthogonal_(self.value_out.weight, gain=0.1)
         nn.init.zeros_(self.value_out.bias)
@@ -373,7 +391,16 @@ class TacticalTransformer(nn.Module):
         full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
 
         dist = (
-            _build_spatial_distances(tiles, tile_valid, units, unit_valid, ne)
+            _build_spatial_distances(
+                tiles,
+                tile_valid,
+                units,
+                unit_valid,
+                ne,
+                enemies=enemies,
+                enemy_valid=enemy_valid,
+                enemy_spatial_bias=self.cfg.enemy_spatial_bias,
+            )
             if self.cfg.spatial_bias
             else None
         )
@@ -662,7 +689,33 @@ class TacticalTransformer(nn.Module):
             raise ValueError(
                 f"Incompatible checkpoint format '{fmt}' (expected '{CHECKPOINT_FORMAT}'). Retrain with the v3 model."
             )
-        cfg = TransformerConfig(**ckpt["config"])
+        raw_cfg = dict(ckpt["config"])
+        state = dict(ckpt["state_dict"])
+        saved_ed = int(raw_cfg.get("enemy_dim", ENEMY_DIM))
+        if 1 <= saved_ed < ENEMY_DIM and "enemy_proj.weight" in state:
+            old_w = state["enemy_proj.weight"]
+            if old_w.ndim == 2 and old_w.shape[1] == saved_ed:
+                pad_w = torch.zeros((old_w.shape[0], ENEMY_DIM - saved_ed), dtype=old_w.dtype, device=old_w.device)
+                state["enemy_proj.weight"] = torch.cat([old_w, pad_w], dim=1)
+                raw_cfg["enemy_dim"] = ENEMY_DIM
+        saved_pd = int(raw_cfg.get("pair_tile_dim", PAIR_TILE_FEAT_DIM))
+        if 1 <= saved_pd < PAIR_TILE_FEAT_DIM and "pair_gate.weight" in state:
+            ow = state["pair_gate.weight"]
+            if ow.ndim == 2 and ow.shape[0] == saved_pd:
+                pw = torch.zeros((PAIR_TILE_FEAT_DIM - saved_pd, ow.shape[1]), dtype=ow.dtype, device=ow.device)
+                state["pair_gate.weight"] = torch.cat([ow, pw], dim=0)
+                if "pair_gate.bias" in state and state["pair_gate.bias"].shape[0] == saved_pd:
+                    pb = torch.zeros((PAIR_TILE_FEAT_DIM - saved_pd,), dtype=ow.dtype, device=ow.device)
+                    state["pair_gate.bias"] = torch.cat([state["pair_gate.bias"], pb], dim=0)
+                raw_cfg["pair_tile_dim"] = PAIR_TILE_FEAT_DIM
+        saved_dd = int(raw_cfg.get("dir_feat_dim", DIR_FEAT_DIM))
+        if 1 <= saved_dd < DIR_FEAT_DIM and "dir_feat_proj.weight" in state:
+            ow = state["dir_feat_proj.weight"]
+            if ow.ndim == 2 and ow.shape[1] == saved_dd:
+                pw = torch.zeros((ow.shape[0], DIR_FEAT_DIM - saved_dd), dtype=ow.dtype, device=ow.device)
+                state["dir_feat_proj.weight"] = torch.cat([ow, pw], dim=1)
+                raw_cfg["dir_feat_dim"] = DIR_FEAT_DIM
+        cfg = TransformerConfig(**raw_cfg)
         model = cls(cfg)
-        model.load_state_dict(ckpt["state_dict"])
+        model.load_state_dict(state)
         return model, dict(ckpt.get("extra") or {})
