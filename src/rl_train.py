@@ -34,6 +34,8 @@ from src.config import CHECKPOINTS_DIR
 from src.fast_sim import TRIGGER_AUTO_OR_PASSIVE, TRIGGER_MANUAL_INFINITE
 from src.rl_env import EpisodeOutcome, SimBackend, TacticalDeploymentEnv, render_ascii_map
 from src.rl_model import (
+    DIR_FEAT_DIM,
+    PAIR_TILE_FEAT_DIM,
     TacticalTransformer,
     TransformerConfig,
     UNIT_COL_DP_GEN,
@@ -848,8 +850,8 @@ def run_greedy_danger_episode(
     obs = env.reset(stage_idx, pool_indices=pool_indices)
     nu = env.max_units
     nt = env.max_tiles
-    zero_pf = torch.zeros((nt, 8), dtype=torch.float32)
-    zero_df = torch.zeros((4, 6), dtype=torch.float32)
+    zero_pf = torch.zeros((nt, PAIR_TILE_FEAT_DIM), dtype=torch.float32)
+    zero_df = torch.zeros((4, DIR_FEAT_DIM), dtype=torch.float32)
     trs: list[_RawTrans] = []
     while True:
         act_id, t_i, d_i = _choose_heuristic_action(env, obs, rng=rng, noise=noise)
@@ -952,16 +954,18 @@ def search_stage_repair(
     budget: int = 12,
     base_temp: float = 0.85,
     root_temp: float = 0.0,
+    replay_actions: Sequence[tuple[int, int, int]] | None = None,
     record_transitions: bool = False,
     stop_on_star3: bool = True,
 ) -> tuple[EpisodeOutcome, list[_RawTrans]]:
     """Failure-guided C++ `SimSnapshot` rollback search for hard maps.
 
-    Runs one base rollout (greedy when `root_temp == 0`) saving mutable C++ snapshots at every
-    decision step. If a leak or ally death occurs at step `t_fail` (or during `HOLD`), rewinds
-    directly to `t_fail - {1, 2, 3, 5, 7, 10, 14, root}` via `rt_snapshot_restore` (< 2 us),
-    forces an alternative action (with explicit low-HP `[SAVE]` retreat & ready-`SKILL` probes),
-    and rolls forward. Optionally returns the full repaired `_RawTrans` list for ReST-EM distillation.
+    Runs one base rollout (greedy when `root_temp == 0`, or replaying a near-miss `replay_actions`
+    trace such as a 2★ 1-death / 1★ 1-leak clear) saving mutable C++ snapshots at every decision step.
+    If a leak or ally death occurs at step `t_fail` (or during `HOLD`), rewinds directly to
+    `t_fail - {0, 1, 2, 3, 5, 7, 10, 14, root}` via `rt_snapshot_restore` (< 2 us), forces an
+    alternative action (with explicit low-HP `[SAVE]` retreat & ready-`SKILL` probes), and rolls
+    forward. Optionally returns the full repaired `_RawTrans` list for ReST-EM distillation.
     """
     model.eval()
     nu = env.max_units
@@ -973,17 +977,28 @@ def search_stage_repair(
     best_out: EpisodeOutcome | None = None
     best_trs: list[_RawTrans] = []
     max_b = max(1, int(budget))
+    zero_pf = torch.zeros((env.max_tiles, model.cfg.pair_tile_dim), dtype=torch.float32)
+    zero_df = torch.zeros((4, model.cfg.dir_feat_dim), dtype=torch.float32)
     try:
-        # 1) Base rollout capturing snapshots before each step
+        # 1) Base rollout (or near-miss replay) capturing snapshots before each step
+        step_i = 0
         while True:
             sp = env.create_snapshot()
             env.save_snapshot(sp)
             snaps.append(sp)
-            det_root = root_temp <= 1e-4
-            a_i, t_i, d_i, lp, val, pf, df = model.act(
-                obs, env.tile_pair_features, env.dir_features,
-                deterministic=det_root, temperature=1.0 if det_root else root_temp,
-            )
+            if replay_actions is not None and step_i < len(replay_actions):
+                a_i, t_i, d_i = replay_actions[step_i]
+                is_dep = a_i < nu
+                pf = env.tile_pair_features(a_i) if (record_transitions and is_dep) else zero_pf
+                df = env.dir_features(a_i, t_i) if (record_transitions and is_dep) else zero_df
+                lp, val = 0.0, 0.0
+            else:
+                det_root = root_temp <= 1e-4
+                a_i, t_i, d_i, lp, val, pf, df = model.act(
+                    obs, env.tile_pair_features, env.dir_features,
+                    deterministic=det_root, temperature=1.0 if det_root else root_temp,
+                )
+            step_i += 1
             prefix_acts.append(a_i)
             n_obs, rw, done, out = env.step(a_i, t_i, d_i)
             if first_fail_step is None and rw <= -1.05:
@@ -1054,12 +1069,23 @@ def search_stage_repair(
                 df = torch.zeros((4, model.cfg.dir_feat_dim), dtype=torch.float32)
                 lp, val = 0.0, 0.0
             else:
-                # Mask out the failed primary action (or premature HOLD) whenever alternatives exist
+                # Mask out the failed primary action (or premature HOLD) whenever alternatives exist.
+                # On late single-leak failures (dth=0, lk>0) where the failed step was passive (WAIT/HOLD),
+                # probe an immediate emergency DEPLOY/SKILL lane-plug right before the leak!
                 alt_mask = am.clone()
-                if int(alt_mask.sum().item()) > 1 and failed_a >= nu:
-                    alt_mask[failed_a] = False
-                if failed_a == env.act_hold_id and int(alt_mask.sum().item()) > 1:
-                    alt_mask[env.act_hold_id] = False
+                if (
+                    round_k == 0
+                    and best_out.leaked_count > 0
+                    and tb in (t_fail, max(0, t_fail - 1), max(0, t_fail - 2))
+                    and failed_a >= 3 * nu
+                    and bool(am[: 2 * nu].any().item())
+                ):
+                    alt_mask[2 * nu :] = False
+                else:
+                    if int(alt_mask.sum().item()) > 1 and failed_a >= nu:
+                        alt_mask[failed_a] = False
+                    if failed_a == env.act_hold_id and int(alt_mask.sum().item()) > 1:
+                        alt_mask[env.act_hold_id] = False
                 mod_obs = dict(b_obs)
                 mod_obs["action_mask"] = alt_mask
                 b_temp = min(1.50, base_temp + 0.18 * round_k)
@@ -1289,45 +1315,65 @@ def evaluate_policy(
             all_candidates[ti].append(o)
 
         if mode == "hybrid":
+            # Best-Near-Miss Multi-Root Rollback (hybrid-v3):
+            # 1) Fast batched multi-temp portfolio restarts (early-skipping 3★) keeping up to 3 DIVERSE
+            #    near-miss traces (distinct 2-step openings ranked by stars, -(lk+dth), kills, reward).
+            # 2) Surgical C++ snapshot rollback repair right before the failure across top near-miss roots!
             missed_idx = [ti for ti, o in enumerate(det_outs) if o.stars < 3]
             if missed_idx and k_runs > 1:
-                rep_b = max(2, int(round((k_runs - 1) * 0.55)))
-                port_k = max(1, (k_runs - 1) - rep_b)
-                w_rep = env.clone_shared()
-                still_missed: list[int] = []
-                try:
-                    for ti in missed_idx:
-                        si, pool = tasks[ti]
-                        bo, _ = search_stage_repair(
-                            model, w_rep, si, pool, budget=rep_b + 1, base_temp=search_temp, stop_on_star3=True
-                        )
-                        all_candidates[ti].append(bo)
-                        if bo.stars < 3:
-                            still_missed.append(ti)
-                finally:
-                    w_rep.close()
-                if still_missed and port_k > 0:
-                    pt_temps = (0.55, 0.80, 1.05, 1.30, 0.68, 0.95)
-                    stasks = [
-                        (ti, tasks[ti][0], tasks[ti][1], pt_temps[r % len(pt_temps)])
-                        for ti in still_missed
-                        for r in range(port_k)
-                    ]
-                    _run_portfolio_tasks(model, env, stasks, all_candidates, batch_size=batch_size)
-                # Final focused warm-root rollback on stubborn stages when budget K >= 16
-                if k_runs >= 16:
-                    stub = [ti for ti in still_missed if max(o.stars for o in all_candidates[ti]) < 3]
-                    if stub:
-                        w_rep2 = env.clone_shared()
-                        try:
-                            for ti in stub:
-                                si, pool = tasks[ti]
-                                bo2, _ = search_stage_repair(
-                                    model, w_rep2, si, pool, budget=6, base_temp=0.95, root_temp=0.70, stop_on_star3=True
+                port_k = max(1, int(round((k_runs - 1) * 0.60)))
+                rep_total = max(2, (k_runs - 1) - port_k)
+                pt_temps = (0.75, 0.85, 0.95, 0.60, 1.10, 0.80, 1.25)
+                max_roots = 3 if k_runs >= 24 else (2 if k_runs >= 12 else 1)
+                top_traces: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]] = {}
+                stasks = [
+                    (ti, tasks[ti][0], tasks[ti][1], pt_temps[r % len(pt_temps)])
+                    for ti in missed_idx
+                    for r in range(port_k)
+                ]
+                _run_portfolio_tasks(
+                    model, env, stasks, all_candidates, batch_size=batch_size,
+                    top_traces=top_traces, max_roots=max_roots, stop_on_star3=True,
+                )
+                still_missed = [ti for ti in missed_idx if max(o.stars for o in all_candidates[ti]) < 3]
+                if still_missed and rep_total >= 2:
+                    w_rep = env.clone_shared()
+                    try:
+                        for ti in still_missed:
+                            si, pool = tasks[ti]
+                            roots = [tr for _, _, tr in top_traces.get(ti, ())]
+                            if not roots:
+                                roots = [None]  # type: ignore[list-item]
+                            elif k_runs >= 24 and len(roots) < 2:
+                                roots.append(None)  # type: ignore[arg-type]
+                            rem_b = rep_total
+                            n_r = len(roots)
+                            for r_i, nm_trace in enumerate(roots):
+                                if rem_b <= 0:
+                                    break
+                                if r_i == 0 and n_r > 1:
+                                    rb = max(3, int(round(rem_b * 0.55)))
+                                elif r_i < n_r - 1:
+                                    rb = max(2, rem_b // (n_r - r_i))
+                                else:
+                                    rb = rem_b
+                                rem_b -= rb
+                                bo, _ = search_stage_repair(
+                                    model,
+                                    w_rep,
+                                    si,
+                                    pool,
+                                    budget=rb + 1,
+                                    base_temp=min(1.30, search_temp + 0.10 * r_i),
+                                    root_temp=0.0,
+                                    replay_actions=nm_trace,
+                                    stop_on_star3=True,
                                 )
-                                all_candidates[ti].append(bo2)
-                        finally:
-                            w_rep2.close()
+                                all_candidates[ti].append(bo)
+                                if bo.stars == 3:
+                                    break
+                    finally:
+                        w_rep.close()
         else:
             port_sched = (0.35, 0.55, 0.75, 0.95, 1.15, 1.35)
             expand_idx = [ti for ti, o in enumerate(det_outs) if (not stop_on_star3 or o.stars < 3)]
@@ -1342,7 +1388,9 @@ def evaluate_policy(
                 for r in range(k_runs - 1)
             ]
             if stasks:
-                _run_portfolio_tasks(model, env, stasks, all_candidates, batch_size=batch_size)
+                _run_portfolio_tasks(
+                    model, env, stasks, all_candidates, batch_size=batch_size, stop_on_star3=stop_on_star3
+                )
 
         best_outs = []
         for ti, cands in enumerate(all_candidates):
@@ -1355,6 +1403,37 @@ def evaluate_policy(
         torch.random.set_rng_state(torch_state)
 
 
+def _record_diverse_near_miss(
+    store: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]],
+    key_id: int,
+    out: EpisodeOutcome,
+    trace: list[tuple[int, int, int]],
+    *,
+    max_roots: int = 3,
+) -> None:
+    """Keep up to `max_roots` near-miss action traces with distinct 2-step openings."""
+    nm_key = (
+        out.stars,
+        -(out.leaked_count + out.ally_deaths),
+        out.enemies_killed / max(1, out.total_enemies),
+        out.reward,
+    )
+    open_sig = tuple(trace[:2])
+    bucket = store.setdefault(key_id, [])
+    for idx, (old_k, old_sig, _) in enumerate(bucket):
+        if old_sig == open_sig:
+            if nm_key > old_k:
+                bucket[idx] = (nm_key, open_sig, trace)
+                bucket.sort(key=lambda x: x[0], reverse=True)
+            return
+    if len(bucket) < max_roots:
+        bucket.append((nm_key, open_sig, trace))
+        bucket.sort(key=lambda x: x[0], reverse=True)
+    elif nm_key > bucket[-1][0]:
+        bucket[-1] = (nm_key, open_sig, trace)
+        bucket.sort(key=lambda x: x[0], reverse=True)
+
+
 def _run_portfolio_tasks(
     model: TacticalTransformer,
     env: TacticalDeploymentEnv,
@@ -1362,21 +1441,38 @@ def _run_portfolio_tasks(
     all_candidates: list[list[EpisodeOutcome]],
     *,
     batch_size: int,
+    best_traces: dict[int, tuple[tuple[int, int, float, float], list[tuple[int, int, int]]]] | None = None,
+    top_traces: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]] | None = None,
+    max_roots: int = 3,
+    stop_on_star3: bool = False,
 ) -> None:
-    """Group stochastic rollouts by temperature for lockstep batched inference."""
+    """Group stochastic rollouts by temperature for lockstep batched inference (optional 3★ early-skip)."""
     stasks.sort(key=lambda x: x[3])
     bsz = max(1, min(batch_size, len(stasks)))
     workers = [env.clone_shared() for _ in range(bsz)]
+    solved_ti: set[int] = (
+        {ti for ti, cands in enumerate(all_candidates) if any(o.stars == 3 for o in cands)}
+        if stop_on_star3
+        else set()
+    )
+    keep_tr = (best_traces is not None) or (top_traces is not None)
     try:
         pos_i = 0
         while pos_i < len(stasks):
+            if stop_on_star3 and stasks[pos_i][0] in solved_ti:
+                pos_i += 1
+                continue
             cur_t = stasks[pos_i][3]
             chunk: list[tuple[int, int, list[int] | None, float]] = []
             while pos_i < len(stasks) and len(chunk) < bsz and stasks[pos_i][3] == cur_t:
-                chunk.append(stasks[pos_i])
+                if not (stop_on_star3 and stasks[pos_i][0] in solved_ti):
+                    chunk.append(stasks[pos_i])
                 pos_i += 1
+            if not chunk:
+                continue
             active = list(range(len(chunk)))
             obs_cur = [workers[k].reset(chunk[k][1], pool_indices=chunk[k][2]) for k in active]
+            traces: list[list[tuple[int, int, int]]] | None = ([[] for _ in chunk] if keep_tr else None)
             while active:
                 acts = model.act_batch(
                     [obs_cur[k] for k in active],
@@ -1388,10 +1484,28 @@ def _run_portfolio_tasks(
                 nxt_active: list[int] = []
                 for pos, k in enumerate(active):
                     a_i, t_i, d_i, _, _, _, _ = acts[pos]
+                    if traces is not None:
+                        traces[k].append((a_i, t_i, d_i))
                     n_obs, _, done, out = workers[k].step(a_i, t_i, d_i)
                     if done:
                         assert out is not None
-                        all_candidates[chunk[k][0]].append(out)
+                        ti_id = chunk[k][0]
+                        all_candidates[ti_id].append(out)
+                        if stop_on_star3 and out.stars == 3:
+                            solved_ti.add(ti_id)
+                        elif keep_tr and traces is not None and out.stars < 3:
+                            if top_traces is not None:
+                                _record_diverse_near_miss(top_traces, ti_id, out, traces[k], max_roots=max_roots)
+                            if best_traces is not None:
+                                nm_key = (
+                                    out.stars,
+                                    -(out.leaked_count + out.ally_deaths),
+                                    out.enemies_killed / max(1, out.total_enemies),
+                                    out.reward,
+                                )
+                                prev = best_traces.get(ti_id)
+                                if prev is None or nm_key > prev[0]:
+                                    best_traces[ti_id] = (nm_key, traces[k])
                     else:
                         obs_cur[k] = n_obs
                         nxt_active.append(k)
@@ -2509,6 +2623,8 @@ def train_rest_em(
                         jobs.append((si, pool, float(temps[k % len(temps)])))
                 rng.shuffle(jobs)
 
+                top_nm_canon: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]] = {}
+                def_pool_sig = tuple(env.default_pool)
                 model.eval()
                 bsz = len(workers)
                 # Group by temperature so each batched forward pass uses a single temperature
@@ -2547,13 +2663,21 @@ def train_rest_em(
                                         new_elites += 1
                                 else:
                                     _record_bad_steps(ep_trs[k], out)
+                                    if cfg.repair_budget > 1 and tuple(chunk[k][1]) == def_pool_sig:
+                                        _record_diverse_near_miss(
+                                            top_nm_canon,
+                                            chunk[k][0],
+                                            out,
+                                            [(tr[4], tr[5], tr[6]) for tr in ep_trs[k]],
+                                            max_roots=2,
+                                        )
                             else:
                                 obs_cur[k] = n_obs
                                 nxt.append(k)
                         active = nxt
                 total_episodes += e_runs
 
-                # Retroactive Snapshot-Rollback Repair on hard missed canonical stages (feeds 3★ repairs into buffer!)
+                # Retroactive Snapshot-Rollback Repair on hard missed canonical stages (starts from BEST near-miss!)
                 if cfg.repair_budget > 1:
                     miss_ids = [int(i) for i in np.flatnonzero(missed_stages)]
                     if miss_ids:
@@ -2564,19 +2688,31 @@ def train_rest_em(
                         rep_hits = 0
                         w0 = workers[0]
                         for si in rep_targets:
-                            ro, rtrs = search_stage_repair(
-                                model, w0, si, env.default_pool,
-                                budget=cfg.repair_budget,
-                                base_temp=0.90,
-                                root_temp=0.0 if (r_idx % 2 == 1) else 0.55,
-                                record_transitions=True,
-                                stop_on_star3=True,
-                            )
-                            total_episodes += cfg.repair_budget
-                            if ro.stars == 3 and rtrs:
-                                rep_hits += 1
-                                if buf.add(si, env.default_pool, ro, rtrs, min_stars=3):
-                                    new_elites += 1
+                            roots = [tr for _, _, tr in top_nm_canon.get(si, ())]
+                            if not roots:
+                                roots = [None]  # type: ignore[list-item]
+                            repaired_ok = False
+                            for r_i, nm_tr in enumerate(roots):
+                                rb = cfg.repair_budget if (len(roots) == 1) else (
+                                    max(4, int(round(cfg.repair_budget * 0.62))) if r_i == 0 else max(3, cfg.repair_budget - int(round(cfg.repair_budget * 0.62)))
+                                )
+                                ro, rtrs = search_stage_repair(
+                                    model, w0, si, env.default_pool,
+                                    budget=rb,
+                                    base_temp=min(1.25, 0.90 + 0.15 * r_i),
+                                    root_temp=0.0,
+                                    replay_actions=nm_tr,
+                                    record_transitions=True,
+                                    stop_on_star3=True,
+                                )
+                                total_episodes += rb
+                                if ro.stars == 3 and rtrs:
+                                    rep_hits += 1
+                                    repaired_ok = True
+                                    if buf.add(si, env.default_pool, ro, rtrs, min_stars=3):
+                                        new_elites += 1
+                                    break
+                            _ = repaired_ok
                         if rep_hits > 0 and on_status is not None:
                             on_status(
                                 f"  [ReST repair R{r_idx:02d}] repaired {rep_hits}/{len(rep_targets)} missed stages "

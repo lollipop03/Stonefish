@@ -1,34 +1,37 @@
-# Stonefish (Interactive RL Transformer v3)
+# Stonefish (Interactive RL Transformer v3.2)
 
-Lightweight Arknights **real-time interactive** tactical battle simulator, `uv`-managed CLI, C++17 `SimSession` rollout accelerator, and compact CPU-friendly Reinforcement Learning Transformer (`TacticalTransformer` v3) trained for **strictly 3★-dominant, low-complexity clears across diverse real maps and flexible limited rosters** (`<= 4★` focus, with zero-shot & fine-tuning transfer to `1..6★`, limited player accounts, and `--auto-only` hands-free mode).
+Lightweight Arknights **real-time interactive** tactical battle simulator, `uv`-managed CLI, C++17 `SimSession` rollout & `SimSnapshot` rollback accelerator, and compact CPU-friendly Reinforcement Learning Transformer (`TacticalTransformer` v3.2) trained for **strictly 3★-dominant, low-complexity clears across `339` verified real Easy & Hard maps (`148` Easy, `191` Hard) and flexible limited rosters** (`<= 4★`, `<= 5★`, `1..6★`, limited player accounts, and `--auto-only` AFK mode).
 
-## Architecture (v3)
+## Architecture (v3.2)
 
-- **Real-Time Interactive Action Space (`3 * Nu + 2` masked logits, `src/rl_model.py`, checkpoint format `stonefish-rl-transformer-v3`)**:
+- **Real-Time Interactive Action Space (`3 * Nu + 2` masked logits, `src/rl_model.py`, checkpoint format `stonefish-rl-transformer-v3`, zero-padded backward-compatible loader)**:
   - `[0 .. Nu)` — **`DEPLOY(u)`** (initial deploy **or `REDEPLOY`** after authentic `respawn_time` with `1.0× → 1.5× → 2.0×` DP cost scaling) → pointer `tile` → facing `dir`.
   - `[Nu .. 2*Nu)` — **`SKILL(u)`** (live manual skill activation when SP is full; `S0`/`AUTO`/`PASSIVE` skills remain 0-click automatic).
-  - `[2*Nu .. 3*Nu)` — **`RETREAT(u)`** (voluntary tactical retreat: `50%` DP refund, or `100%` for Charger vanguards; saves critically injured operators from death to preserve `3★`!).
-  - `3 * Nu` — **`WAIT`** (event-waking advance across `2.0..8.0s`, auto-skipping idle gaps up to `20.0s`, while urgent low-HP / leak / death events wake on the exact `0.25s` tick).
+  - `[2*Nu .. 3*Nu)` — **`RETREAT(u)`** (voluntary tactical retreat: `50%` DP refund, or `100%` for Charger vanguards; saves critically injured operators from death to preserve `3★`; fast-redeploy cooldown `1.5s`).
+  - `3 * Nu` — **`WAIT`** (event-waking advance across `2.0..8.0s` default or `1.2..5.0s` fine mode, auto-skipping idle gaps up to `20.0s`, while urgent low-HP / leak / death / `EV_NEAR_GOAL` events wake on the exact `0.25s` tick).
   - `3 * Nu + 1` — **`HOLD`** (hands-free AFK finish to battle end).
 - **Spatial-Bias Pointer Transformer (`src/rl_model.py`)**:
-  - **Zero operator-ID embeddings**: encodes operators strictly via continuous combat stats, rarity, skill-trigger flags, fast-redeploy & refund traits, live HP/SP/cooldown/range state, and exact per-tile range projections — generalizing flexibly to unseen limited rosters and transferring zero-shot from `<= 4★` (`94` ops) to `1..6★` (`418` ops).
-  - **`SpatialEncoderBlock`**: Pre-Norm `RMSNorm`, fused-QKV PyTorch SDPA, `gelu` or **`swiglu`** FFN, and **2D ALiBi distance bias** (`torch.cdist` over normalized `(row, col)` coordinates of tiles and deployed units).
-  - **Token schema**: `[CLS]` (`28`), `TILE` (`24`), `UNIT` (`44` = `24` static + `20` live), `ENEMY` (`16`), pairwise tile features (`8`), direction features (`6`).
+  - **Zero operator-ID embeddings**: encodes operators strictly via continuous combat stats, rarity, skill-trigger flags, fast-redeploy & refund traits, live HP/SP/cooldown/range state, and exact per-tile range projections — generalizing flexibly across unseen rosters and transferring zero-shot between Easy and Hard maps.
+  - **`SpatialEncoderBlock`**: Pre-Norm `RMSNorm`, fused-QKV PyTorch SDPA, `gelu` or **`swiglu`** FFN, **2D ALiBi distance bias** across tiles and deployed units, plus optional **`--enemy-spatial-bias` (`enemy_spatial_bias=True`)** attending directly over active enemy `(row, col)` geometry.
+  - **Token schema (v3.2)**: `[CLS]` (`28`), `TILE` (`24`), `UNIT` (`44` = `24` static + `20` live), `ENEMY` (**`22`** = live state + upcoming wave lookahead), role-match pairwise tile features (**`12`**), direction features (**`9`**).
   - **Dual Critic**: state-value `V(s)` plus auxiliary **`P(3★ | s)`** prediction head.
-  - **Presets**: `nano` (`32,414` params, `126.6 KB`), `micro` (`62,036` `gelu` / `62,676` `swiglu`), `tiny` (`87,876` params, `343.3 KB`, default), `small` (`152,996` `gelu` / `154,020` `swiglu`).
-- **Interactive C++17 `SimSession` (`src/fast_sim.cpp`, `src/fast_sim.py`) & Exact Python Replay (`src/battle_sim.py`)**:
-  - Persistent stateful `rt_*` C ABI with zero-malloc `rt_fill_obs`, `max_time = min(480, max(120, last_spawn + 200))` matching `battle_sim.py`, `tile_grass` bush camouflage, `tile_defup`/`tile_healing`/`tile_gazebo`/hazards, active `skill_defense`/`skill_res`/`skill_hp_regen`, multi-hit DEF, instant power-strikes, on-deploy skills, Charger 100% refund & `+1 DP` on kill, Agent `+1 DP` on hit, and `cannot_be_healed`.
-  - `simulate_stage_battle(..., scripted_events=...)` in `src/battle_sim.py` replays the exact timestamped `DEPLOY`/`SKILL`/`RETREAT`/`REDEPLOY` timeline in Python for cross-verification.
-- **Catalog, Multi-Map Splits & 3★-Dominant Low-Complexity Reward (`src/rl_env.py`)**:
-  - `UnitCatalog`: default `1..4★` (`94` unique ops / `155` loadouts; `--auto-only`: `49` ops / `53` loadouts); full `1..6★` (`418` ops / `936` loadouts); custom limited player accounts via `--roster` / `subset_chars()`.
-  - Disjoint real stage presets (**zero overlap** with held-out `real:lowstar-val`):
-    - `real:lowstar-quick` (**18** stages), `real:lowstar-train` (**45** core Ch.0–Ch.3, S3, LS/CE/SK/CA/AP/PR), `real:lowstar-wide` (**76** = 45 + 31 extra Ch.2–Ch.4 / S2–S4 / Daily), `real:lowstar-mega` (**89** = 45 core + 12 S2 + 32 Side-Story `GT/OF/CB/MB/MN/RI/DH/NL 1..4`).
-    - `real:lowstar-val` (**12** held-out unseen stages: `0-5, 0-11, 1-4, 1-12, 2-4, 2-8, 3-2, 3-6, S3-2, LS-3, CE-3, SK-3`).
-    - Offline synthetic suite: `synth:all` (**6** stages).
-  - `compute_rl_reward` enforces strict `fail < 1★ < 2★ << complex 3★ < low-complexity 3★` ordering (`+6.50` terminal bonus for `3★`, vs `+1.20` for `2★` and `+0.50` for `1★`, plus complexity bonus strictly inside `3★` clears and `-1.80` per ally death / `-1.50` first leak).
-- **Training Algorithms (`src/rl_train.py`)**:
-  - **`ReST-EM` iterative 3★ distillation (`--rest-rounds`)**: multi-temperature batched E-step search with miss-focused oversampling, pure-`3★` `EliteStar3Buffer`, stage-balanced miss-boosted reward-weighted CE M-step, and balanced non-`3★` critic/`P(3★)` calibration (`unlik_coef=0.0` default; masks out `WAIT`/`HOLD`). Saves `.best.pt`, `.best_train.pt`, `.best_val.pt`, `.last.pt`.
-  - **Vectorized CPU PPO + BC + SIL + ExIt**: Zone-of-Proximal-Development (ZPD) curriculum, balanced BC warm-start critic calibration, Elite `3★` Self-Imitation Learning, and optional hard-stage Expert Iteration.
+  - **Presets (`gelu` / `swiglu`)**: `nano` (`32,834` / `32,578`), `micro` (`62,560` / `63,200`), `tiny` (`88,504` / `88,504`, default), `small` (`153,832` / `154,856`), **`medium`** (`d=80, h=4, L=3, ff=160`: `288,444` / **`286,524`**, `1.12 MB`), **`large`** (`d=96, h=6, L=3, ff=192`: `412,178`).
+- **Interactive C++17 `SimSession` + `SimSnapshot` Rollback (`src/fast_sim.cpp`, `src/fast_sim.py`) & Exact Python Replay (`src/battle_sim.py`)**:
+  - Persistent stateful `rt_*` C ABI with zero-malloc `rt_fill_obs` and `< 2 us` mutable **`rt_snapshot_{create,save,restore,destroy}`** state rewinding for failure-guided rollback and beam search.
+  - Supports `max_time = min(480, max(120, last_spawn + 200))`, `tile_grass` camouflage, `tile_defup`/`tile_healing`/`tile_gazebo`/hazards, active `skill_defense`/`skill_res`/`skill_hp_regen`, multi-hit DEF, instant power-strikes, on-deploy skills, Charger 100% refund & `+1 DP` on kill, Agent `+1 DP` on hit, `cannot_be_healed`, and `EV_NEAR_GOAL` immediate wake.
+  - `simulate_stage_battle(..., scripted_events=...)` in `src/battle_sim.py` replays exact timestamped `DEPLOY`/`SKILL`/`RETREAT`/`REDEPLOY` timelines in Python (including dynamic split/summon enemy stages such as `10-8` and `DH-8`).
+- **Easy / Hard Difficulty Classification & Disjoint Multi-Map Presets (`src/rl_env.py`, `src/main.py`)**:
+  - `classify_stage_difficulty` + `stonefish list-stages --difficulty {easy,hard}`:
+    - **Story maps (`*<num>-<num>`, `MAIN`/`SUB`):** `chapter <= 6` → **`easy`**, `chapter >= 7` → **`hard`**.
+    - **Other numbered series (`<prefix>-<num>`, Daily / Side-Story / EX):** first half of sorted unique stage numbers in that series (`rank < len(nums) // 2`) → **`easy`**, remaining second half → **`hard`**.
+  - Disjoint real stage presets (**zero overlap** with held-out `real:lowstar-val` or `real:hard-val`):
+    - **Easy (`148` local stages):** `real:lowstar-quick` (**18**), `real:lowstar-train` (**45**), `real:lowstar-wide` (**76**), `real:lowstar-mega` (**89**), `real:easy-ch56` (**20** Ch.5–6 bridge), `real:lowstar-val` (**12** held-out unseen).
+    - **Hard (`191` local stages):** `real:hard-quick` (**16**), `real:hard-train` (**60** Ch.7–12 + Daily/Side-Story 2nd-half), `real:hard-mega` (**120** incl. bosses/hell `7-18, JT8-2/3, H7-1/2`), `real:hard-ex` (**20** 2nd-half `-EX-`), `real:hard-val` (**20** held-out unseen: `7-6, 7-14, R8-4, R8-9, 9-7, 10-8, 11-8, 12-8, LS-6, CE-6, SK-5, CA-5, GT-6, OF-7, CB-8, MB-7, MN-7, RI-8, DH-8, MB-EX-6`).
+    - Offline synthetic suite: `synth:all` (**6** stages). `StageRepository.resolve_stage_meta` prefers locally cached level JSONs on duplicate event codes (e.g. `SV-5` → `act18d3_05`).
+- **Training Algorithms & Test-Time Search (`src/rl_train.py`)**:
+  - **`ReST-EM` + Retroactive Snapshot-Rollback Repair (`--rest-rounds`, `--repair-budget`)**: multi-temp batched E-step, safety-ranked persisted `EliteStar3Buffer` (`rank_mode="safety"`, length-balanced `HOLD`, `seed_resume_k1=True`), and multi-root near-miss rollback repair on missed canonical training stages.
+  - **Vectorized CPU ZPD `PPO + SIL`**: polishing a `ReST-EM` policy with short on-policy ZPD `PPO + SIL` recalibrates entropy (`0.40 → 0.74–0.80`), improving search diversity, random-roster generalization, and Easy+Hard retention simultaneously.
+  - **5 Search Modes (`--search-mode`)**: `sample`, `portfolio` (batched multi-temp with `stop_on_star3` early-skip), `repair` (`SimSnapshot` failure-guided rollback with emergency `[SAVE]` retreat & leak-plug probes), `beam` (critic-guided), and **`hybrid` (`hybrid-v3` Multi-Root Best-Near-Miss Rollback: batched portfolio → top-3 diverse near-miss snapshot repair)**.
 
 ## Verified Benchmarks & Results
 
@@ -48,6 +51,28 @@ Measured on a 2-vCPU (1 core × 2 SMT threads, AVX2/FMA), 952 MiB RAM Linux VM (
 | **`v3_d2b_lowcplx_tiny45.best_val`** (+1 rnd) | 62.2% / 73.3% | — | **75.0%** / **83.3%** (`10/12`) | 58.3% (`7/12`) | 33.3% / 31.7% (`K8 53.3%/53.3%`) | `8.0 / 2.4 / 0.3 / 53% / 0.400` | `83.3%` unseen `val-12` (`K=8`) |
 | `v3_d2d_rest_tiny89.best` (89 MEGA maps) | 53.3% / 71.1% | — | 41.7% / 66.7% | 41.7% (`K8 66.7%`) | 36.7% / 33.3% | **`6.0 / 1.0 / 0.3 / 62% / 0.301`** | **`78/89 (87.6%)`** `3★` discovered; R6 **`tr89=51.7%`**, `tr45 R3=51.1%` |
 | `v3_e0a_lowstar_push.best` (+5 rnd `cplx_w=1.3`) | 66.7% / 75.6% | — | 66.7% (`8/12`) / 75.0% | 50.0% (`K8 58.3%`) | **43.3%** (`+8.3pp`) / 31.7% | **`5.7 / 1.3 / 0.3 / 58% / 0.291`** | Best untouched `valR5 std` & lowest `cplx` |
+| **`v3_g1_tiny45_safe.best_train`** (`safety` + `balance_hold`) | **82.2%** (`37/45`) / **84.4%** (`38/45`) | **75.6%** (`40/45` ag) | — | — | — | `7.9 / — / — / — / 0.390` | Eliminated early-`HOLD` collapse |
+| **`v3_g2_small45_swiglu.best_val`** (`small/swiglu`, 3 rnd) | — | — | **`91.7%` (`11/12`, `K=8`)** | **66.7%** (`K=1`, `11/12` ag) | — | — | Record `<=4★` unseen `val-12` (`K=8`) |
+
+### Hard-Map Results (v3.2 — Ch.7–12, Daily/Side-Story 2nd-Half & EX, `1..6★` `medium/swiglu + esb`, `286,524` params)
+
+All `hard-val` (`20` unseen hard maps) and `lowstar-val` (`12` unseen easy maps) splits are strictly leak-free (never trained, seeded, or repaired). C++ `fast_sim` and exact Python `battle_sim.py` interactive timeline replays are reported separately.
+
+| Model / Checkpoint | `hard-train` (`60`) `K1 / h16` | `hard-140` `K1 / h16` | `EX-20` `K1 / h16 / h32` | Unseen `hard-val` (`20`) C++ `K1 / h16 / h32 / h48` | Unseen `hard-val` **Python `3★`** | Easy `lowstar-val` (`12`, ZS) `K1 / h8 (PY K1)` |
+|---|---:|---:|---:|---:|---:|---:|
+| Interactive heuristic (`1..6★`) | `41.7%` / — | `31.4%` (`44/140`) / — | `10.0%` (`2/20`) / — / — | `25.0%` (`5/20`) / — / — / — | `30.0%` (`6/20`, `K=1`) | `75.0%` / — |
+| `v3_i1_small_esb_hard60.best` (`154.9K`) | `70.0%` / `86.7%` (`73.3%` R9) | — | — | `30.0%` / `75.0%` / `75.0%` (`85%` R9) / `80.0%` | `30.0%` (`18/20` ag, `K=1`) | `58.3%` / — |
+| `v3_i2_medium_esb_hard60.best` (`286.5K`) | `60.0%` / `85.0%` | — | — | `30.0%` / `75.0%` / `80.0%` / **`90.0%`** (`18/20`) | `35.0%` (`15/20` ag, `K=1`) | `66.7%` / — |
+| **`v3_j1_medium_esb_hard140.best`** (140m `ReST`) | `61.7%` / **`88.3%`** | `49.3%` / **`80.7%`** (`113/140`) | `35.0%` / `60.0%` / **`65.0%`** | **`45.0%`** (`50%` `@fine`) / `75.0%` / `80.0%` / **`95.0%` (`19/20`)** | **`50.0%`** (`K=1`) / `55.0%` (`h48`) | `66.7%` / `83.3%` |
+| `v3_j2_medium_esb_hard60_polish.best` (60m polish) | `73.3%` / `85.0%` (`56/60` buf) | **`52.9%`** (`74/140`) / `80.0%` | `35.0%` / **`65.0%`** / `60.0%` | `40.0%` / **`80.0%`** / `80.0%` / `85.0%` | `40.0%` (`16/20` ag, `K=1`) | `66.7%` / `83.3%` |
+| **`v3_j3a_ppo_sil_polish.best`** (`+16u PPO+SIL`) | `70.0%` / `83.3%` | — | **`40.0%`** (`8/20`) / `60.0%` / `60.0%` | `35.0%` (`45%` u4) / **`80.0%`** / **`90.0%` (`18/20`)** / `90.0%` | `40.0%` (`K=1`) / **`65.0%` (`h32`, `85%` clr)** | **`75.0%` / `91.7%` (`83.3%` PY)** |
+| **`v3_j3b_fine_timing.best`** (`1.2..5.0s, st=60`) | **`76.7%` (`46/60`)** / — | — | — | **`45.0%`** / `75.0%` / `80.0%` / — | **`50.0%`** (`10/20`, `K=1`) | — |
+
+- **Zero-shot Easy retention (`J3a.best`, never trained on Easy):** `lowstar-train (45)` `68.9% K1 / 93.3% h16` (`J2`: `95.6% = 43/45` vs `62.2%` heur); `easy-ch56 (20)` `50.0% K1 / 80.0% h16` (`J2`: `85.0%` vs `35.0%` heur); `lowstar-val (12)` `75.0% K1 / 91.7% h8` (**exact Python `K=1 = 83.3% = 10/12`, `12/12` clear agree**).
+- **`--auto-only` on Hard maps (`1..6★`, `360` loadouts, excludes manual timed skills, zero-shot `J3a`):** `ht60 K1 = 66.7%` (vs `38.3%` heur), unseen `hv20 K1 = 40.0%` (vs `35.0%`), **`hyb16 = 85.0% (17/20)`** (`clk=3.0` permanent infinite-skill toggles).
+- **Limited player boxes & restricted rarities on unseen `hard-val (20)` (zero-shot):** `BoxA_vet30` (`30` `4..6★` ops): `heur 5.0% → 30.0% h16 (6×)`; `BoxB_mid24` (`24` `4..6★`): `0.0% → 10.0% h16`; `BoxC_strict20` (`20` `5..6★`): `5.0% → 30.0% h32 (6×)`; `<=5★` (no `6★`): `heur 0.0% → 15.0% h16`; `<=4★` (`G2_small`): `heur 0.0% → 15.0% h32`.
+- **Untouched random-roster `hv20` (`RAND_STD=(101..505)`, `100` pairs each):** `J1` `R5(6★)=5.0%` (`5×` heur `1.0%`), `R5(5..6★)=8.0%` (vs `6.0%`); `J3a` `R5(4..6★)=5.0%` (`2.5×` heur `2.0%`), `R5(1..6★)=5.0%` (= heur). On `RAND_FRESH=(601..605)` `cat56`: `J1` beat heuristic on clear (`29%` vs `27%`) and kills (`47.4%` vs `44.7%`; `3★` `7%` vs `9%`).
+- **C++↔Python search parity note:** At greedy `K=1`, Python matches or exceeds C++ (`50%` vs `45–50%` on `hard-val`, `83.3%` vs `75%` on `lowstar-val`). Under C++-scored `hybrid-v3` with `stop_on_star3=True`, returning the first C++ `3★` picks tighter margins sensitive to dynamic split/summon enemies (`10-8`, `DH-8`): `J3a h32` reaches **`65.0% (13/20)`** exact Python `3★` (`19/20` clear agree) and `J1 h48` + `J3a h32` verify **`16/20 (80.0%)` distinct unseen hard maps** individually to exact Python `3★`.
 
 ### Transfer & Fine-Tuning Results (from `v3_d2b_lowcplx_tiny45.best.pt`)
 
@@ -77,6 +102,7 @@ uv run stonefish build-accel
 # 3. Inspect runtime, list synced stages, or benchmark
 uv run stonefish info
 uv run stonefish list-stages --type MAIN --limit 20
+uv run stonefish list-stages --difficulty hard --limit 20
 uv run stonefish bench --stage 2-7 --preset tiny --ffn-type swiglu --max-rarity 4 --threads 1
 
 # 4. Train <=4★ interactive policy with clean ReST-EM 3★ distillation (recommended)
@@ -109,12 +135,16 @@ uv run stonefish train \
   --max-rarity 4 --auto-only --rest-rounds 3 --updates 0 --lr 4.5e-4 \
   --threads 1 --name v3_auto_only
 
-# 7. Evaluate on unseen maps with optional K-rollout search, custom roster & Python replay
+# 7. Evaluate on unseen Easy or Hard maps with hybrid-v3 rollback search & Python replay
 uv run stonefish eval checkpoints/v3_d2b_lowcplx_tiny45.best.pt \
   --stages real:lowstar-val --max-rarity 4 --search-k 8 \
   --pool-seeds 101,202,303,404,505 --baselines --verify-python --show-maps
 
-# 8. Run full test suite (25 tests)
+uv run stonefish eval checkpoints/v3_j3a_ppo_sil_polish.best.pt \
+  --stages real:hard-val --max-rarity 6 --search-k 32 --search-mode hybrid \
+  --verify-python --show-maps
+
+# 8. Run full test suite (30 tests)
 uv run pytest -v
 ```
 

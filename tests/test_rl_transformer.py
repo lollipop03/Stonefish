@@ -775,3 +775,40 @@ def test_snapshot_restore_all_search_modes_and_medium_large_presets(lowstar_cata
             assert len(ev.outcomes) == 1 and np.isfinite(ev.mean_reward), f"mode={mode} failed"
     finally:
         env.close()
+
+
+def test_v32_regressions_split_enemy_cached_event_and_diverse_near_miss() -> None:
+    """Regression checks for split-enemy Python replay, cached duplicate codes (`SV-5`), and `hybrid-v3`."""
+    from types import SimpleNamespace
+    from src.battle_sim import simulate_stage_battle
+    from src.rl_train import _record_diverse_near_miss
+    from src.stage import StageRepository
+
+    # 1) Diverse near-miss buffer keeps distinct 2-step openings ranked by (stars, -(lk+dth), kill_frac, rew)
+    store: dict[int, list] = {}
+    o_bad = SimpleNamespace(stars=0, leaked_count=3, ally_deaths=0, enemies_killed=10, total_enemies=20, reward=-2.0)
+    o_better_same = SimpleNamespace(stars=1, leaked_count=1, ally_deaths=0, enemies_killed=19, total_enemies=20, reward=1.5)
+    o_2star = SimpleNamespace(stars=2, leaked_count=0, ally_deaths=1, enemies_killed=20, total_enemies=20, reward=2.4)
+    o_third = SimpleNamespace(stars=1, leaked_count=2, ally_deaths=0, enemies_killed=18, total_enemies=20, reward=0.5)
+    _record_diverse_near_miss(store, 0, o_bad, [(0, 1, 0), (1, 2, 1)], max_roots=2)  # type: ignore[arg-type]
+    _record_diverse_near_miss(store, 0, o_better_same, [(0, 1, 0), (1, 2, 1), (2, 3, 0)], max_roots=2)  # type: ignore[arg-type]
+    assert len(store[0]) == 1 and store[0][0][0][0] == 1
+    _record_diverse_near_miss(store, 0, o_2star, [(3, 0, 2), (4, 1, 0)], max_roots=2)  # type: ignore[arg-type]
+    _record_diverse_near_miss(store, 0, o_third, [(5, 0, 0), (6, 1, 0)], max_roots=2)  # type: ignore[arg-type]
+    assert len(store[0]) == 2
+    assert store[0][0][0][0] == 2 and store[0][1][0][0] == 1
+
+    # 2) StageRepository prefers locally cached level JSON on duplicate event codes (e.g. SV-5 -> act18d3_05)
+    repo = StageRepository()
+    cached_sv5 = repo.data_dir / "kr" / "gamedata" / "levels" / "activities" / "act18d3" / "level_act18d3_05.json"
+    if cached_sv5.is_file():
+        meta = repo.resolve_stage_meta("SV-5")
+        assert meta["stageId"] == "act18d3_05"
+
+    # 3) Python battle_sim split/summon enemies must not raise IndexError (`scheduled_count` vs `total_enemies`)
+    cached_10_8 = repo.data_dir / "kr" / "gamedata" / "levels" / "obt" / "main" / "level_main_10-07.json"
+    if cached_10_8.is_file():
+        prof = repo.load_stage("10-8")
+        lvl = repo.load_level_json_for_stage("10-8")
+        res = simulate_stage_battle(prof, [], level_json=lvl, dt=0.5)
+        assert res.total_enemies >= prof.enemies.total_enemies and res.leaked_count >= 1

@@ -1509,7 +1509,8 @@ def simulate_stage_battle(
     if roster is None and stage.is_predefined and stage.predefined_units:
         roster = build_predefined_roster(stage)
 
-    total_enemies = len(schedule.spawns)
+    scheduled_count = len(schedule.spawns)
+    total_enemies = scheduled_count
     max_lp = max(1, int(stage.max_life_point))
     life_points = max_lp
     dp = float(stage.initial_cost)
@@ -1691,7 +1692,7 @@ def simulate_stage_battle(
             # Healer with no active or future allies inside its range
             return a.is_pure_heal and (cur_t - a.deployed_at_sec >= 5.0)
         # 1) Check any unspawned enemies whose route intersects `cov`
-        for si in range(next_spawn_idx, total_enemies):
+        for si in range(next_spawn_idx, scheduled_count):
             sp_rem = schedule.spawns[si]
             rc_set = route_cells_set.get(sp_rem.route_index)
             if rc_set and not rc_set.isdisjoint(cov):
@@ -1741,7 +1742,7 @@ def simulate_stage_battle(
                 if (int(round(stp.row)), int(round(stp.col))) in cov:
                     return True
         # Also check imminent unspawned high-threat enemies
-        for si in range(next_spawn_idx, total_enemies):
+        for si in range(next_spawn_idx, scheduled_count):
             sp_rem = schedule.spawns[si]
             if sp_rem.spawn_time > cur_t + horizon_sec:
                 break
@@ -2017,7 +2018,7 @@ def simulate_stage_battle(
                     u.cooldown_left = 0.0
 
         # 2) Spawn scheduled enemies
-        while next_spawn_idx < total_enemies and schedule.spawns[next_spawn_idx].spawn_time <= t + 1e-6:
+        while next_spawn_idx < scheduled_count and schedule.spawns[next_spawn_idx].spawn_time <= t + 1e-6:
             sp_ev = schedule.spawns[next_spawn_idx]
             next_spawn_idx += 1
             rt = schedule.routes.get(sp_ev.route_index)
@@ -2597,13 +2598,13 @@ def simulate_stage_battle(
                                     for e in in_sk_targets
                                 )
                                 if timing == "save_high_threat":
-                                    should_cast = high_in or urgent_in or multi_in or danger_in or (next_spawn_idx >= total_enemies and len(live_enemies) <= len(in_sk_targets))
+                                    should_cast = high_in or urgent_in or multi_in or danger_in or (next_spawn_idx >= scheduled_count and len(live_enemies) <= len(in_sk_targets))
                                 elif timing == "save_emergency":
                                     ally_low = any(
                                         (not al.is_trap) and (al.hint.row, al.hint.col) in a.skill_cells and al.hp < al.max_hp * 0.55
                                         for al in deployed_allies
                                     )
-                                    should_cast = high_in or urgent_in or ally_low or (next_spawn_idx >= total_enemies and len(live_enemies) <= len(in_sk_targets))
+                                    should_cast = high_in or urgent_in or ally_low or (next_spawn_idx >= scheduled_count and len(live_enemies) <= len(in_sk_targets))
                                 else:  # auto: fire on high threat / danger zone / urgent / multi, OR when no bigger threat approaches soon!
                                     should_cast = (
                                         high_in
@@ -3265,7 +3266,7 @@ def simulate_stage_battle(
             next_snap_t += snapshot_interval
 
         # Stop early once all enemies have spawned and been resolved
-        if next_spawn_idx >= total_enemies and all(not e.alive for e in enemies):
+        if next_spawn_idx >= scheduled_count and all(not e.alive for e in enemies):
             break
 
     _record_frame(t)

@@ -1734,8 +1734,30 @@ class StageRepository:
             and not str(v.get("stageId") or "").endswith("#f#")
         ]
         if exact_code:
-            # Prefer main/hard/act stages over temporary duplicates
-            exact_code.sort(key=lambda v: (0 if str(v.get("stageId", "")).startswith(("main_", "hard_")) else 1, str(v.get("stageId", ""))))
+            # Prefer main/hard stages, then entries whose level JSON is cached locally (avoids dead
+            # duplicate event codes like `SV-5` resolving to uncached `act10d5_05` over `act18d3_05`).
+            try:
+                _srv = str(_load_lock_cached(self.lock_file).get("server", "kr"))
+            except Exception:
+                _srv = "kr"
+            _gd_dir = self.data_dir / _srv / "gamedata"
+
+            def _is_cached(v: dict[str, Any]) -> int:
+                lid = str(v.get("levelId") or "")
+                if not lid:
+                    return 1
+                for rel in self._level_rel_candidates(lid):
+                    if (_gd_dir / rel).is_file() or (self.data_dir / rel).is_file():
+                        return 0
+                return 1
+
+            exact_code.sort(
+                key=lambda v: (
+                    0 if str(v.get("stageId", "")).startswith(("main_", "hard_")) else 1,
+                    _is_cached(v),
+                    str(v.get("stageId", "")),
+                )
+            )
             return exact_code[0]
 
         exact_name = [
