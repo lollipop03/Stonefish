@@ -28,6 +28,10 @@ class RosterEntry(BaseModel):
     level: int = Field(default=90, ge=1, le=90)
     favor_percent: int = Field(default=100, ge=0, le=100)
     skill_level: int | None = Field(default=None, ge=1, le=10)
+    potential_rank: int = Field(default=0, ge=0, le=5)
+    equip_id: str = Field(default="")
+    equip_level: int = Field(default=0, ge=0, le=3)
+    skill_slot_override: int | None = Field(default=None, ge=0, le=3)
 
 
 class UserRoster(BaseModel):
@@ -83,6 +87,10 @@ class EffectiveOperatorSpec:
     accessibility_cost: float = 0.0  # Optional acquisition/raising difficulty metric (uses rarity)
     favor_percent: int = 100
     skill_level: int | None = None
+    potential_rank: int = 0
+    equip_id: str = ""
+    equip_level: int = 0
+    skill_slot_override: int | None = None
 
 
 def compute_operator_spec_cost(op: OperatorStats, phase: int, level: int) -> float:
@@ -155,6 +163,10 @@ def resolve_operator_spec(op: OperatorStats, roster: UserRoster | None = None) -
     entry = r.entries.get(op.char_id)
     favor_pct = int(entry.favor_percent) if entry is not None else 100
     sk_lvl = entry.skill_level if entry is not None else None
+    pot_rank = int(entry.potential_rank) if entry is not None else 0
+    eq_id = str(entry.equip_id) if entry is not None else ""
+    eq_lv = int(entry.equip_level) if entry is not None else 0
+    sk_override = entry.skill_slot_override if entry is not None else None
 
     atk_s = hp_s = def_s = 1.0
     if op.phases and (phase != op.max_phase or level != op.max_level or favor_pct != 100):
@@ -180,6 +192,10 @@ def resolve_operator_spec(op: OperatorStats, roster: UserRoster | None = None) -
         accessibility_cost=acc_cost,
         favor_percent=favor_pct,
         skill_level=sk_lvl,
+        potential_rank=pot_rank,
+        equip_id=eq_id,
+        equip_level=eq_lv,
+        skill_slot_override=sk_override,
     )
 
 

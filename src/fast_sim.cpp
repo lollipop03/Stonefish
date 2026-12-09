@@ -395,7 +395,7 @@ struct SimSession {
             float refund = std::floor(s.last_paid_cost * std::clamp(as.retreat_refund_ratio, 0.0f, 1.0f));
             dp = std::min(cfg.max_dp, dp + refund);
             retreat_count++;
-        } else {
+        } else if (as.uses_deploy_limit >= 0) {
             ally_deaths++;
             min_hp_ratio = 0.0f;
         }
@@ -406,7 +406,7 @@ struct SimSession {
         }
         add_slot_coverage(u, -1);
 
-        if (as.uses_deploy_limit != 0) {
+        if (as.uses_deploy_limit > 0) {
             active_deploy_used = std::max(0, active_deploy_used - 1);
         }
         s.state = 2;  // COOLDOWN
@@ -602,8 +602,9 @@ struct SimSession {
         if (d <= 0.0f) return 0;
         s.hp -= d;
         s.recent_dmg += d;
+        const bool is_helper = (as.uses_deploy_limit < 0);
         float ratio = std::max(0.0f, s.hp / std::max(1.0f, as.max_hp));
-        if (ratio < min_hp_ratio) min_hp_ratio = ratio;
+        if (!is_helper && ratio < min_hp_ratio) min_hp_ratio = ratio;
 
         int32_t ev = 0;
         if (!is_hazard && as.sp_mode == 2 && s.skill_left <= 0.0f && !s.inf_active && !s.power_strike_ready && as.sp_cost > 0.0f) {
@@ -612,8 +613,8 @@ struct SimSession {
         if (s.hp <= 0.0f) {
             bool dummy = false;
             remove_slot_from_field(u, false, dummy);
-            ev |= EV_ALLY_DEATH;
-        } else if (ratio < 0.38f && !s.low_hp_notified) {
+            if (!is_helper) ev |= EV_ALLY_DEATH;
+        } else if (!is_helper && ratio < 0.38f && !s.low_hp_notified) {
             s.low_hp_notified = true;
             ev |= EV_LOW_HP;
         }
@@ -636,11 +637,13 @@ struct SimSession {
                 if (s.cooldown_left <= 0.0f) {
                     s.state = 0;
                     float nc = next_deploy_cost(specs[u], s.deploy_count);
-                    bool slot_ok = (specs[u].uses_deploy_limit == 0) || (active_deploy_used < char_limit);
-                    if (slot_ok && dp + 1e-4f >= nc) {
-                        ev |= EV_REDEPLOY_READY;
+                    if (specs[u].uses_deploy_limit >= 0) {
+                        bool slot_ok = (specs[u].uses_deploy_limit == 0) || (active_deploy_used < char_limit);
+                        if (slot_ok && dp + 1e-4f >= nc) {
+                            ev |= EV_REDEPLOY_READY;
+                        }
+                        was_affordable[u] = (dp + 1e-4f >= nc) ? 1 : 0;
                     }
-                    was_affordable[u] = (dp + 1e-4f >= nc) ? 1 : 0;
                 }
             } else if (s.state == 1) {
                 s.time_on_field += dt;
@@ -651,7 +654,7 @@ struct SimSession {
             } else {
                 float nc = next_deploy_cost(specs[u], s.deploy_count);
                 uint8_t aff = (dp + 1e-4f >= nc) ? 1 : 0;
-                if (aff && !was_affordable[u]) {
+                if (aff && !was_affordable[u] && specs[u].uses_deploy_limit >= 0) {
                     bool slot_ok = (specs[u].uses_deploy_limit == 0) || (active_deploy_used < char_limit);
                     if (slot_ok) ev |= EV_DP_UNLOCK;
                 }
@@ -710,6 +713,12 @@ struct SimSession {
             }
             if (sp.hp_regen > 0.0f && e.hp < e.max_hp) {
                 e.hp = std::min(e.max_hp, e.hp + sp.hp_regen * dt);
+            } else if (sp.hp_regen < 0.0f) {
+                deal_enemy_dmg(e, -sp.hp_regen * dt, -1);
+                if (!e.alive || e.revive_invuln > 0.0f) {
+                    if (e.alive) alive_enemies++;
+                    continue;
+                }
             }
 
             if (e.blocked_by < 0 && !sp.is_aerial && e.block_cost > 0) {
@@ -1222,7 +1231,7 @@ SimSession* rt_create(
     if (ss->total_enemy_hp <= 0.0f) ss->total_enemy_hp = 1.0f;
 
     ss->last_spawn_t = ss->spawns.empty() ? 0.0f : ss->spawns.back().spawn_time;
-    float default_max_t = std::min(480.0f, std::max(120.0f, ss->last_spawn_t + 200.0f));
+    float default_max_t = std::min(780.0f, std::max(120.0f, ss->last_spawn_t + 200.0f));
     ss->max_t = std::max(cfg->max_time, default_max_t);
 
     const size_t gs = static_cast<size_t>(ss->grid_size);
@@ -1267,18 +1276,21 @@ int32_t rt_deploy(
     if (s.state != 0) return 0;
     int32_t cell = row * ss->cols + col;
     if (ss->occ_grid[cell] >= 0) return 0;
-    if (as.uses_deploy_limit != 0 && ss->active_deploy_used >= ss->char_limit) return 0;
-    float cost = next_deploy_cost(as, s.deploy_count);
-    if (ss->dp + 1e-4f < cost) return 0;
+    const bool is_helper = (as.uses_deploy_limit < 0);
+    if (as.uses_deploy_limit > 0 && ss->active_deploy_used >= ss->char_limit) return 0;
+    float cost = is_helper ? 0.0f : next_deploy_cost(as, s.deploy_count);
+    if (!is_helper && ss->dp + 1e-4f < cost) return 0;
 
-    ss->dp = std::max(0.0f, ss->dp - cost);
-    ss->total_dp_spent += cost;
-    if (s.deploy_count > 0) ss->redeploy_count++;
-    if (!s.ever_deployed) {
-        s.ever_deployed = true;
-        ss->unique_deployed++;
+    if (!is_helper) {
+        ss->dp = std::max(0.0f, ss->dp - cost);
+        ss->total_dp_spent += cost;
+        if (s.deploy_count > 0) ss->redeploy_count++;
+        if (!s.ever_deployed) {
+            s.ever_deployed = true;
+            ss->unique_deployed++;
+        }
+        ss->total_deploys++;
     }
-    ss->total_deploys++;
     s.deploy_count++;
     s.last_paid_cost = cost;
     s.state = 1;
@@ -1326,7 +1338,7 @@ int32_t rt_deploy(
 
     ss->occ_grid[cell] = u;
     ss->add_slot_coverage(u, +1);
-    if (as.uses_deploy_limit != 0) ss->active_deploy_used++;
+    if (as.uses_deploy_limit > 0) ss->active_deploy_used++;
     if (as.reveals_stealth != 0) ss->any_reveal_ally = true;
 
     // Refresh affordability flags after spending DP
@@ -1407,6 +1419,7 @@ void rt_advance(
                 for (int32_t u = 0; u < ss->num_pool; ++u) {
                     const PoolSlotState& s = ss->slots[u];
                     const CAllySpec& as = ss->specs[u];
+                    if (as.uses_deploy_limit < 0) continue;
                     if (s.state == 0) {
                         bool slot_ok = (as.uses_deploy_limit == 0) || (ss->active_deploy_used < ss->char_limit);
                         if (slot_ok && ss->dp + 1e-4f >= next_deploy_cost(as, s.deploy_count)) {
@@ -1860,7 +1873,7 @@ void simulate_battle(
         bool deployed_any = false;
         while (next_dep < num_allies) {
             const CAllySpec& a = allies[next_dep];
-            bool slot_ok = (a.uses_deploy_limit == 0) || (ss->active_deploy_used < ss->char_limit);
+            bool slot_ok = (a.uses_deploy_limit <= 0) || (ss->active_deploy_used < ss->char_limit);
             if (!slot_ok || ss->dp + 1e-4f < a.cost) break;
             const int32_t* bp = (a.base_range_offset >= 0 && a.base_range_offset + a.base_range_len <= num_range_cells)
                                     ? (range_cells + a.base_range_offset)

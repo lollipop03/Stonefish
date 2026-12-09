@@ -886,3 +886,94 @@ class LoadoutSimilarityEngine:
             group_similarities=group_sims,
             feature_diffs_by_group=diffs_by_group,
         )
+
+
+_STORY_OP_CACHE: dict[str, OperatorStats | None] = {}
+_STORY_LOADOUT_CACHE: dict[tuple[str, int], OperatorLoadout | None] = {}
+_STORY_TABLES_CACHE: dict[str, dict] | None = None
+
+
+def resolve_story_operator_loadout(
+    char_id: str,
+    skill_slot: int = 1,
+) -> OperatorLoadout | None:
+    """On-demand loader for non-obtainable story-only operators (e.g. 16-18 Sharp/Pith/Touch/Stormeye).
+
+    Parses the unit directly from local `character_table.json` without polluting the
+    playable operator index, and caches both the parsed `OperatorStats` and `OperatorLoadout`.
+    """
+    key = (str(char_id), int(skill_slot))
+    if key in _STORY_LOADOUT_CACHE:
+        return _STORY_LOADOUT_CACHE[key]
+
+    op = _STORY_OP_CACHE.get(char_id)
+    if char_id not in _STORY_OP_CACHE:
+        global _STORY_TABLES_CACHE
+        if _STORY_TABLES_CACHE is None:
+            import json as _json
+            from src.config import DATA_DIR, LOCK_FILE
+            from src.sync import load_lock
+
+            try:
+                server = load_lock(LOCK_FILE).get("server", "kr")
+            except Exception:
+                server = "kr"
+            excel_dir = DATA_DIR / server / "gamedata" / "excel"
+            tables: dict[str, dict] = {}
+            for name in (
+                "character_table.json",
+                "range_table.json",
+                "skill_table.json",
+                "uniequip_table.json",
+                "battle_equip_table.json",
+            ):
+                p = excel_dir / name
+                if p.exists():
+                    try:
+                        tables[name] = _json.loads(p.read_text(encoding="utf-8"))
+                    except Exception:
+                        tables[name] = {}
+                else:
+                    tables[name] = {}
+            _STORY_TABLES_CACHE = tables
+
+        char_table = _STORY_TABLES_CACHE.get("character_table.json") or {}
+        raw_char = char_table.get(char_id)
+        if (
+            isinstance(raw_char, dict)
+            and raw_char.get("profession") not in {"TOKEN", "TRAP", None}
+            and raw_char.get("phases")
+        ):
+            from src.parser import parse_single_operator
+
+            try:
+                op = parse_single_operator(
+                    char_id,
+                    raw_char,
+                    range_table=_STORY_TABLES_CACHE.get("range_table.json"),
+                    skill_table=_STORY_TABLES_CACHE.get("skill_table.json"),
+                    uniequip_table=_STORY_TABLES_CACHE.get("uniequip_table.json"),
+                    battle_equip_table=_STORY_TABLES_CACHE.get("battle_equip_table.json"),
+                    character_table=char_table,
+                )
+            except Exception:
+                op = None
+        else:
+            op = None
+        _STORY_OP_CACHE[char_id] = op
+
+    if op is None:
+        _STORY_LOADOUT_CACHE[key] = None
+        return None
+
+    chosen_skill: SkillSummary | None = None
+    if skill_slot > 0 and op.skills:
+        for s in op.skills:
+            if s.slot == skill_slot:
+                chosen_skill = s
+                break
+        if chosen_skill is None:
+            chosen_skill = op.skills[0]
+    lo = build_loadout_record(op, chosen_skill)
+    _STORY_LOADOUT_CACHE[key] = lo
+    return lo

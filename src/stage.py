@@ -20,6 +20,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.config import DATA_DIR, LOCK_FILE, MAP_CACHE_DIR, MAP_IMAGE_BASE_URL
 from src.parser import clean_rich_text
+try:
+    from src.roguelike import (
+        RoguelikeDifficultyMod,
+        RoguelikeStageInfo,
+        RoguelikeTable,
+        apply_roguelike_scaling_to_profile,
+    )
+except ImportError:  # Slim RL-only checkout excludes roguelike UI/table module
+    RoguelikeDifficultyMod = Any  # type: ignore[misc,assignment]
+    RoguelikeStageInfo = Any  # type: ignore[misc,assignment]
+    RoguelikeTable = None  # type: ignore[misc,assignment]
+    apply_roguelike_scaling_to_profile = None  # type: ignore[assignment]
 from src.sync import load_lock
 
 REQUEST_TIMEOUT = 45
@@ -188,6 +200,10 @@ class StageEnemyEntry(BaseModel):
     sleep_immune: bool = False
     frozen_immune: bool = False
     levitate_immune: bool = False
+    feared_immune: bool = False
+    disarmed_immune: bool = False
+    palsy_immune: bool = False
+    ep_resistance: float = Field(default=0.0, ge=0.0, le=100.0)
     is_stealth: bool = False
     deals_arts: bool = False
     deals_true_damage: bool = False
@@ -205,7 +221,7 @@ class StageEnemyEntry(BaseModel):
     aoe_skill_cooldown: float = Field(default=0.0, ge=0.0)
     # Extended authentic Arknights enemy traits & skills
     taunt_level: int = Field(default=0)
-    hp_recovery_per_sec: float = Field(default=0.0, ge=0.0)
+    hp_recovery_per_sec: float = Field(default=0.0)
     phys_hitrate: float = Field(default=1.0, ge=0.1, le=1.0)
     arts_hitrate: float = Field(default=1.0, ge=0.1, le=1.0)
     block_cost: int = Field(default=1, ge=0, le=5)  # 0 = unblockable (Wraith), 2/3 = heavy multi-block
@@ -224,6 +240,58 @@ class StageEnemyEntry(BaseModel):
     refraction_res: float = Field(default=0.0, ge=0.0)
     damage_reduction: float = Field(default=0.0, ge=0.0, le=0.85)
     death_spawn_count: int = Field(default=0, ge=0, le=4)
+    # Full data-driven enemy attributes, stances, elemental/cold/heal/bind/summon skills
+    attack_speed: float = Field(default=100.0, gt=0.0)
+    not_count_in_total: bool = False
+    elemental_type: str = ""  # "" | "NERVOUS" | "CORROSION" | "BURN" | "NECROSIS"
+    ep_damage_ratio: float = Field(default=0.0, ge=0.0)
+    cold_duration: float = Field(default=0.0, ge=0.0)
+    freeze_on_death_sec: float = Field(default=0.0, ge=0.0)
+    skill_aspd_debuff: float = Field(default=0.0, le=0.0)
+    skill_aspd_debuff_dur: float = Field(default=0.0, ge=0.0)
+    frozen_target_atk_mult: float = Field(default=1.0, ge=1.0)
+    is_enemy_healer: bool = False
+    heal_scale: float = Field(default=1.0, ge=0.0)
+    heal_radius: float = Field(default=0.0, ge=0.0)
+    heal_targets: int = Field(default=1, ge=1, le=6)
+    heal_cooldown: float = Field(default=0.0, ge=0.0)
+    def_down_flat: float = Field(default=0.0, ge=0.0)
+    def_ignore_pct: float = Field(default=0.0, ge=0.0, le=1.0)
+    res_ignore_flat: float = Field(default=0.0, ge=0.0, le=100.0)
+    hit_count: int = Field(default=1, ge=1, le=6)
+    aoe_skill_init_cd: float = Field(default=0.0, ge=0.0)
+    power_skill_atk_scale: float = Field(default=0.0, ge=0.0)
+    power_skill_cooldown: float = Field(default=0.0, ge=0.0)
+    power_skill_init_cd: float = Field(default=0.0, ge=0.0)
+    power_skill_range: float = Field(default=0.0, ge=0.0)
+    power_skill_is_arts: bool = False
+    dot_skill_dps: float = Field(default=0.0, ge=0.0)
+    dot_skill_duration: float = Field(default=0.0, ge=0.0)
+    dot_skill_cooldown: float = Field(default=0.0, ge=0.0)
+    dot_skill_init_cd: float = Field(default=0.0, ge=0.0)
+    dot_skill_burst_dmg: float = Field(default=0.0, ge=0.0)
+    phase1_atk_bonus: float = Field(default=0.0, ge=0.0)
+    phase1_def_bonus: float = Field(default=0.0, ge=0.0)
+    phase1_res_bonus: float = Field(default=0.0, ge=0.0)
+    halfhp_def_bonus: float = Field(default=0.0, ge=0.0)
+    halfhp_res_bonus: float = Field(default=0.0, ge=0.0)
+    phase2_hp_ratio: float = Field(default=1.0, gt=0.0, le=2.5)
+    phase2_def_bonus: float = Field(default=0.0)
+    phase2_res_bonus: float = Field(default=0.0)
+    phase2_aspd_bonus: float = Field(default=0.0)
+    phase2_move_speed_bonus: float = Field(default=0.0)
+    bind_duration: float = Field(default=0.0, ge=0.0)
+    bind_cooldown: float = Field(default=0.0, ge=0.0)
+    bind_dps_scale: float = Field(default=0.0, ge=0.0)
+    bind_range: float = Field(default=0.0, ge=0.0)
+    enemy_shield_stacks: int = Field(default=0, ge=0, le=25)
+    enemy_shield_cooldown: float = Field(default=0.0, ge=0.0)
+    reflect_damage_scale: float = Field(default=0.0, ge=0.0, le=2.0)
+    death_spawn_enemy_id: str = ""
+    summon_enemy_id: str = ""
+    summon_count: int = Field(default=0, ge=0, le=6)
+    summon_cooldown: float = Field(default=0.0, ge=0.0)
+    summon_init_cd: float = Field(default=0.0, ge=0.0)
     abilities: list[EnemyAbilityItem] = Field(default_factory=list)
     gimmick_tags: list[str] = Field(default_factory=list)
 
@@ -259,6 +327,7 @@ class StageEnemySummary(BaseModel):
     peak_spawn_rate: float = Field(default=0.0, ge=0.0)  # enemies / sec in densest burst
     early_rush_count: int = Field(default=0, ge=0)  # enemies spawning within first 25s
     entries: list[StageEnemyEntry] = Field(default_factory=list)
+    spawn_pool: dict[str, StageEnemyEntry] = Field(default_factory=dict)
 
 
 class StageTileCell(BaseModel):
@@ -272,6 +341,7 @@ class StageTileCell(BaseModel):
     buildable_type: str = "NONE"  # MELEE | RANGED | ALL | NONE
     height_type: str = "LOWLAND"  # LOWLAND | HIGHLAND
     passable_mask: str = "ALL"  # ALL | FLY_ONLY | NONE
+    blackboard: dict[str, float] = Field(default_factory=dict)
 
 
 class StageRoutePreview(BaseModel):
@@ -297,8 +367,25 @@ class StageListEntry(BaseModel):
     level_id: str = ""
 
 
+class StagePredefinedDevice(BaseModel):
+    """One battlefield gimmick/device from `predefines.tokenInsts` or `tokenCards` (Altar, Ballista, Mine, Crate, Gramophone, etc.)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    alias: str = ""
+    level: int = Field(default=1, ge=1)
+    row: int = Field(default=-1, ge=-1)
+    col: int = Field(default=-1, ge=-1)
+    direction: int = Field(default=0, ge=0, le=3)
+    hidden: bool = False
+    is_card: bool = False
+    initial_cnt: int = Field(default=0, ge=0)
+    blackboard: dict[str, float] = Field(default_factory=dict)
+
+
 class StageMapLayout(BaseModel):
-    """Lightweight tile-grid & route layout parsed solely from `level_*.json`."""
+    """Lightweight tile-grid, route & gimmick-device layout parsed solely from `level_*.json`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -315,6 +402,7 @@ class StageMapLayout(BaseModel):
     buff_tiles: int = Field(default=0, ge=0)
     tile_grid: list[list[StageTileCell]] = Field(default_factory=list)
     routes_preview: list[StageRoutePreview] = Field(default_factory=list)
+    devices: list[StagePredefinedDevice] = Field(default_factory=list)
 
 
 class StagePredefinedUnit(BaseModel):
@@ -329,6 +417,8 @@ class StagePredefinedUnit(BaseModel):
     main_skill_lvl: int = Field(default=1, ge=1, le=10)
     potential_rank: int = Field(default=0, ge=0, le=5)
     favor_percent: int = Field(default=0, ge=0, le=100)
+    equip_id: str = Field(default="")
+    equip_level: int = Field(default=0, ge=0, le=3)
     pre_deployed: bool = False  # True when from `characterInsts` (starts on map at t=0)
     row: int = Field(default=-1, ge=-1)  # top-down display row (if pre_deployed)
     col: int = Field(default=-1, ge=-1)
@@ -357,6 +447,7 @@ class StageProfile(BaseModel):
     is_hard_predefined: bool = False
     is_skill_selectable_predefined: bool = False
     predefined_units: list[StagePredefinedUnit] = Field(default_factory=list)
+    predefined_devices: list[StagePredefinedDevice] = Field(default_factory=list)
     tiles: StageTileSummary
     enemies: StageEnemySummary
     tile_grid: list[list[StageTileCell]] = Field(default_factory=list)
@@ -378,6 +469,7 @@ class StageProfile(BaseModel):
             buff_tiles=self.tiles.buff_tiles,
             tile_grid=self.tile_grid,
             routes_preview=self.routes_preview,
+            devices=self.predefined_devices,
         )
 
     def to_feature_vector(self) -> np.ndarray:
@@ -524,16 +616,47 @@ def _tile_step_penalty(cell: StageTileCell) -> float:
     return 0.0
 
 
+def extract_predefined_roadblock_cells(
+    level_json: dict[str, Any] | None,
+    rows: int,
+    cols: int,
+) -> frozenset[tuple[int, int]]:
+    """Return top-down `(row, col)` cells occupied by non-hidden predefined roadblock tokens."""
+    if not level_json or rows <= 0 or cols <= 0:
+        return frozenset()
+    pre = level_json.get("predefines")
+    if not isinstance(pre, dict):
+        return frozenset()
+    out: set[tuple[int, int]] = set()
+    for item in pre.get("tokenInsts") or ():
+        if not isinstance(item, dict) or bool(item.get("hidden", False)):
+            continue
+        inst = item.get("inst") or {}
+        ck = str(inst.get("characterKey") or "").lower()
+        if "roadblock" not in ck:
+            continue
+        pos = item.get("position")
+        if isinstance(pos, dict) and "row" in pos and "col" in pos:
+            r_top = (rows - 1) - int(pos["row"])
+            c_top = int(pos["col"])
+            if 0 <= r_top < rows and 0 <= c_top < cols:
+                out.add((r_top, c_top))
+    return frozenset(out)
+
+
 def _find_ground_path(
     tile_grid: list[list[StageTileCell]],
     start_xy: tuple[int, int],
     goal_xy: tuple[int, int],
     *,
     allow_diagonal: bool = True,
+    blocked_cells: frozenset[tuple[int, int]] | set[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
-    """Compute Arknights-faithful shortest walkable path `(col, row)` avoiding highlands & holes.
+    """Compute Arknights-faithful shortest walkable path `(col, row)` avoiding highlands, holes & roadblocks.
 
     - Strictly forbids crossing `HIGHLAND` / `tile_wall` / `tile_forbidden` (`passable_mask != "ALL"`).
+    - Treats optional `blocked_cells` (top-down `(row, col)`, e.g. `trap_020_roadblock`) as impassable,
+      falling back cleanly to the unobstructed grid if every lane between start and goal is sealed.
     - Assigns +1000 penalty to `tile_hole` so ground enemies route around pits unless forced.
     - Diagonal moves (`sqrt(2)`) are allowed ONLY when BOTH adjacent orthogonal tiles are walkable
       and neither is a `tile_hole` (prevents corner-clipping through highland walls!).
@@ -551,6 +674,10 @@ def _find_ground_path(
     walkable = [
         [_is_ground_walkable(tile_grid[r][c]) for c in range(cols)] for r in range(rows)
     ]
+    if blocked_cells:
+        for br, bc in blocked_cells:
+            if 0 <= br < rows and 0 <= bc < cols:
+                walkable[br][bc] = False
     is_hole = [
         [tile_grid[r][c].tile_key == "tile_hole" for c in range(cols)] for r in range(rows)
     ]
@@ -604,6 +731,8 @@ def _find_ground_path(
                     heapq.heappush(pq, (nd, nr, nc, d_idx))
 
     if (gr, gc) not in parent:
+        if blocked_cells:
+            return _find_ground_path(tile_grid, start_xy, goal_xy, allow_diagonal=allow_diagonal)
         return [start_xy, goal_xy]
 
     rev: list[tuple[int, int]] = [(gc, gr)]
@@ -741,6 +870,13 @@ def _extract_tiles_and_routes(
             for c_idx, t_idx in enumerate(row_vals):
                 if isinstance(t_idx, int) and 0 <= t_idx < len(tiles_raw):
                     t_obj = tiles_raw[t_idx]
+                    t_bb: dict[str, float] = {}
+                    for b_it in t_obj.get("blackboard") or []:
+                        if isinstance(b_it, dict) and b_it.get("key") is not None and b_it.get("value") is not None:
+                            try:
+                                t_bb[str(b_it["key"])] = float(b_it["value"])
+                            except (TypeError, ValueError):
+                                pass
                     row_cells.append(
                         StageTileCell(
                             row=r_idx,
@@ -749,12 +885,16 @@ def _extract_tiles_and_routes(
                             buildable_type=str(t_obj.get("buildableType") or "NONE"),
                             height_type=str(t_obj.get("heightType") or "LOWLAND"),
                             passable_mask=str(t_obj.get("passableMask") or "ALL"),
+                            blackboard=t_bb,
                         )
                     )
                 else:
                     row_cells.append(StageTileCell(row=r_idx, col=c_idx))
             tile_grid.append(row_cells)
 
+    roadblock_cells = extract_predefined_roadblock_cells(
+        level_json, len(tile_grid), len(tile_grid[0]) if tile_grid else 0
+    )
     routes = level_json.get("routes") or []
     fly_routes = 0
     routes_preview: list[StageRoutePreview] = []
@@ -774,7 +914,9 @@ def _extract_tiles_and_routes(
             mkey = (a, b, allow_diag)
             sub = path_memo.get(mkey)
             if sub is None:
-                sub = _find_ground_path(tile_grid, a, b, allow_diagonal=allow_diag)
+                sub = _find_ground_path(
+                    tile_grid, a, b, allow_diagonal=allow_diag, blocked_cells=roadblock_cells or None
+                )
                 path_memo[mkey] = sub
             expanded.extend(sub[1:])
         return _compress_collinear_points(expanded)
@@ -849,12 +991,66 @@ def _extract_tiles_and_routes(
     return tile_summary, tile_grid, routes_preview, len(routes), fly_routes
 
 
+def _extract_predefined_devices(level_json: dict[str, Any], rows: int) -> list[StagePredefinedDevice]:
+    """Parse battlefield gimmick devices (`predefines.tokenInsts` & `tokenCards`) from `level_*.json`."""
+    pre_raw = level_json.get("predefines") or {}
+    if not isinstance(pre_raw, dict):
+        return []
+    dir_map_d = {"RIGHT": 0, "DOWN": 1, "LEFT": 2, "UP": 3}
+    out: list[StagePredefinedDevice] = []
+
+    def _parse_dev_list(raw_devs: Any, *, is_card: bool) -> None:
+        if not isinstance(raw_devs, list):
+            return
+        for item in raw_devs:
+            if not isinstance(item, dict):
+                continue
+            inst = item.get("inst") or {}
+            did = str(inst.get("characterKey") or "")
+            if not did:
+                continue
+            r_d, c_d, d_d = -1, -1, 0
+            if not is_card:
+                pos = item.get("position") or {}
+                if isinstance(pos, dict) and "row" in pos and "col" in pos:
+                    u_r = int(pos["row"])
+                    c_d = int(pos["col"])
+                    r_d = max(0, min(max(1, rows) - 1, (max(1, rows) - 1) - u_r))
+                d_d = dir_map_d.get(str(item.get("direction") or "RIGHT").upper(), 0)
+            dev_bb: dict[str, float] = {}
+            for b_it in item.get("overrideSkillBlackboard") or []:
+                if isinstance(b_it, dict) and b_it.get("key") is not None and b_it.get("value") is not None:
+                    try:
+                        dev_bb[str(b_it["key"])] = float(b_it["value"])
+                    except (TypeError, ValueError):
+                        pass
+            out.append(
+                StagePredefinedDevice(
+                    device_id=did,
+                    alias=str(item.get("alias") or ""),
+                    level=max(1, int(inst.get("level") or 1)),
+                    row=r_d,
+                    col=c_d,
+                    direction=d_d,
+                    hidden=bool(item.get("hidden", False)),
+                    is_card=is_card,
+                    initial_cnt=max(0, int(item.get("initialCnt") or 0)),
+                    blackboard=dev_bb,
+                )
+            )
+
+    _parse_dev_list(pre_raw.get("tokenInsts"), is_card=False)
+    _parse_dev_list(pre_raw.get("tokenCards"), is_card=True)
+    return out
+
+
 def parse_stage_layout_from_level_json(
     stage_meta: dict[str, Any],
     level_json: dict[str, Any],
 ) -> StageMapLayout:
-    """Parse lightweight tile grid & routes from `level_*.json` without loading enemy DB."""
+    """Parse lightweight tile grid, routes & gimmick devices from `level_*.json` without loading enemy DB."""
     tile_summary, tile_grid, routes_preview, _, _ = _extract_tiles_and_routes(level_json)
+    devices = _extract_predefined_devices(level_json, tile_summary.rows)
     return StageMapLayout(
         stage_id=str(stage_meta.get("stageId") or ""),
         code=str(stage_meta.get("code") or stage_meta.get("stageId") or ""),
@@ -869,6 +1065,665 @@ def parse_stage_layout_from_level_json(
         buff_tiles=tile_summary.buff_tiles,
         tile_grid=tile_grid,
         routes_preview=routes_preview,
+        devices=devices,
+    )
+
+
+def _resolve_stage_enemy_entry(
+    eid: str,
+    cnt: int,
+    lvl_idx: int,
+    ov_data: dict[str, Any] | None,
+    enemy_database: dict[str, Any],
+    hb_enemies: dict[str, Any],
+    hb_races: dict[str, Any],
+) -> StageEnemyEntry:
+    """Resolve one enemy's complete stats, stances, elemental/cold/heal/bind/summon skills from raw DB + handbook."""
+    db_levels = enemy_database.get(eid) or []
+    base_ed: dict[str, Any] = {}
+    if db_levels:
+        # Arknights enemy_database levels are sparse deltas over level 0 -> fold sequentially!
+        sorted_levels = sorted(db_levels, key=lambda item: int(item.get("level") or 0))
+        for item in sorted_levels:
+            lv = int(item.get("level") or 0)
+            ed = item.get("enemyData") or {}
+            if lv == 0 or not base_ed:
+                base_ed = _merge_enemy_data({}, ed)
+            elif lv <= lvl_idx:
+                base_ed = _merge_enemy_data(base_ed, ed)
+    merged = _merge_enemy_data(base_ed, ov_data)
+    attrs = merged.get("attributes") or {}
+    hb_entry = hb_enemies.get(eid) or {}
+
+    e_name = str(_extract_mval(merged.get("name"), hb_entry.get("name") or eid) or eid)
+    db_desc = clean_rich_text(str(_extract_mval(merged.get("description"), "") or ""))
+    hb_desc = clean_rich_text(str(hb_entry.get("description") or ""))
+    e_desc = hb_desc or db_desc
+    e_type = str(_extract_mval(merged.get("levelType"), hb_entry.get("enemyLevel") or "NORMAL") or "NORMAL")
+    e_motion = str(_extract_mval(merged.get("motion"), "WALK") or "WALK")
+    e_apply = str(_extract_mval(merged.get("applyWay"), "MELEE") or "MELEE")
+    e_hp = max(0.0, float(_extract_mval(attrs.get("maxHp"), 1000.0) or 0.0))
+    e_atk = max(0.0, float(_extract_mval(attrs.get("atk"), 200.0) or 0.0))
+    e_def = max(0.0, float(_extract_mval(attrs.get("def"), 0.0) or 0.0))
+    e_res = min(100.0, max(0.0, float(_extract_mval(attrs.get("magicResistance"), 0.0) or 0.0)))
+    e_spd = max(0.0, float(_extract_mval(attrs.get("moveSpeed"), 1.0) or 1.0))
+    e_bat = max(0.1, float(_extract_mval(attrs.get("baseAttackTime"), 2.0) or 2.0))
+    e_aspd = max(10.0, float(_extract_mval(attrs.get("attackSpeed"), 100.0) or 100.0))
+    e_mass = int(_extract_mval(attrs.get("massLevel"), 0) or 0)
+    raw_rng = float(_extract_mval(merged.get("rangeRadius"), 0.0) or 0.0)
+    if raw_rng < 0.0:
+        e_rng = 2.5 if e_apply in ("RANGED", "ALL") else 0.0
+    else:
+        e_rng = raw_rng
+    lp_reduce = max(0, int(_extract_mval(merged.get("lifePointReduce"), 1) or 0))
+    not_count = bool(_extract_mval(merged.get("notCountInTotal"), False))
+    stun_imm = bool(_extract_mval(attrs.get("stunImmune"), False))
+    sil_imm = bool(_extract_mval(attrs.get("silenceImmune"), False))
+    slp_imm = bool(_extract_mval(attrs.get("sleepImmune"), False))
+    frz_imm = bool(_extract_mval(attrs.get("frozenImmune"), False))
+    lev_imm = bool(_extract_mval(attrs.get("levitateImmune"), False))
+    fear_imm = bool(_extract_mval(attrs.get("fearedImmune"), False))
+    disarm_imm = bool(_extract_mval(attrs.get("disarmedCombatImmune"), False))
+    palsy_imm = bool(_extract_mval(attrs.get("palsyImmune"), False))
+    ep_res = min(100.0, max(0.0, float(_extract_mval(attrs.get("epResistance"), 0.0) or 0.0)))
+
+    # Parse official handbook abilities (TITLE / NORMAL / SILENCE)
+    abilities: list[EnemyAbilityItem] = []
+    raw_al = hb_entry.get("abilityList")
+    if isinstance(raw_al, list):
+        for item in raw_al:
+            if not isinstance(item, dict):
+                continue
+            txt = clean_rich_text(str(item.get("text") or "")).strip()
+            if txt:
+                abilities.append(
+                    EnemyAbilityItem(
+                        text=txt,
+                        text_format=str(item.get("textFormat") or "NORMAL"),
+                    )
+                )
+    elif hb_entry.get("ability"):
+        txt = clean_rich_text(str(hb_entry["ability"])).strip()
+        if txt:
+            abilities.append(EnemyAbilityItem(text=txt, text_format="NORMAL"))
+
+    # Resolve official Korean race names from enemyTags + raceData
+    raw_tags = _extract_mval(merged.get("enemyTags"), None)
+    races: list[str] = []
+    if isinstance(raw_tags, list):
+        for tag in raw_tags:
+            t_str = str(tag)
+            r_obj = hb_races.get(t_str)
+            races.append(str(r_obj.get("raceName") or t_str) if isinstance(r_obj, dict) else t_str)
+    elif hb_entry.get("enemyRace"):
+        r_str = str(hb_entry["enemyRace"])
+        r_obj = hb_races.get(r_str)
+        races.append(str(r_obj.get("raceName") or r_str) if isinstance(r_obj, dict) else r_str)
+
+    dmg_types = [str(d) for d in (hb_entry.get("damageType") or []) if d]
+
+    # Inspect combined official ability + description + talentBlackboard + skills for tactical gimmicks
+    ability_text = " ".join(a.text for a in abilities)
+    combined_text = f"{e_name} {db_desc} {hb_desc} {ability_text}"
+    bb_map: dict[str, float] = {}
+    bb_str_map: dict[str, str] = {}
+    for b in (merged.get("talentBlackboard") or []):
+        if isinstance(b, dict) and b.get("key") is not None:
+            kl = str(b["key"]).lower()
+            try:
+                bb_map[kl] = float(b.get("value") or 0.0)
+            except (TypeError, ValueError):
+                pass
+            if b.get("valueStr"):
+                bb_str_map[kl] = str(b["valueStr"]).strip()
+    bb_keys = set(bb_map.keys()) | set(bb_str_map.keys())
+
+    has_sil_ability = any(a.text_format == "SILENCE" for a in abilities)
+    is_stealth = "은신" in combined_text or any("stealth" in k or "invisible" in k for k in bb_keys)
+    deals_arts = (
+        "MAGIC" in dmg_types
+        or any(k in combined_text for k in ("마법 대미지", "마법 피해", "마법 공격"))
+    )
+    deals_true = any(k in ability_text for k in ("트루 대미지", "트루 피해"))
+
+    # Elemental damage (Nervous Impairment / Corrosion / Burn / Necrosis)
+    elem_type = ""
+    if "신경 손상" in combined_text:
+        elem_type = "NERVOUS"
+    elif "침식 손상" in combined_text:
+        elem_type = "CORROSION"
+    elif "소각 손상" in combined_text:
+        elem_type = "BURN"
+    elif "쇠약 손상" in combined_text:
+        elem_type = "NECROSIS"
+    ep_ratio = 0.0
+    for bk, bv in bb_map.items():
+        if ("ep_damage_ratio" in bk or "epdamage" in bk) and "ratio" in bk and bv > 0.0:
+            ep_ratio = max(ep_ratio, min(3.0, bv))
+    deals_elem = bool(elem_type) or ep_ratio > 0.0 or any(
+        k in combined_text for k in ("원소 손상", "원소 피해")
+    )
+    if deals_elem and not elem_type:
+        elem_type = "NERVOUS"
+    if deals_elem and ep_ratio <= 0.0:
+        ep_ratio = 0.25  # Conservative Arknights baseline when handbook specifies elemental without explicit ratio
+
+    # Phase 2 revive & Phase 1 / Phase 2 / Half-HP stat stances
+    has_revive = (
+        any(k in ability_text for k in ("부활", "HP가 0이 되면", "두 번째 형태", "2단계", "섬멸 모드"))
+        or any("reborn" in k or "revive" in k for k in bb_keys)
+    )
+    phase_revive_duration = 0.0
+    phase_revive_atk_bonus = 0.25
+    phase2_hp_ratio = 1.0
+    phase2_def_bonus = 0.0
+    phase2_res_bonus = 0.0
+    phase2_aspd_bonus = 0.0
+    phase2_move_speed_bonus = 0.0
+    if has_revive:
+        invuln_dur = 0.0
+        reborn_dur = 0.0
+        for bk, bv in bb_map.items():
+            if ("reborn_invincible" in bk or "revive_invincible" in bk) and "duration" in bk and bv > 0.0:
+                invuln_dur = max(invuln_dur, bv)
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith("duration") and bv > 0.0:
+                reborn_dur = max(reborn_dur, bv)
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".atk") and bv > 0.0:
+                phase_revive_atk_bonus = max(phase_revive_atk_bonus, min(2.0, bv))
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".hp_ratio") and bv > 0.0:
+                phase2_hp_ratio = max(0.25, min(2.5, bv))
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".def"):
+                phase2_def_bonus = bv
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".magic_resistance"):
+                phase2_res_bonus = bv
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".attack_speed"):
+                phase2_aspd_bonus = bv
+            elif ("reborn" in bk or "revive" in bk) and bk.endswith(".move_speed"):
+                phase2_move_speed_bonus = bv
+        if invuln_dur > 0.0:
+            phase_revive_duration = min(30.0, invuln_dur)
+        elif reborn_dur > 0.0:
+            phase_revive_duration = min(30.0, reborn_dur)
+        else:
+            phase_revive_duration = 5.0
+
+    # Phase 1 Shield stance (e.g., Patriot Marching Stance: shield.def=2.0 (+200% DEF), shield.magic_resistance=1.0)
+    phase1_atk_bonus = 0.0
+    phase1_def_bonus = 0.0
+    phase1_res_bonus = 0.0
+    if has_revive:
+        if float(bb_map.get("shield.def") or 0.0) > 0.0:
+            phase1_def_bonus = min(4.0, float(bb_map["shield.def"]))
+        if float(bb_map.get("shield.magic_resistance") or 0.0) > 0.0:
+            phase1_res_bonus = min(2.0, float(bb_map["shield.magic_resistance"]))
+        if float(bb_map.get("shield.atk") or 0.0) > 0.0:
+            phase1_atk_bonus = min(2.0, float(bb_map["shield.atk"]))
+
+    # Half-HP defensive stance (e.g., Talulah halfhp.def=1.0, halfhp.magic_resistance=0.8)
+    halfhp_def_bonus = max(0.0, min(3.0, float(bb_map.get("halfhp.def") or 0.0)))
+    halfhp_res_bonus = max(0.0, min(2.0, float(bb_map.get("halfhp.magic_resistance") or 0.0)))
+
+    # Splash / AoE basic-attack radius
+    splash_radius = 0.0
+    if e_apply in ("RANGED", "ALL"):
+        eid_low = eid.lower()
+        is_3x3_splash = (
+            any(k in eid_low for k in ("skulsr", "mortar", "soticn", "bombd", "bcast", "artil", "grenad"))
+            or any(
+                k in combined_text
+                for k in (
+                    "주변 8칸",
+                    "주위 유닛",
+                    "유탄",
+                    "박격포",
+                    "포병",
+                    "폭탄새",
+                    "광역 물리",
+                    "광역 마법",
+                    "광역 대미지",
+                    "범위 물리",
+                    "범위 마법",
+                    "원거리 포격",
+                )
+            )
+        )
+        if is_3x3_splash:
+            splash_radius = 1.45  # Standard Arknights 3x3 (target + 8 adjacent tiles)
+        elif any(k in ability_text for k in ("주변의 아군", "주변 아군", "주위의 아군", "범위 공격")):
+            splash_radius = 1.15  # Narrow cross-4 splash
+
+    # DEF-down debuff: distinguish percentage (<=1.0, e.g. -0.35) vs flat (>1.0, e.g. Acid Slug -10/-15 DEF!)
+    splash_def_down_pct = 0.0
+    def_down_flat = 0.0
+    for bk, bv in bb_map.items():
+        if ("defdown" in bk or "def_down" in bk or "def_debuff" in bk) and "def" in bk and bv < 0.0:
+            val = abs(bv)
+            if val <= 1.0:
+                splash_def_down_pct = max(splash_def_down_pct, min(0.85, val))
+            else:
+                def_down_flat = max(def_down_flat, min(400.0, val))
+
+    # DEF/RES penetration & multi-hit basic attacks
+    def_ignore_pct = 0.0
+    res_ignore_flat = 0.0
+    if "방어력" in ability_text and "무시" in ability_text:
+        for bk, bv in bb_map.items():
+            if "def" in bk and "penetrate" in bk and 0.0 < bv <= 1.0:
+                def_ignore_pct = max(def_ignore_pct, bv)
+        if def_ignore_pct <= 0.0:
+            def_ignore_pct = 0.5 if "50%" in ability_text else (0.3 if "30%" in ability_text else 0.4)
+    if "마법 저항" in ability_text and "무시" in ability_text:
+        for bk, bv in bb_map.items():
+            if "magic_resist" in bk and "penetrate" in bk and bv > 0.0:
+                res_ignore_flat = max(res_ignore_flat, min(100.0, bv))
+        if res_ignore_flat <= 0.0:
+            res_ignore_flat = 20.0
+
+    hit_count = 1
+    if "4연타" in ability_text or "연속 4회" in ability_text or "4회 공격" in ability_text:
+        hit_count = 4
+    elif "3연타" in ability_text or "연속 3회" in ability_text or "3회 공격" in ability_text:
+        hit_count = 3
+    elif "2연타" in ability_text or "연속 2회" in ability_text or "2회 공격" in ability_text or "두 번" in ability_text:
+        hit_count = 2
+
+    enrage_hp_ratio = 0.0
+    enrage_atk_bonus = 0.0
+    if "atkup.hp_ratio" in bb_map and "atkup.atk" in bb_map:
+        enrage_hp_ratio = max(0.0, min(0.95, bb_map["atkup.hp_ratio"]))
+        enrage_atk_bonus = max(0.0, bb_map["atkup.atk"])
+    elif any("atkup" in k and k.endswith(".atk") for k in bb_map):
+        for bk, bv in bb_map.items():
+            if "atkup" in bk and bk.endswith(".atk") and bv > 0.0:
+                enrage_atk_bonus = max(enrage_atk_bonus, bv)
+                enrage_hp_ratio = max(enrage_hp_ratio, 0.5)
+
+    # Cold / Freeze / Death-freeze / Frozen bonus damage
+    cold_duration = 0.0
+    freeze_on_death_sec = max(0.0, min(15.0, float(bb_map.get("boom.freeze") or 0.0)))
+    frozen_target_atk_mult = 1.0
+    if "빙결된" in ability_text and ("대미지" in ability_text or "공격력" in ability_text):
+        frozen_target_atk_mult = 2.5 if "3배" not in ability_text else 3.0
+    if "냉기" in ability_text and "공격 시" in ability_text:
+        cold_duration = 5.0
+
+    # Skill parsing (AoE, PowerAttack, CrossAttack, Spear, Cold, Heal, DoT/DragonFire, Bind/Lasso, Shield, Summon)
+    aoe_skill_radius = 0.0
+    aoe_skill_atk_scale = 0.0
+    aoe_skill_cooldown = 0.0
+    aoe_skill_init_cd = 0.0
+    skill_aspd_debuff = 0.0
+    skill_aspd_debuff_dur = 0.0
+    power_skill_atk_scale = 0.0
+    power_skill_cooldown = 0.0
+    power_skill_init_cd = 0.0
+    power_skill_range = 0.0
+    power_skill_is_arts = False
+    dot_skill_dps = 0.0
+    dot_skill_duration = 0.0
+    dot_skill_cooldown = 0.0
+    dot_skill_init_cd = 0.0
+    dot_skill_burst_dmg = 0.0
+    bind_duration = 0.0
+    bind_cooldown = 0.0
+    bind_dps_scale = 0.0
+    bind_range = 0.0
+    enemy_shield_stacks = 0
+    enemy_shield_cooldown = 0.0
+    is_enemy_healer = "HEAL" in dmg_types
+    heal_scale = 1.0
+    heal_radius = e_rng if is_enemy_healer else 0.0
+    heal_targets = 1
+    heal_cooldown = 0.0
+    blink_dist = 0.0
+    blink_cooldown = 0.0
+    stun_on_hit_sec = 0.0
+    stun_skill_cooldown = 0.0
+    multi_target_count = 1
+    death_boom_atk_scale = max(float(bb_map.get("boom.atk_scale") or 0.0), float(bb_map.get("boomb.atk_scale") or 0.0))
+    death_boom_radius = float(bb_map.get("boom.range_radius") or 1.45)
+    charge_speed_bonus = float(bb_map.get("speedup.move_speed") or 0.0)
+    charge_atk_scale = 1.0
+    summon_enemy_id = ""
+    summon_count = 0
+    summon_cooldown = 0.0
+    summon_init_cd = 0.0
+
+    for sk in (merged.get("skills") or []):
+        if not isinstance(sk, dict):
+            continue
+        pkey = str(sk.get("prefabKey") or "").lower()
+        cd = float(sk.get("cooldown") or 0.0)
+        init_cd = float(sk.get("initCooldown") or 0.0)
+        s_bb: dict[str, float] = {}
+        s_str: dict[str, str] = {}
+        for item in (sk.get("blackboard") or []):
+            if isinstance(item, dict) and item.get("key") is not None:
+                sk_k = str(item["key"]).lower()
+                try:
+                    s_bb[sk_k] = float(item.get("value") or 0.0)
+                except (TypeError, ValueError):
+                    pass
+                if item.get("valueStr"):
+                    s_str[sk_k] = str(item["valueStr"]).strip()
+
+        if "ep_damage_ratio" in s_bb and s_bb["ep_damage_ratio"] > 0.0:
+            ep_ratio = max(ep_ratio, min(3.0, s_bb["ep_damage_ratio"]))
+            deals_elem = True
+            if not elem_type:
+                elem_type = "NERVOUS"
+
+        if "blink" in pkey:
+            blink_dist = max(blink_dist, float(s_bb.get("dist") or 1.5))
+            blink_cooldown = max(blink_cooldown, cd if cd > 0.5 else 15.0)
+        if "stun" in pkey or (s_bb.get("stun", 0.0) > 0.0 and cd > 0.5):
+            s_dur = float(s_bb.get("stun") or s_bb.get("duration") or 2.5)
+            if s_dur > 0.0:
+                stun_on_hit_sec = max(stun_on_hit_sec, min(10.0, s_dur))
+                stun_skill_cooldown = max(stun_skill_cooldown, cd if cd > 0.5 else 8.0)
+        if "cold" in pkey or "freeze" in s_bb:
+            f_dur = float(s_bb.get("freeze") or s_bb.get("duration") or 5.0)
+            if f_dur > 0.0:
+                cold_duration = max(cold_duration, min(15.0, f_dur))
+        if "multiattack" in pkey:
+            multi_target_count = max(multi_target_count, int(round(float(s_bb.get("max_target") or 2.0))))
+        if pkey in ("boom", "boomb") or "boom" in pkey:
+            b_sc = float(s_bb.get("atk_scale") or 0.0)
+            if b_sc > 0.0:
+                death_boom_atk_scale = max(death_boom_atk_scale, b_sc)
+            if float(s_bb.get("range_radius") or 0.0) > 0.0:
+                death_boom_radius = max(death_boom_radius, float(s_bb["range_radius"]))
+            if float(s_bb.get("freeze") or 0.0) > 0.0:
+                freeze_on_death_sec = max(freeze_on_death_sec, min(15.0, float(s_bb["freeze"])))
+        if "charge" in pkey:
+            charge_speed_bonus = max(charge_speed_bonus, float(s_bb.get("move_speed") or 0.6))
+            charge_atk_scale = max(charge_atk_scale, float(s_bb.get("atk_scale") or 1.6))
+        if "heal" in pkey or float(s_bb.get("heal_scale") or 0.0) > 0.0:
+            is_enemy_healer = True
+            if float(s_bb.get("heal_scale") or 0.0) > 0.0:
+                heal_scale = max(heal_scale, float(s_bb["heal_scale"]))
+            if float(s_bb.get("range_radius") or 0.0) > 0.0:
+                heal_radius = max(heal_radius, float(s_bb["range_radius"]))
+            if float(s_bb.get("max_target") or 0.0) > 0.0:
+                heal_targets = max(heal_targets, min(6, int(round(float(s_bb["max_target"])))))
+            if cd > 0.5:
+                heal_cooldown = max(heal_cooldown, cd)
+        if "lasso" in pkey or "bind" in pkey:
+            b_dur = float(s_bb.get("hit_duration") or s_bb.get("duration") or 8.0)
+            if b_dur > 0.0:
+                bind_duration = max(bind_duration, min(20.0, b_dur))
+                bind_cooldown = max(bind_cooldown, cd if cd > 0.5 else 15.0)
+                bind_dps_scale = max(bind_dps_scale, float(s_bb.get("atk_scale") or 0.45))
+                bind_range = max(bind_range, float(s_bb.get("range_radius") or e_rng or 2.8))
+        if "shield" in pkey and float(s_bb.get("max_cnt") or 0.0) > 0.0:
+            enemy_shield_stacks = max(enemy_shield_stacks, min(20, int(round(float(s_bb["max_cnt"])))))
+            if cd > 1.0:
+                enemy_shield_cooldown = max(enemy_shield_cooldown, cd)
+        if "dragon_fire.basedamage" in s_bb and 0.5 < cd < 600.0:
+            # Periodic burning DoT skill (e.g., Talulah DragonFire)
+            if dot_skill_dps <= 0.0 or cd < dot_skill_cooldown:
+                dot_skill_dps = max(dot_skill_dps, float(s_bb.get("dragon_fire.basedamage") or 50.0))
+                dot_skill_duration = max(dot_skill_duration, min(35.0, float(s_bb.get("dragon_fire.duration") or 15.0)))
+                dot_skill_burst_dmg = max(dot_skill_burst_dmg, float(s_bb.get("dragon_fire.addondamage") or 0.0))
+                dot_skill_cooldown = cd if dot_skill_cooldown <= 0.0 else min(dot_skill_cooldown, cd)
+                dot_skill_init_cd = init_cd if init_cd > 0.0 else cd
+        if ("summon" in pkey or pkey == "spawn") and s_str.get("enemy_key") and 1.0 < cd < 600.0:
+            summon_enemy_id = s_str["enemy_key"]
+            summon_count = max(1, min(4, int(round(float(s_bb.get("cnt") or 1.0)))))
+            summon_cooldown = cd
+            summon_init_cd = init_cd if init_cd > 0.0 else cd
+
+        if cd <= 0.5 or cd >= 600.0:
+            continue
+        s_rad = max(
+            float(s_bb.get("range_radius") or 0.0),
+            float(s_bb.get("projectile_range") or 0.0),
+        )
+        s_scale = max(float(s_bb.get("atk_scale") or 0.0), float(s_bb.get("magic_atk_scale") or 0.0))
+        if s_rad >= 0.8 and s_scale >= 0.5:
+            if s_scale > aoe_skill_atk_scale or (s_scale == aoe_skill_atk_scale and (aoe_skill_cooldown <= 0.0 or cd < aoe_skill_cooldown)):
+                aoe_skill_radius = s_rad
+                aoe_skill_atk_scale = s_scale
+                aoe_skill_cooldown = cd
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else cd
+                if float(s_bb.get("attack_speed") or 0.0) < 0.0:
+                    skill_aspd_debuff = min(skill_aspd_debuff, float(s_bb["attack_speed"]))
+                    skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, float(s_bb.get("duration") or 6.0))
+        elif s_scale >= 1.15 and any(k in pkey for k in ("power", "bigattack", "heavy", "spear", "cross", "slash", "snipe")):
+            if s_scale > power_skill_atk_scale:
+                power_skill_atk_scale = s_scale
+                power_skill_cooldown = cd
+                power_skill_init_cd = init_cd if init_cd > 0.0 else cd
+                power_skill_range = max(s_rad, 6.0 if "spear" in pkey else 0.0)
+                power_skill_is_arts = ("magic" in pkey) or ("magic_atk_scale" in s_bb) or deals_arts
+
+    # Extended authentic enemy attributes & talentBlackboard traits
+    e_taunt = int(round(float(_extract_mval(attrs.get("tauntLevel"), 0) or 0)))
+    for bk, bv in bb_map.items():
+        if "taunt_level" in bk and bv != 0.0:
+            e_taunt = max(e_taunt, int(round(bv)))
+    e_hp_rec = float(_extract_mval(attrs.get("hpRecoveryPerSec"), 0.0) or 0.0)
+    raw_p_hit = float(_extract_mval(attrs.get("damageHitratePhysical"), 1.0) or 1.0)
+    raw_m_hit = float(_extract_mval(attrs.get("damageHitrateMagical"), 1.0) or 1.0)
+    evade_p = min(0.75, max(0.0, float(bb_map.get("evade.prob") or 0.0)))
+    phys_hitrate = max(0.15, min(1.0, (raw_p_hit if 0.0 < raw_p_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
+    arts_hitrate = max(0.15, min(1.0, (raw_m_hit if 0.0 < raw_m_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
+
+    # Block cost: 0 = unblockable (Wraiths), 2 or 3 = heavy multi-block enemies
+    block_cost = 1
+    if any(k in ability_text for k in ("저지 불가", "저지할 수 없", "저지되지 않")):
+        block_cost = 0
+    elif "저지 가능 수가 3" in ability_text or ("3 이상의" in ability_text and "저지" in ability_text):
+        block_cost = 3
+    elif "저지 가능 수가 2" in ability_text or ("2 이상의" in ability_text and "저지" in ability_text):
+        block_cost = 2
+
+    if multi_target_count == 1:
+        if "동시에 3명" in ability_text or "최대 3명" in ability_text:
+            multi_target_count = 3
+        elif "동시에 2명" in ability_text or "최대 2명" in ability_text:
+            multi_target_count = 2
+
+    e_barrier_hp = max(0.0, float(bb_map.get("shield.dynamic") or 0.0))
+    if enemy_shield_stacks == 0 and float(bb_map.get("rechargeshield.shield") or 0.0) >= 1.0:
+        enemy_shield_stacks = min(20, int(round(float(bb_map["rechargeshield.shield"]))))
+    reflect_scale = max(0.0, min(1.5, float(bb_map.get("rechargeshield.inverse_damage_scale") or 0.0)))
+    if reflect_scale <= 0.0 and "반사" in ability_text:
+        reflect_scale = 0.25
+
+    periodic_dmg = max(0.0, float(bb_map.get("periodic_damage.damage") or 0.0))
+    explicit_aura_rad = max(0.0, float(bb_map.get("aura.range_radius") or 0.0))
+    aura_dps = 0.0
+    aura_radius = 0.0
+    if periodic_dmg > 0.0:
+        if explicit_aura_rad > 0.0:
+            aura_dps = periodic_dmg
+            aura_radius = explicit_aura_rad
+        elif "searchtarget.range_radius" not in bb_map and (
+            not ability_text
+            or any(k in ability_text for k in ("HP 감소", "HP 소모", "체력 감소", "체력 소모"))
+        ):
+            # Arknights encodes Enraged Possessed / Bloodwitch / drone self-bleed under periodic_damage.damage
+            e_hp_rec -= periodic_dmg
+    # Patriot Phase 2 burning aura (`immo_trigger[rage].interval` + `Immo[Rage]`)
+    if aura_dps <= 0.0 and "immo_trigger[rage].interval" in bb_map:
+        aura_dps = max(60.0, e_atk * 0.25)
+        aura_radius = 1.6
+    refraction_res = max(0.0, float(bb_map.get("refracting.magic_resistance") or 0.0))
+    dmg_red = min(0.80, max(0.0, float(bb_map.get("weakness.damage_resistance") or 0.0)))
+    for bk, bv in bb_map.items():
+        if bk.endswith(".damage_resistance") and 0.0 < bv < 0.95:
+            dmg_red = max(dmg_red, min(0.80, bv))
+
+    death_spawn_enemy_id = (
+        bb_str_map.get("deadspawn.enemy_key")
+        or bb_str_map.get("deathrattle.enemy_key")
+        or ""
+    )
+    death_spawn_cnt = min(4, max(0, int(round(float(bb_map.get("deadspawn.cnt") or 0.0)))))
+    if death_spawn_cnt == 0 and death_spawn_enemy_id:
+        death_spawn_cnt = 2 if "deathrattle.enemy_key" in bb_str_map else 1
+    if charge_speed_bonus > 0.0 and charge_atk_scale <= 1.0:
+        charge_atk_scale = 1.65
+
+    # Build concise Korean tactical gimmick tags for quick scanning in UI & CLI
+    g_tags: list[str] = []
+    if splash_radius > 0.0 or aoe_skill_radius > 0.0:
+        g_tags.append("광역/스플래시")
+    if splash_def_down_pct >= 0.15:
+        g_tags.append(f"방깎-{int(round(splash_def_down_pct*100))}%")
+    elif def_down_flat >= 5.0:
+        g_tags.append(f"방깎-{int(round(def_down_flat))}")
+    if enrage_atk_bonus >= 0.2:
+        g_tags.append("광폭화")
+    if has_sil_ability:
+        g_tags.append("침묵가능")
+    if is_stealth:
+        g_tags.append("은신")
+    if has_revive:
+        g_tags.append("부활/2페이즈")
+    if deals_true:
+        g_tags.append("트루딜")
+    if deals_arts:
+        g_tags.append("마법딜")
+    if deals_elem:
+        el_kr = {"NERVOUS": "신경손상", "CORROSION": "침식손상", "BURN": "소각손상", "NECROSIS": "쇠약손상"}.get(elem_type, "원소손상")
+        g_tags.append(el_kr)
+    if cold_duration > 0.0 or freeze_on_death_sec > 0.0:
+        g_tags.append("냉기/빙결")
+    if is_enemy_healer:
+        g_tags.append("적치유")
+    if bind_duration > 0.0:
+        g_tags.append("속박/채널링")
+    if summon_enemy_id:
+        g_tags.append("소환")
+    if any(k in ability_text for k in ("저지 불가", "저지할 수 없", "저지되지 않", "저지당하면", "뒤로 고속 이동", "통과")):
+        g_tags.append("저지회피/돌파")
+    if any(k in ability_text for k in ("자폭", "쓰러질 때", "처치 시", "사망 시")) or death_boom_atk_scale > 0.0:
+        g_tags.append("사망효과")
+    if any(k in ability_text for k in ("보호막", "실드", "대미지 반사", "회피")) or enemy_shield_stacks > 0 or e_barrier_hp > 0.0:
+        g_tags.append("방어/보호막")
+    if any(k in ability_text for k in ("가속", "돌진", "이동 속도")) or charge_speed_bonus > 0.0:
+        g_tags.append("돌진/가속")
+    if lp_reduce >= 2:
+        g_tags.append(f"목표HP-{lp_reduce}")
+
+    return StageEnemyEntry(
+        enemy_id=eid,
+        name=e_name,
+        description=e_desc,
+        level_type=e_type,
+        motion=e_motion,
+        apply_way=e_apply,
+        races=races,
+        damage_types=dmg_types,
+        life_point_reduce=lp_reduce,
+        count=cnt,
+        max_hp=e_hp,
+        atk=e_atk,
+        defense=e_def,
+        magic_resistance=min(100.0, max(0.0, e_res)),
+        move_speed=e_spd,
+        base_attack_time=e_bat,
+        mass_level=e_mass,
+        range_radius=e_rng,
+        stun_immune=stun_imm,
+        silence_immune=sil_imm,
+        sleep_immune=slp_imm,
+        frozen_immune=frz_imm,
+        levitate_immune=lev_imm,
+        feared_immune=fear_imm,
+        disarmed_immune=disarm_imm,
+        palsy_immune=palsy_imm,
+        ep_resistance=round(ep_res, 1),
+        is_stealth=is_stealth,
+        deals_arts=deals_arts,
+        deals_true_damage=deals_true,
+        deals_elemental=deals_elem,
+        has_silenceable_ability=has_sil_ability,
+        has_phase_revive=has_revive,
+        phase_revive_duration=round(phase_revive_duration, 1),
+        phase_revive_atk_bonus=round(phase_revive_atk_bonus, 3),
+        splash_radius=round(splash_radius, 2),
+        splash_def_down_pct=round(splash_def_down_pct, 3),
+        enrage_hp_ratio=round(enrage_hp_ratio, 3),
+        enrage_atk_bonus=round(enrage_atk_bonus, 3),
+        aoe_skill_radius=round(aoe_skill_radius, 2),
+        aoe_skill_atk_scale=round(aoe_skill_atk_scale, 3),
+        aoe_skill_cooldown=round(aoe_skill_cooldown, 2),
+        taunt_level=e_taunt,
+        hp_recovery_per_sec=round(e_hp_rec, 1),
+        phys_hitrate=round(phys_hitrate, 3),
+        arts_hitrate=round(arts_hitrate, 3),
+        block_cost=block_cost,
+        barrier_hp=round(e_barrier_hp, 1),
+        blink_dist=round(blink_dist, 2),
+        blink_cooldown=round(blink_cooldown, 1),
+        stun_on_hit_sec=round(stun_on_hit_sec, 1),
+        stun_skill_cooldown=round(stun_skill_cooldown, 1),
+        multi_target_count=multi_target_count,
+        death_boom_atk_scale=round(death_boom_atk_scale, 3),
+        death_boom_radius=round(death_boom_radius, 2),
+        charge_speed_bonus=round(charge_speed_bonus, 2),
+        charge_atk_scale=round(charge_atk_scale, 2),
+        aura_dps=round(aura_dps, 1),
+        aura_radius=round(aura_radius, 2),
+        refraction_res=round(refraction_res, 1),
+        damage_reduction=round(dmg_red, 3),
+        death_spawn_count=death_spawn_cnt,
+        attack_speed=round(e_aspd, 1),
+        not_count_in_total=not_count,
+        elemental_type=elem_type,
+        ep_damage_ratio=round(ep_ratio, 3),
+        cold_duration=round(cold_duration, 1),
+        freeze_on_death_sec=round(freeze_on_death_sec, 1),
+        skill_aspd_debuff=round(skill_aspd_debuff, 1),
+        skill_aspd_debuff_dur=round(skill_aspd_debuff_dur, 1),
+        frozen_target_atk_mult=round(frozen_target_atk_mult, 2),
+        is_enemy_healer=is_enemy_healer,
+        heal_scale=round(heal_scale, 3),
+        heal_radius=round(heal_radius, 2),
+        heal_targets=heal_targets,
+        heal_cooldown=round(heal_cooldown, 2),
+        def_down_flat=round(def_down_flat, 1),
+        def_ignore_pct=round(def_ignore_pct, 3),
+        res_ignore_flat=round(res_ignore_flat, 1),
+        hit_count=hit_count,
+        aoe_skill_init_cd=round(aoe_skill_init_cd, 2),
+        power_skill_atk_scale=round(power_skill_atk_scale, 3),
+        power_skill_cooldown=round(power_skill_cooldown, 2),
+        power_skill_init_cd=round(power_skill_init_cd, 2),
+        power_skill_range=round(power_skill_range, 2),
+        power_skill_is_arts=power_skill_is_arts,
+        dot_skill_dps=round(dot_skill_dps, 1),
+        dot_skill_duration=round(dot_skill_duration, 1),
+        dot_skill_cooldown=round(dot_skill_cooldown, 2),
+        dot_skill_init_cd=round(dot_skill_init_cd, 2),
+        dot_skill_burst_dmg=round(dot_skill_burst_dmg, 1),
+        phase1_atk_bonus=round(phase1_atk_bonus, 3),
+        phase1_def_bonus=round(phase1_def_bonus, 3),
+        phase1_res_bonus=round(phase1_res_bonus, 3),
+        halfhp_def_bonus=round(halfhp_def_bonus, 3),
+        halfhp_res_bonus=round(halfhp_res_bonus, 3),
+        phase2_hp_ratio=round(phase2_hp_ratio, 3),
+        phase2_def_bonus=round(phase2_def_bonus, 3),
+        phase2_res_bonus=round(phase2_res_bonus, 3),
+        phase2_aspd_bonus=round(phase2_aspd_bonus, 1),
+        phase2_move_speed_bonus=round(phase2_move_speed_bonus, 3),
+        bind_duration=round(bind_duration, 1),
+        bind_cooldown=round(bind_cooldown, 1),
+        bind_dps_scale=round(bind_dps_scale, 3),
+        bind_range=round(bind_range, 2),
+        enemy_shield_stacks=enemy_shield_stacks,
+        enemy_shield_cooldown=round(enemy_shield_cooldown, 1),
+        reflect_damage_scale=round(reflect_scale, 3),
+        death_spawn_enemy_id=death_spawn_enemy_id,
+        summon_enemy_id=summon_enemy_id,
+        summon_count=summon_count,
+        summon_cooldown=round(summon_cooldown, 1),
+        summon_init_cd=round(summon_init_cd, 1),
+        abilities=abilities,
+        gimmick_tags=g_tags,
     )
 
 
@@ -941,374 +1796,28 @@ def parse_stage_from_level_json(
         if cnt == 0 and eid not in db_refs:
             continue
         lvl_idx, ov_data = db_refs.get(eid, (0, None))
-        db_levels = enemy_database.get(eid) or []
-        base_ed: dict[str, Any] = {}
-        if db_levels:
-            # Arknights enemy_database levels are sparse deltas over level 0 -> fold sequentially!
-            sorted_levels = sorted(db_levels, key=lambda item: int(item.get("level") or 0))
-            for item in sorted_levels:
-                lv = int(item.get("level") or 0)
-                ed = item.get("enemyData") or {}
-                if lv == 0 or not base_ed:
-                    base_ed = _merge_enemy_data({}, ed)
-                elif lv <= lvl_idx:
-                    base_ed = _merge_enemy_data(base_ed, ed)
-        merged = _merge_enemy_data(base_ed, ov_data)
-        attrs = merged.get("attributes") or {}
-        hb_entry = hb_enemies.get(eid) or {}
-
-        e_name = str(_extract_mval(merged.get("name"), hb_entry.get("name") or eid) or eid)
-        db_desc = clean_rich_text(str(_extract_mval(merged.get("description"), "") or ""))
-        hb_desc = clean_rich_text(str(hb_entry.get("description") or ""))
-        e_desc = hb_desc or db_desc
-        e_type = str(_extract_mval(merged.get("levelType"), hb_entry.get("enemyLevel") or "NORMAL") or "NORMAL")
-        e_motion = str(_extract_mval(merged.get("motion"), "WALK") or "WALK")
-        e_apply = str(_extract_mval(merged.get("applyWay"), "MELEE") or "MELEE")
-        e_hp = max(0.0, float(_extract_mval(attrs.get("maxHp"), 1000.0) or 0.0))
-        e_atk = max(0.0, float(_extract_mval(attrs.get("atk"), 200.0) or 0.0))
-        e_def = max(0.0, float(_extract_mval(attrs.get("def"), 0.0) or 0.0))
-        e_res = min(100.0, max(0.0, float(_extract_mval(attrs.get("magicResistance"), 0.0) or 0.0)))
-        e_spd = max(0.0, float(_extract_mval(attrs.get("moveSpeed"), 1.0) or 1.0))
-        e_bat = max(0.1, float(_extract_mval(attrs.get("baseAttackTime"), 2.0) or 2.0))
-        e_mass = int(_extract_mval(attrs.get("massLevel"), 0) or 0)
-        raw_rng = float(_extract_mval(merged.get("rangeRadius"), 0.0) or 0.0)
-        if raw_rng < 0.0:
-            # Special ranged enemies with rangeRadius=-1 default to standard ranged reach; melee clamps to 0.0
-            e_rng = 2.5 if e_apply in ("RANGED", "ALL") else 0.0
-        else:
-            e_rng = raw_rng
-        lp_reduce = max(0, int(_extract_mval(merged.get("lifePointReduce"), 1) or 0))
-        stun_imm = bool(_extract_mval(attrs.get("stunImmune"), False))
-        sil_imm = bool(_extract_mval(attrs.get("silenceImmune"), False))
-        slp_imm = bool(_extract_mval(attrs.get("sleepImmune"), False))
-        frz_imm = bool(_extract_mval(attrs.get("frozenImmune"), False))
-        lev_imm = bool(_extract_mval(attrs.get("levitateImmune"), False))
-
-        # Parse official handbook abilities (TITLE / NORMAL / SILENCE)
-        abilities: list[EnemyAbilityItem] = []
-        raw_al = hb_entry.get("abilityList")
-        if isinstance(raw_al, list):
-            for item in raw_al:
-                if not isinstance(item, dict):
-                    continue
-                txt = clean_rich_text(str(item.get("text") or "")).strip()
-                if txt:
-                    abilities.append(
-                        EnemyAbilityItem(
-                            text=txt,
-                            text_format=str(item.get("textFormat") or "NORMAL"),
-                        )
-                    )
-        elif hb_entry.get("ability"):
-            txt = clean_rich_text(str(hb_entry["ability"])).strip()
-            if txt:
-                abilities.append(EnemyAbilityItem(text=txt, text_format="NORMAL"))
-
-        # Resolve official Korean race names from enemyTags + raceData
-        raw_tags = _extract_mval(merged.get("enemyTags"), None)
-        races: list[str] = []
-        if isinstance(raw_tags, list):
-            for tag in raw_tags:
-                t_str = str(tag)
-                r_obj = hb_races.get(t_str)
-                races.append(str(r_obj.get("raceName") or t_str) if isinstance(r_obj, dict) else t_str)
-        elif hb_entry.get("enemyRace"):
-            r_str = str(hb_entry["enemyRace"])
-            r_obj = hb_races.get(r_str)
-            races.append(str(r_obj.get("raceName") or r_str) if isinstance(r_obj, dict) else r_str)
-
-        dmg_types = [str(d) for d in (hb_entry.get("damageType") or []) if d]
-
-        # Inspect combined official ability + description + talentBlackboard + skills for tactical gimmicks
-        ability_text = " ".join(a.text for a in abilities)
-        combined_text = f"{e_name} {db_desc} {hb_desc} {ability_text}"
-        bb_map: dict[str, float] = {}
-        for b in (merged.get("talentBlackboard") or []):
-            if isinstance(b, dict) and b.get("key") is not None:
-                try:
-                    bb_map[str(b["key"]).lower()] = float(b.get("value") or 0.0)
-                except (TypeError, ValueError):
-                    pass
-        bb_keys = set(bb_map.keys())
-
-        has_sil_ability = any(a.text_format == "SILENCE" for a in abilities)
-        is_stealth = "은신" in combined_text or any("stealth" in k or "invisible" in k for k in bb_keys)
-        deals_arts = (
-            "MAGIC" in dmg_types
-            or any(k in combined_text for k in ("마법 대미지", "마법 피해", "마법 공격"))
+        entry = _resolve_stage_enemy_entry(
+            eid,
+            cnt,
+            lvl_idx,
+            ov_data,
+            enemy_database,
+            hb_enemies,
+            hb_races,
         )
-        deals_true = any(k in ability_text for k in ("트루 대미지", "트루 피해"))
-        deals_elem = any(
-            k in combined_text
-            for k in ("원소 손상", "신경 손상", "침식 손상", "소각 손상", "쇠약 손상", "원소 피해")
-        )
-        has_revive = (
-            any(k in ability_text for k in ("부활", "HP가 0이 되면", "두 번째 형태", "2단계", "섬멸 모드"))
-            or any("reborn" in k or "revive" in k for k in bb_keys)
-        )
-        phase_revive_duration = 0.0
-        phase_revive_atk_bonus = 0.25
-        if has_revive:
-            invuln_dur = 0.0
-            reborn_dur = 0.0
-            for bk, bv in bb_map.items():
-                if bv <= 0.0:
-                    continue
-                if ("reborn_invincible" in bk or "revive_invincible" in bk) and "duration" in bk:
-                    invuln_dur = max(invuln_dur, bv)
-                elif ("reborn" in bk or "revive" in bk) and bk.endswith("duration"):
-                    reborn_dur = max(reborn_dur, bv)
-                elif ("reborn" in bk or "revive" in bk) and bk.endswith(".atk"):
-                    phase_revive_atk_bonus = max(phase_revive_atk_bonus, min(1.5, bv))
-            if invuln_dur > 0.0:
-                phase_revive_duration = min(30.0, invuln_dur)
-            elif reborn_dur > 0.0:
-                phase_revive_duration = min(30.0, reborn_dur)
-            else:
-                phase_revive_duration = 5.0
-
-        # Extract splash / AoE basic-attack radius, DEF-down debuff, HP-threshold enrage, and periodic AoE skills
-        splash_radius = 0.0
-        if e_apply in ("RANGED", "ALL"):
-            eid_low = eid.lower()
-            is_3x3_splash = (
-                any(k in eid_low for k in ("skulsr", "mortar", "soticn", "bombd", "bcast", "artil", "grenad"))
-                or any(
-                    k in combined_text
-                    for k in (
-                        "주변 8칸",
-                        "주위 유닛",
-                        "유탄",
-                        "박격포",
-                        "포병",
-                        "폭탄새",
-                        "광역 물리",
-                        "광역 마법",
-                        "광역 대미지",
-                        "범위 물리",
-                        "범위 마법",
-                        "원거리 포격",
-                    )
-                )
-            )
-            if is_3x3_splash:
-                splash_radius = 1.45  # Standard Arknights 3x3 (target + 8 adjacent tiles)
-            elif any(k in ability_text for k in ("주변의 아군", "주변 아군", "주위의 아군", "범위 공격")):
-                splash_radius = 1.15  # Narrow cross-4 splash
-
-        splash_def_down_pct = 0.0
-        for bk, bv in bb_map.items():
-            if ("defdown" in bk or "def_down" in bk or "def_debuff" in bk) and "def" in bk and bv < 0.0:
-                val = abs(bv)
-                if val <= 1.0:
-                    splash_def_down_pct = max(splash_def_down_pct, min(0.85, val))
-
-        enrage_hp_ratio = 0.0
-        enrage_atk_bonus = 0.0
-        if "atkup.hp_ratio" in bb_map and "atkup.atk" in bb_map:
-            enrage_hp_ratio = max(0.0, min(0.95, bb_map["atkup.hp_ratio"]))
-            enrage_atk_bonus = max(0.0, bb_map["atkup.atk"])
-        elif any("atkup" in k and k.endswith(".atk") for k in bb_map):
-            for bk, bv in bb_map.items():
-                if "atkup" in bk and bk.endswith(".atk") and bv > 0.0:
-                    enrage_atk_bonus = max(enrage_atk_bonus, bv)
-                    enrage_hp_ratio = max(enrage_hp_ratio, 0.5)
-
-        aoe_skill_radius = 0.0
-        aoe_skill_atk_scale = 0.0
-        aoe_skill_cooldown = 0.0
-        blink_dist = 0.0
-        blink_cooldown = 0.0
-        stun_on_hit_sec = 0.0
-        stun_skill_cooldown = 0.0
-        multi_target_count = 1
-        death_boom_atk_scale = float(bb_map.get("boom.atk_scale") or 0.0)
-        death_boom_radius = float(bb_map.get("boom.range_radius") or 1.45)
-        charge_speed_bonus = float(bb_map.get("speedup.move_speed") or 0.0)
-        charge_atk_scale = 1.0
-
-        for sk in (merged.get("skills") or []):
-            if not isinstance(sk, dict):
-                continue
-            pkey = str(sk.get("prefabKey") or "").lower()
-            cd = float(sk.get("cooldown") or 0.0)
-            s_bb: dict[str, float] = {}
-            for item in (sk.get("blackboard") or []):
-                if isinstance(item, dict) and item.get("key") is not None:
-                    try:
-                        s_bb[str(item["key"]).lower()] = float(item.get("value") or 0.0)
-                    except (TypeError, ValueError):
-                        pass
-
-            if "blink" in pkey:
-                blink_dist = max(blink_dist, float(s_bb.get("dist") or 1.5))
-                blink_cooldown = max(blink_cooldown, cd if cd > 0.5 else 15.0)
-            if "stun" in pkey:
-                s_dur = float(s_bb.get("duration") or s_bb.get("stun") or 2.5)
-                if s_dur > 0.0:
-                    stun_on_hit_sec = max(stun_on_hit_sec, min(8.0, s_dur))
-                    stun_skill_cooldown = max(stun_skill_cooldown, cd if cd > 0.5 else 8.0)
-            if "multiattack" in pkey:
-                multi_target_count = max(multi_target_count, int(round(float(s_bb.get("max_target") or 2.0))))
-            if pkey in ("boom", "boomb") or "boom" in pkey:
-                b_sc = float(s_bb.get("atk_scale") or 0.0)
-                if b_sc > 0.0:
-                    death_boom_atk_scale = max(death_boom_atk_scale, b_sc)
-                if float(s_bb.get("range_radius") or 0.0) > 0.0:
-                    death_boom_radius = max(death_boom_radius, float(s_bb["range_radius"]))
-            if "charge" in pkey:
-                charge_speed_bonus = max(charge_speed_bonus, float(s_bb.get("move_speed") or 0.6))
-                charge_atk_scale = max(charge_atk_scale, float(s_bb.get("atk_scale") or 1.6))
-
-            if cd <= 0.5 or cd >= 600.0:
-                continue
-            s_rad = max(
-                float(s_bb.get("range_radius") or 0.0),
-                float(s_bb.get("projectile_range") or 0.0),
-            )
-            s_scale = float(s_bb.get("atk_scale") or 0.0)
-            if s_rad >= 0.8 and s_scale >= 0.5:
-                if s_scale > aoe_skill_atk_scale:
-                    aoe_skill_radius = s_rad
-                    aoe_skill_atk_scale = s_scale
-                    aoe_skill_cooldown = cd
-
-        # Extended authentic enemy attributes & talentBlackboard traits
-        e_taunt = int(round(float(_extract_mval(attrs.get("tauntLevel"), 0) or 0)))
-        for bk, bv in bb_map.items():
-            if "taunt_level" in bk and bv != 0.0:
-                e_taunt = max(e_taunt, int(round(bv)))
-        e_hp_rec = max(0.0, float(_extract_mval(attrs.get("hpRecoveryPerSec"), 0.0) or 0.0))
-        raw_p_hit = float(_extract_mval(attrs.get("damageHitratePhysical"), 1.0) or 1.0)
-        raw_m_hit = float(_extract_mval(attrs.get("damageHitrateMagical"), 1.0) or 1.0)
-        evade_p = min(0.75, max(0.0, float(bb_map.get("evade.prob") or 0.0)))
-        phys_hitrate = max(0.15, min(1.0, (raw_p_hit if 0.0 < raw_p_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
-        arts_hitrate = max(0.15, min(1.0, (raw_m_hit if 0.0 < raw_m_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
-
-        # Block cost: 0 = unblockable (Wraiths), 2 or 3 = heavy multi-block enemies
-        block_cost = 1
-        if any(k in ability_text for k in ("저지 불가", "저지할 수 없", "저지되지 않")):
-            block_cost = 0
-        elif "저지 가능 수가 3" in ability_text or "3 이상의" in ability_text and "저지" in ability_text:
-            block_cost = 3
-        elif "저지 가능 수가 2" in ability_text or ("2 이상의" in ability_text and "저지" in ability_text):
-            block_cost = 2
-
-        if multi_target_count == 1:
-            if "동시에 3명" in ability_text or "최대 3명" in ability_text:
-                multi_target_count = 3
-            elif "동시에 2명" in ability_text or "최대 2명" in ability_text:
-                multi_target_count = 2
-
-        e_barrier_hp = max(0.0, float(bb_map.get("shield.dynamic") or 0.0))
-        aura_dps = max(0.0, float(bb_map.get("periodic_damage.damage") or 0.0))
-        aura_radius = max(0.0, float(bb_map.get("aura.range_radius") or (1.5 if aura_dps > 0.0 else 0.0)))
-        refraction_res = max(0.0, float(bb_map.get("refracting.magic_resistance") or 0.0))
-        dmg_red = min(0.80, max(0.0, float(bb_map.get("weakness.damage_resistance") or 0.0)))
-        death_spawn_cnt = min(3, max(0, int(round(float(bb_map.get("deadspawn.cnt") or 0.0)))))
-        if death_spawn_cnt == 0 and any("deathrattle.enemy_key" in k for k in bb_keys):
-            death_spawn_cnt = 2
-        if charge_speed_bonus > 0.0 and charge_atk_scale <= 1.0:
-            charge_atk_scale = 1.65
-
-        # Build concise Korean tactical gimmick tags for quick scanning in UI & CLI
-        g_tags: list[str] = []
-        if splash_radius > 0.0 or aoe_skill_radius > 0.0:
-            g_tags.append("광역/스플래시")
-        if splash_def_down_pct >= 0.15:
-            g_tags.append(f"방깎-{int(round(splash_def_down_pct*100))}%")
-        if enrage_atk_bonus >= 0.2:
-            g_tags.append("광폭화")
-        if has_sil_ability:
-            g_tags.append("침묵가능")
-        if is_stealth:
-            g_tags.append("은신")
-        if has_revive:
-            g_tags.append("부활/2페이즈")
-        if deals_true:
-            g_tags.append("트루딜")
-        if deals_arts:
-            g_tags.append("마법딜")
-        if deals_elem:
-            g_tags.append("원소손상")
-        if any(k in ability_text for k in ("저지 불가", "저지할 수 없", "저지당하면", "뒤로 고속 이동", "통과")):
-            g_tags.append("저지회피/돌파")
-        if any(k in ability_text for k in ("자폭", "쓰러질 때", "처치 시", "사망 시")):
-            g_tags.append("사망효과")
-        if any(k in ability_text for k in ("보호막", "실드", "대미지 반사", "회피")):
-            g_tags.append("방어/보호막")
-        if any(k in ability_text for k in ("가속", "돌진", "이동 속도")):
-            g_tags.append("돌진/가속")
-        if lp_reduce >= 2:
-            g_tags.append(f"목표HP-{lp_reduce}")
-
-        entries.append(
-            StageEnemyEntry(
-                enemy_id=eid,
-                name=e_name,
-                description=e_desc,
-                level_type=e_type,
-                motion=e_motion,
-                apply_way=e_apply,
-                races=races,
-                damage_types=dmg_types,
-                life_point_reduce=lp_reduce,
-                count=cnt,
-                max_hp=e_hp,
-                atk=e_atk,
-                defense=e_def,
-                magic_resistance=min(100.0, max(0.0, e_res)),
-                move_speed=e_spd,
-                base_attack_time=e_bat,
-                mass_level=e_mass,
-                range_radius=e_rng,
-                stun_immune=stun_imm,
-                silence_immune=sil_imm,
-                sleep_immune=slp_imm,
-                frozen_immune=frz_imm,
-                levitate_immune=lev_imm,
-                is_stealth=is_stealth,
-                deals_arts=deals_arts,
-                deals_true_damage=deals_true,
-                deals_elemental=deals_elem,
-                has_silenceable_ability=has_sil_ability,
-                has_phase_revive=has_revive,
-                phase_revive_duration=round(phase_revive_duration, 1),
-                phase_revive_atk_bonus=round(phase_revive_atk_bonus, 3),
-                splash_radius=round(splash_radius, 2),
-                splash_def_down_pct=round(splash_def_down_pct, 3),
-                enrage_hp_ratio=round(enrage_hp_ratio, 3),
-                enrage_atk_bonus=round(enrage_atk_bonus, 3),
-                aoe_skill_radius=round(aoe_skill_radius, 2),
-                aoe_skill_atk_scale=round(aoe_skill_atk_scale, 3),
-                aoe_skill_cooldown=round(aoe_skill_cooldown, 2),
-                taunt_level=e_taunt,
-                hp_recovery_per_sec=round(e_hp_rec, 1),
-                phys_hitrate=round(phys_hitrate, 3),
-                arts_hitrate=round(arts_hitrate, 3),
-                block_cost=block_cost,
-                barrier_hp=round(e_barrier_hp, 1),
-                blink_dist=round(blink_dist, 2),
-                blink_cooldown=round(blink_cooldown, 1),
-                stun_on_hit_sec=round(stun_on_hit_sec, 1),
-                stun_skill_cooldown=round(stun_skill_cooldown, 1),
-                multi_target_count=multi_target_count,
-                death_boom_atk_scale=round(death_boom_atk_scale, 3),
-                death_boom_radius=round(death_boom_radius, 2),
-                charge_speed_bonus=round(charge_speed_bonus, 2),
-                charge_atk_scale=round(charge_atk_scale, 2),
-                aura_dps=round(aura_dps, 1),
-                aura_radius=round(aura_radius, 2),
-                refraction_res=round(refraction_res, 1),
-                damage_reduction=round(dmg_red, 3),
-                death_spawn_count=death_spawn_cnt,
-                abilities=abilities,
-                gimmick_tags=g_tags,
-            )
-        )
+        entries.append(entry)
 
         if cnt <= 0:
             continue
+        e_type = entry.level_type
+        e_motion = entry.motion
+        e_apply = entry.apply_way
+        e_rng = entry.range_radius
+        e_def = entry.defense
+        e_res = entry.magic_resistance
+        e_mass = entry.mass_level
+        e_hp = entry.max_hp
+        e_atk = entry.atk
         total_enemies += cnt
         if e_type == "ELITE":
             elite_cnt += cnt
@@ -1318,15 +1827,15 @@ def parse_stage_from_level_json(
             aerial_cnt += cnt
         if e_apply == "RANGED" or e_rng > 1.2:
             ranged_cnt += cnt
-        if is_stealth:
+        if entry.is_stealth:
             stealth_cnt += cnt
-        if deals_arts:
+        if entry.deals_arts:
             arts_cnt += cnt
-        if deals_elem:
+        if entry.deals_elemental:
             elem_cnt += cnt
-        if has_sil_ability:
+        if entry.has_silenceable_ability:
             silenceable_cnt += cnt
-        if has_revive and e_type in ("BOSS", "ELITE"):
+        if entry.has_phase_revive and e_type in ("BOSS", "ELITE"):
             revive_boss_cnt += cnt
         if e_def >= 800.0 and e_res >= 50.0:
             dual_tank_cnt += cnt
@@ -1334,7 +1843,7 @@ def parse_stage_from_level_json(
             light_cnt += cnt
         if e_type in ("ELITE", "BOSS"):
             elite_total_for_cc += cnt
-            if not (stun_imm and frz_imm and slp_imm):
+            if not (entry.stun_immune and entry.frozen_immune and entry.sleep_immune):
                 elite_cc_vuln += cnt
 
         max_hp = max(max_hp, e_hp)
@@ -1347,6 +1856,27 @@ def parse_stage_from_level_json(
         atk_samples.extend([e_atk] * min(cnt, 50))
 
     entries.sort(key=lambda x: (0 if x.level_type == "BOSS" else (1 if x.level_type == "ELITE" else 2), -x.max_hp))
+
+    # Resolve exact child enemy entries referenced by death-split / periodic summon skills
+    entry_ids = {e.enemy_id for e in entries}
+    spawn_pool: dict[str, StageEnemyEntry] = {}
+    for ent in entries:
+        for child_id in (ent.death_spawn_enemy_id, ent.summon_enemy_id):
+            if not child_id or child_id in spawn_pool:
+                continue
+            if child_id in entry_ids:
+                spawn_pool[child_id] = next(x for x in entries if x.enemy_id == child_id)
+            elif child_id in enemy_database:
+                c_lvl, c_ov = db_refs.get(child_id, (0, None))
+                spawn_pool[child_id] = _resolve_stage_enemy_entry(
+                    child_id,
+                    0,
+                    c_lvl,
+                    c_ov,
+                    enemy_database,
+                    hb_enemies,
+                    hb_races,
+                )
 
     enemy_summary = StageEnemySummary(
         total_enemies=total_enemies,
@@ -1377,6 +1907,7 @@ def parse_stage_from_level_json(
         peak_spawn_rate=round(peak_rate, 3),
         early_rush_count=early_rush,
         entries=entries,
+        spawn_pool=spawn_pool,
     )
 
     # Parse official fixed/predefined story squad (`predefines.characterCards` & `characterInsts`)
@@ -1412,7 +1943,24 @@ def parse_stage_from_level_json(
                 sk_lvl = max(1, min(10, int(item.get("mainSkillLvl") or 1)))
                 pot = max(0, min(5, int(inst.get("potentialRank") or 0)))
                 fp_raw = max(0, int(inst.get("favorPoint") or 0))
-                favor_pct = 0 if fp_raw <= 0 else min(100, int(round(fp_raw / 100.0)))
+                # In Arknights level_*.json predefines, favorPoint (0..100/200) is ALREADY trust percent;
+                # only divide by 100 if a raw favorPoint (>200) is ever encountered.
+                if fp_raw <= 0:
+                    favor_pct = 0
+                elif fp_raw <= 200:
+                    favor_pct = min(100, fp_raw)
+                else:
+                    favor_pct = min(100, int(round(fp_raw / 100.0)))
+                eq_id = ""
+                eq_lv = 0
+                raw_eqs = item.get("uniEquipIds")
+                if isinstance(raw_eqs, list):
+                    for eq in raw_eqs:
+                        if isinstance(eq, dict) and eq.get("key"):
+                            lv_cand = max(0, min(3, int(eq.get("level") or 0)))
+                            if lv_cand > eq_lv or not eq_id:
+                                eq_id = str(eq["key"])
+                                eq_lv = lv_cand
                 hid = bool(item.get("hidden", False))
                 r_top, c_top, d_idx = -1, -1, 0
                 if pre_deployed:
@@ -1431,6 +1979,8 @@ def parse_stage_from_level_json(
                         main_skill_lvl=sk_lvl,
                         potential_rank=pot,
                         favor_percent=favor_pct,
+                        equip_id=eq_id,
+                        equip_level=eq_lv,
                         pre_deployed=pre_deployed,
                         row=r_top,
                         col=c_top,
@@ -1442,8 +1992,14 @@ def parse_stage_from_level_json(
         _parse_predef_list(pre_raw.get("characterInsts"), pre_deployed=True)
         _parse_predef_list(pre_raw.get("characterCards"), pre_deployed=False)
 
-    is_predef_flag = bool(stage_meta.get("isPredefined", False))
+    # Parse battlefield gimmick devices (`predefines.tokenInsts` & `tokenCards`)
+    predefined_devices = _extract_predefined_devices(level_json, tile_summary.rows)
+
+    has_predef_cards = any(not pu.pre_deployed for pu in predefined_units)
     is_hard_predef_flag = bool(stage_meta.get("isHardPredefined", False))
+    # Some event fixed-squad stages (e.g. SE-S-1/2, KR-S-1/2, TW-S-1/2) omit `isPredefined=True` in stage_table
+    # despite providing fixed `characterCards` or `isHardPredefined=True`!
+    is_predef_flag = bool(stage_meta.get("isPredefined", False)) or is_hard_predef_flag or has_predef_cards
     is_skill_sel_predef = bool(stage_meta.get("isSkillSelectablePredefined", False))
 
     return StageProfile(
@@ -1463,6 +2019,7 @@ def parse_stage_from_level_json(
         is_hard_predefined=is_hard_predef_flag,
         is_skill_selectable_predefined=is_skill_sel_predef,
         predefined_units=predefined_units,
+        predefined_devices=predefined_devices,
         tiles=tile_summary,
         enemies=enemy_summary,
         tile_grid=tile_grid,
@@ -1514,7 +2071,8 @@ STAGE_TYPE_ORDER: dict[str, int] = {
     "DAILY": 2,
     "CAMPAIGN": 3,
     "ACTIVITY": 4,
-    "CLIMB_TOWER": 5,
+    "ROGUELIKE": 5,
+    "CLIMB_TOWER": 6,
 }
 
 
@@ -1532,7 +2090,10 @@ class StageRepository:
         self.lock_file = lock_file
         self.map_cache_dir = map_cache_dir
         self._stage_table: dict[str, dict[str, Any]] | None = None
+        self._roguelike_table: RoguelikeTable | None = None
+        self._roguelike_checked: bool = False
         self._tile_info: dict[str, dict[str, Any]] | None = None
+        self._trap_info: dict[str, tuple[str, str]] | None = None
         self._zone_names: dict[str, str] | None = None
         self._enemy_db: dict[str, Any] | None = None
         self._enemy_handbook: dict[str, Any] | None = None
@@ -1540,13 +2101,54 @@ class StageRepository:
         self._layout_cache: dict[str, StageMapLayout] = {}
         self._missing_map_keys: set[str] = set()
 
+    def get_roguelike_table(self) -> RoguelikeTable | None:
+        """Lazily load official `roguelike_topic_table.json` (IS2~IS6 themes, stages, difficulties, relics)."""
+        if RoguelikeTable is None:
+            return None
+        if not self._roguelike_checked:
+            self._roguelike_checked = True
+            try:
+                rl_path = _fetch_and_cache_gamedata_file(
+                    "excel/roguelike_topic_table.json",
+                    data_dir=self.data_dir,
+                    lock_file=self.lock_file,
+                )
+                self._roguelike_table = RoguelikeTable.from_file(rl_path)
+            except Exception:
+                self._roguelike_table = None
+        return self._roguelike_table
+
+    def get_roguelike_stage_info(self, stage_id: str) -> RoguelikeStageInfo | None:
+        rl = self.get_roguelike_table()
+        return rl.get_stage(stage_id) if rl is not None else None
+
+    def get_roguelike_difficulty_mod(
+        self,
+        stage_id: str,
+        grade: int = 0,
+    ) -> RoguelikeDifficultyMod | None:
+        rl = self.get_roguelike_table()
+        if rl is None:
+            return None
+        info = rl.get_stage(stage_id)
+        if info is None:
+            return None
+        lvl_json = self.load_level_json_for_stage(stage_id) if info.is_elite else None
+        return rl.compute_difficulty_mod(
+            info.topic_id,
+            grade,
+            floor=info.floor,
+            is_emergency=info.is_elite,
+            level_json=lvl_json,
+        )
+
     def _ensure_stage_table(self) -> None:
         if self._stage_table is None:
             st_path = _fetch_and_cache_gamedata_file(
                 "excel/stage_table.json", data_dir=self.data_dir, lock_file=self.lock_file
             )
             raw = json.loads(st_path.read_text(encoding="utf-8"))
-            self._stage_table = raw.get("stages") or {}
+            self._stage_table = dict(raw.get("stages") or {})
             raw_ti = raw.get("tileInfo") or {}
             self._tile_info = {
                 str(k): {
@@ -1558,11 +2160,58 @@ class StageRepository:
                 for k, v in raw_ti.items()
                 if isinstance(v, dict)
             }
+            # Merge Integrated Strategies (IS2~IS6) playable stages from roguelike_topic_table.json
+            rl = self.get_roguelike_table()
+            if rl is not None:
+                for info in rl.stages():
+                    if info.stage_id in self._stage_table:
+                        continue
+                    tag_parts = [info.theme_short, f"{info.floor}층"]
+                    if info.is_elite:
+                        tag_parts.append("긴급")
+                    if info.is_boss:
+                        tag_parts.append("보스")
+                    self._stage_table[info.stage_id] = {
+                        "stageId": info.stage_id,
+                        "code": info.code,
+                        "name": info.name,
+                        "stageType": "ROGUELIKE",
+                        "zoneId": info.zone_id,
+                        "levelId": info.level_id,
+                        "dangerLevel": " · ".join(tag_parts),
+                        "roguelikeTopicId": info.topic_id,
+                        "roguelikeFloor": info.floor,
+                        "roguelikeIsElite": info.is_elite,
+                        "roguelikeIsBoss": info.is_boss,
+                    }
 
     def get_tile_info(self) -> dict[str, dict[str, Any]]:
         """Return official game `tileInfo` dictionary from `stage_table.json`."""
         self._ensure_stage_table()
         return self._tile_info or {}
+
+    def get_trap_info(self) -> dict[str, tuple[str, str]]:
+        """Return official Korean `(name, description)` map for all `trap_*` gimmick devices."""
+        if self._trap_info is None:
+            out: dict[str, tuple[str, str]] = {}
+            try:
+                ct_path = _fetch_and_cache_gamedata_file(
+                    "excel/character_table.json", data_dir=self.data_dir, lock_file=self.lock_file
+                )
+                raw = json.loads(ct_path.read_text(encoding="utf-8"))
+                for k, v in raw.items():
+                    if not isinstance(v, dict):
+                        continue
+                    ks = str(k)
+                    if not (ks.startswith("trap_") or str(v.get("profession") or "") == "TRAP"):
+                        continue
+                    name = str(v.get("name") or ks).strip()
+                    desc = clean_rich_text(str(v.get("description") or "")).strip()
+                    out[ks] = (name, desc)
+            except Exception:
+                pass
+            self._trap_info = out
+        return self._trap_info
 
     def get_zone_names(self) -> dict[str, str]:
         """Return official Korean zone/chapter labels from `zone_table.json`."""
@@ -1584,6 +2233,12 @@ class StageRepository:
                 self._zone_names = out
             except Exception:
                 self._zone_names = {}
+            rl = self.get_roguelike_table()
+            if rl is not None:
+                for topic in rl.topics():
+                    self._zone_names[f"roguelike_{topic.topic_id}"] = (
+                        f"통합전략 {topic.short_code} · {topic.name}"
+                    )
         return self._zone_names
 
     def _ensure_tables(self) -> None:
@@ -1734,8 +2389,8 @@ class StageRepository:
             and not str(v.get("stageId") or "").endswith("#f#")
         ]
         if exact_code:
-            # Prefer main/hard stages, then entries whose level JSON is cached locally (avoids dead
-            # duplicate event codes like `SV-5` resolving to uncached `act10d5_05` over `act18d3_05`).
+            # Prefer main/hard/training stages, then entries whose level JSON is cached locally (avoids
+            # dead duplicate event codes like `SV-5` resolving to uncached `act10d5_05` over `act18d3_05`).
             try:
                 _srv = str(_load_lock_cached(self.lock_file).get("server", "kr"))
             except Exception:
@@ -1753,7 +2408,7 @@ class StageRepository:
 
             exact_code.sort(
                 key=lambda v: (
-                    0 if str(v.get("stageId", "")).startswith(("main_", "hard_")) else 1,
+                    0 if str(v.get("stageId", "")).startswith(("main_", "hard_", "tr_")) else 1,
                     _is_cached(v),
                     str(v.get("stageId", "")),
                 )
@@ -1781,12 +2436,24 @@ class StageRepository:
         except Exception:
             return None
 
-    def load_stage(self, query: str) -> StageProfile:
-        """Load (fetching and caching level JSON on demand) and parse a StageProfile."""
+    def load_stage(
+        self,
+        query: str,
+        *,
+        roguelike_grade: int | None = None,
+    ) -> StageProfile:
+        """Load (fetching and caching level JSON on demand) and parse a StageProfile.
+
+        For Integrated Strategies (`ROGUELIKE`) stages, applies official Emergency (`FOUR_STAR`)
+        runes and optional Ascension (`roguelike_grade=0..18`) cumulative enemy stat scaling.
+        """
         meta = self.resolve_stage_meta(query)
         sid = str(meta["stageId"])
-        if sid in self._profile_cache:
-            return self._profile_cache[sid]
+        is_rl = str(meta.get("stageType") or "") == "ROGUELIKE"
+        eff_grade = max(0, int(roguelike_grade or 0)) if is_rl else 0
+        cache_key = f"{sid}@N{eff_grade}" if (is_rl and eff_grade > 0) else sid
+        if cache_key in self._profile_cache:
+            return self._profile_cache[cache_key]
 
         level_id = str(meta.get("levelId") or "")
         if not level_id:
@@ -1796,7 +2463,19 @@ class StageRepository:
         profile = parse_stage_from_level_json(
             meta, level_json, self._enemy_db, enemy_handbook=self._enemy_handbook
         )
-        self._profile_cache[sid] = profile
+        if is_rl:
+            rl = self.get_roguelike_table()
+            rl_info = rl.get_stage(sid) if rl is not None else None
+            if rl is not None and rl_info is not None:
+                mod = rl.compute_difficulty_mod(
+                    rl_info.topic_id,
+                    eff_grade,
+                    floor=rl_info.floor,
+                    is_emergency=rl_info.is_elite,
+                    level_json=level_json,
+                )
+                profile = apply_roguelike_scaling_to_profile(profile, mod, stage_info=rl_info)
+        self._profile_cache[cache_key] = profile
         self._layout_cache[sid] = profile.to_map_layout()
         return profile
 

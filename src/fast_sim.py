@@ -19,7 +19,15 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from src.battle_sim import CAMOUFLAGE_TILE_KEYS, HAZARD_TILE_KEYS, StageBattleSchedule, extract_battle_schedule
+from src.battle_sim import (
+    CAMOUFLAGE_TILE_KEYS,
+    HAZARD_TILE_KEYS,
+    StageBattleSchedule,
+    StageHelperSpec,
+    estimate_schedule_horizon,
+    extract_battle_schedule,
+    extract_stage_helper_specs,
+)
 from src.config import FAST_SIM_SO, PROJECT_ROOT
 from src.loadout import OperatorLoadout
 from src.placement import TilePlacementHint
@@ -736,6 +744,56 @@ def _extract_tile_modifier_arrays(
     return t_def, t_reg, t_haz, t_air, t_camo
 
 
+def pack_stage_helper_template(helper: StageHelperSpec) -> PackedAllyTemplate:
+    """Build a C++ template for a non-controllable pre-deployed stage helper (`uses_deploy_limit = -1`)."""
+    dmg_t = 1 if helper.damage_type == "ARTS" else 0
+    is_heal = 1 if helper.damage_type == "HEAL" else 0
+    return PackedAllyTemplate(
+        cost=0.0,
+        rarity=5,
+        max_hp=float(helper.max_hp),
+        defense=float(helper.defense),
+        skill_defense=float(helper.defense),
+        res=float(helper.res),
+        skill_res=float(helper.res),
+        block_cnt=int(helper.block_cnt),
+        skill_block_cnt=int(helper.block_cnt),
+        base_atk=float(helper.atk),
+        base_hits=1,
+        base_interval=float(helper.base_attack_time),
+        base_targets=1,
+        base_dmg_type=dmg_t,
+        base_splash=0.0,
+        skill_atk=float(helper.atk),
+        skill_hits=1,
+        skill_interval=float(helper.base_attack_time),
+        skill_targets=1,
+        skill_dmg_type=dmg_t,
+        skill_splash=0.0,
+        sp_cost=0.0,
+        init_sp=0.0,
+        sp_mode=0,
+        skill_trigger=TRIGGER_AUTO_OR_PASSIVE,
+        skill_duration=0.0,
+        skill_dp_gain=0.0,
+        hp_regen=0.0,
+        skill_hp_regen=0.0,
+        respawn_time=99999.0,
+        retreat_refund_ratio=0.0,
+        dp_on_kill=0.0,
+        dp_on_hit=0.0,
+        can_hit_air=1 if helper.can_hit_air else 0,
+        air_priority=1 if helper.air_priority else 0,
+        is_heal=is_heal,
+        skill_is_heal=is_heal,
+        reveals_stealth=0,
+        is_fast_redeploy=0,
+        cannot_be_healed=0,
+        no_redeploy_cost_inc=1,
+        uses_deploy_limit=-1,
+    )
+
+
 class PackedStageSim:
     """Pre-packed immutable C buffers for one stage (supports both open-loop and interactive sessions)."""
 
@@ -838,6 +896,16 @@ class PackedStageSim:
 
         last_t = sorted_spawns[-1].spawn_time if sorted_spawns else 0.0
         self.last_spawn_time = float(last_t)
+        self.stage_helpers: tuple[tuple[int, int, int, PackedAllyTemplate, np.ndarray], ...] = tuple(
+            (
+                h.row,
+                h.col,
+                h.direction,
+                pack_stage_helper_template(h),
+                np.asarray([r * self.cols + c for r, c in h.range_cells], dtype=np.int32),
+            )
+            for h in extract_stage_helper_specs(stage, level_json)
+        )
         self._cfg = CStageConfig(
             rows=self.rows,
             cols=self.cols,
@@ -847,7 +915,7 @@ class PackedStageSim:
             max_dp=float(stage.max_cost),
             dp_rate=1.0 / max(0.1, float(stage.cost_increase_time)),
             dt=self.dt,
-            max_time=float(min(480.0, max(120.0, last_t + 200.0))),
+            max_time=estimate_schedule_horizon(self.schedule),
         )
 
     def create_session(self, *, lib: ctypes.CDLL | None = None) -> "InteractiveSimSession":
@@ -868,9 +936,16 @@ class PackedStageSim:
         if so is None:
             raise RuntimeError("C++ fast_sim library is not available. Run `stonefish build-accel`.")
 
+        occ_rcs = {(int(row), int(col)) for row, col, _, _, _ in placements}
+        all_items: list[tuple[int, int, PackedAllyTemplate, Sequence[int], Sequence[int]]] = [
+            (hr, hc, htpl, hcells, hcells)
+            for hr, hc, _, htpl, hcells in self.stage_helpers
+            if (hr, hc) not in occ_rcs
+        ]
+        all_items.extend(placements)
         range_flat: list[int] = []
         ally_specs: list[CAllySpec] = []
-        for row, col, tpl, base_cells, skill_cells in placements:
+        for row, col, tpl, base_cells, skill_cells in all_items:
             b_off = len(range_flat)
             range_flat.extend(int(c) for c in base_cells)
             b_len = len(range_flat) - b_off
@@ -950,6 +1025,11 @@ class InteractiveSimSession:
         self._delta = CStepDelta()
         self._res = CSimResult()
         self.num_pool = 0
+        self._obs_num_pool = 0
+        self._scratch_ud: np.ndarray | None = None
+        self._scratch_ld: np.ndarray | None = None
+        self._scratch_ls: np.ndarray | None = None
+        self._scratch_lr: np.ndarray | None = None
         self.cur_time = 0.0
         self.cur_dp = float(stage_sim._cfg.initial_dp)
         self.done = False
@@ -965,13 +1045,21 @@ class InteractiveSimSession:
 
     def reset(self, pool_templates: Sequence[PackedAllyTemplate]) -> None:
         assert self._ptr is not None
-        n = len(pool_templates)
-        specs = (CAllySpec * max(1, n))(*(tpl.to_c_spec() for tpl in pool_templates))
-        self._lib.rt_reset(self._ptr, specs, n)
-        self.num_pool = n
+        helpers = self._stage_sim.stage_helpers
+        n_user = len(pool_templates)
+        n_tot = n_user + len(helpers)
+        all_specs = [tpl.to_c_spec() for tpl in pool_templates]
+        for hr, hc, _, htpl, _ in helpers:
+            all_specs.append(htpl.to_c_spec(row=hr, col=hc))
+        specs = (CAllySpec * max(1, n_tot))(*all_specs)
+        self._lib.rt_reset(self._ptr, specs, n_tot)
+        self.num_pool = n_tot
+        self._obs_num_pool = n_user
         self.cur_time = 0.0
         self.cur_dp = float(self._stage_sim._cfg.initial_dp)
         self.done = False
+        for i, (hr, hc, hdir, _, hcells) in enumerate(helpers):
+            self.deploy(n_user + i, -1, hr, hc, hdir, hcells, hcells)
 
     def deploy(
         self,
@@ -1061,6 +1149,23 @@ class InteractiveSimSession:
         legal_retreat: np.ndarray,
     ) -> None:
         assert self._ptr is not None
+        nu = int(unit_dyn.shape[0])
+        use_scratch = self.num_pool > nu
+        if use_scratch:
+            if self._scratch_ud is None or self._scratch_ud.shape[0] < self.num_pool:
+                self._scratch_ud = np.zeros((self.num_pool, unit_dyn.shape[1]), dtype=unit_dyn.dtype)
+                self._scratch_ld = np.zeros((self.num_pool,), dtype=legal_deploy.dtype)
+                self._scratch_ls = np.zeros((self.num_pool,), dtype=legal_skill.dtype)
+                self._scratch_lr = np.zeros((self.num_pool,), dtype=legal_retreat.dtype)
+            ud_buf = self._scratch_ud
+            ld_buf = self._scratch_ld
+            ls_buf = self._scratch_ls
+            lr_buf = self._scratch_lr
+        else:
+            ud_buf = unit_dyn
+            ld_buf = legal_deploy
+            ls_buf = legal_skill
+            lr_buf = legal_retreat
         c_fp = ctypes.POINTER(ctypes.c_float)
         c_ip = ctypes.POINTER(ctypes.c_int32)
         c_u8p = ctypes.POINTER(ctypes.c_uint8)
@@ -1072,17 +1177,22 @@ class InteractiveSimSession:
             float(retreat_min_stay_sec),
             meta_dyn.ctypes.data_as(c_fp),
             tile_dyn.ctypes.data_as(c_fp),
-            unit_dyn.ctypes.data_as(c_fp),
+            ud_buf.ctypes.data_as(c_fp),
             enemy_dyn.ctypes.data_as(c_fp),
             live_enemy_pad.ctypes.data_as(c_fp),
             upcoming_enemy_pad.ctypes.data_as(c_fp),
             ally_cells_pad.ctypes.data_as(c_fp),
             dmg_cov_pad.ctypes.data_as(c_fp),
             heal_cov_pad.ctypes.data_as(c_fp),
-            legal_deploy.ctypes.data_as(c_u8p),
-            legal_skill.ctypes.data_as(c_u8p),
-            legal_retreat.ctypes.data_as(c_u8p),
+            ld_buf.ctypes.data_as(c_u8p),
+            ls_buf.ctypes.data_as(c_u8p),
+            lr_buf.ctypes.data_as(c_u8p),
         )
+        if use_scratch and nu > 0:
+            unit_dyn[:] = ud_buf[:nu]
+            legal_deploy[:] = ld_buf[:nu]
+            legal_skill[:] = ls_buf[:nu]
+            legal_retreat[:] = lr_buf[:nu]
         self.cur_dp = float(meta_dyn[1]) * float(self._stage_sim._cfg.max_dp)
 
     def get_result(self) -> FastSimOutcome:

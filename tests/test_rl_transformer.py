@@ -927,3 +927,131 @@ def test_v33_features_hold_guard_stage_pool_and_cpp_death_split(lowstar_catalog:
     # 4) CLI flags parse cleanly
     pa = build_parser().parse_args(["eval", "x.pt", "--guard-hold", "--stage-pool", "--verify-top-m", "8"])
     assert pa.guard_hold is True and pa.stage_pool is True and pa.verify_top_m == 8
+
+
+def test_v34_wait_checkpoints_self_bleed_roadblocks_and_stage_helpers(lowstar_catalog: UnitCatalog) -> None:
+    """Verify WAIT_CURRENT_WAVE_TIME, uncapped WAIT_FOR_SECONDS, enemy self-bleed, roadblocks & stage helpers."""
+    from src.battle_sim import (
+        SimRoute,
+        SimRouteStep,
+        SimSpawnEvent,
+        StageBattleSchedule,
+        estimate_schedule_horizon,
+        extract_battle_schedule,
+        extract_stage_helper_specs,
+        simulate_stage_battle,
+    )
+    from src.fast_sim import PackedStageSim
+    from src.stage import StageRepository, StageTileCell, _find_ground_path, extract_predefined_roadblock_cells
+
+    # 1) Ground pathfinding routes around roadblocks and falls back if every lane is sealed
+    grid = [
+        [StageTileCell(row=r, col=c, tile_key="tile_road", buildable_type="MELEE", height_type="LOWLAND", passable_mask="ALL") for c in range(5)]
+        for r in range(3)
+    ]
+    detour = _find_ground_path(grid, (0, 1), (4, 1), allow_diagonal=False, blocked_cells=frozenset({(1, 2)}))
+    assert (2, 1) not in detour and detour[0] == (0, 1) and detour[-1] == (4, 1)
+    sealed = _find_ground_path(grid, (0, 1), (4, 1), allow_diagonal=False, blocked_cells=frozenset({(0, 2), (1, 2), (2, 2)}))
+    assert sealed[0] == (0, 1) and sealed[-1] == (4, 1) and len(sealed) == 5
+
+    # 2) WAIT_CURRENT_WAVE_TIME (clock target) & uncapped WAIT_FOR_SECONDS (180s) + horizon scaling
+    prof, sched0 = build_synthetic_stage("synth:armor")
+    eid0 = prof.enemies.entries[0].enemy_id
+    syn_lvl = {
+        "routes": [
+            {
+                "motionMode": "WALK",
+                "startPosition": {"row": 0, "col": 0},
+                "endPosition": {"row": 0, "col": 2},
+                "checkpoints": [{"type": "WAIT_CURRENT_WAVE_TIME", "time": 90.0}],
+            },
+            {
+                "motionMode": "FLY",
+                "startPosition": {"row": 0, "col": 0},
+                "endPosition": {"row": 0, "col": 2},
+                "checkpoints": [{"type": "WAIT_FOR_SECONDS", "time": 180.0}],
+            },
+        ],
+        "waves": [
+            {
+                "preDelay": 0.0,
+                "fragments": [
+                    {
+                        "preDelay": 0.0,
+                        "actions": [
+                            {"actionType": "SPAWN", "key": eid0, "count": 1, "preDelay": 3.0, "interval": 1.0, "routeIndex": 0},
+                            {"actionType": "SPAWN", "key": eid0, "count": 1, "preDelay": 5.0, "interval": 1.0, "routeIndex": 1},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    sched_w = extract_battle_schedule(prof, syn_lvl)
+    assert sched_w.routes[0].steps[0].wait_sec == pytest.approx(87.0, abs=1e-4)
+    assert sched_w.routes[1].steps[0].wait_sec == pytest.approx(180.0, abs=1e-4)
+    assert estimate_schedule_horizon(sched_w) >= 275.0
+
+    # 3) Negative hp_recovery_per_sec drains enemy HP to death in both Python and C++ without phantom ally deaths
+    bleed_enemy = sched0.spawns[0].enemy.model_copy(
+        update={"max_hp": 1000.0, "hp_recovery_per_sec": -250.0, "aura_dps": 0.0, "move_speed": 0.2, "has_phase_revive": False}
+    )
+    long_rt = SimRoute(motion_mode="WALK", steps=(SimRouteStep(0.0, 0.0, wait_sec=20.0), SimRouteStep(2.0, 0.0)))
+    bleed_sched = StageBattleSchedule(routes={0: long_rt}, spawns=[SimSpawnEvent(spawn_time=0.0, enemy=bleed_enemy, route_index=0)])
+    py_res = simulate_stage_battle(prof, [], _schedule=bleed_sched, dt=0.25, snapshot_interval=1e9)
+    psim = PackedStageSim(prof, schedule=bleed_sched, dt=0.25)
+    sess = psim.create_session()
+    try:
+        sess.reset([])
+        sess.run_to_end()
+        cpp_res = sess.get_result()
+    finally:
+        sess.close()
+    assert py_res.enemies_killed == 1 and py_res.leaked_count == 0 and py_res.ally_deaths == 0
+    assert cpp_res.enemies_killed == 1 and cpp_res.leaked_count == 0 and cpp_res.ally_deaths == 0
+
+    # 4) Cached Ch.8 integration spot-checks (R8-6, R8-8, R8-11, M8-6 + env snapshot with C++ stage helpers)
+    repo = StageRepository()
+    main_dir = repo.data_dir / "kr" / "gamedata" / "levels" / "obt" / "main"
+    if (main_dir / "level_main_08-06.json").is_file():
+        p86, l86 = repo.load_stage("R8-6"), repo.load_level_json_for_stage("R8-6")
+        s86 = extract_battle_schedule(p86, l86)
+        sp9 = next(sp for sp in s86.spawns if sp.route_index == 9)
+        assert sp9.spawn_time + s86.routes[sp9.route_index].steps[0].wait_sec == pytest.approx(90.0, abs=1e-3)
+    if (main_dir / "level_main_08-08.json").is_file():
+        p88, l88 = repo.load_stage("R8-8"), repo.load_level_json_for_stage("R8-8")
+        s88 = extract_battle_schedule(p88, l88)
+        assert s88.routes[3].steps[0].wait_sec == pytest.approx(320.0, abs=1e-3)
+    if (main_dir / "level_main_08-13.json").is_file():
+        p811, l811 = repo.load_stage("R8-11"), repo.load_level_json_for_stage("R8-11")
+        s811 = extract_battle_schedule(p811, l811)
+        rbs = extract_predefined_roadblock_cells(l811, p811.tiles.rows, p811.tiles.cols)
+        assert len(rbs) == 4
+        for sp in s811.spawns:
+            rt = s811.routes[sp.route_index]
+            if rt.motion_mode == "WALK":
+                assert all((int(round(st.row)), int(round(st.col))) not in rbs for st in rt.steps[1:-1])
+        assert max(sum(st.wait_sec for st in rt.steps) for rt in s811.routes.values()) >= 290.0
+    if (main_dir / "level_main_08-09.json").is_file():
+        pm86, lm86 = repo.load_stage("M8-6"), repo.load_level_json_for_stage("M8-6")
+        rager = next(e for e in pm86.enemies.entries if e.enemy_id == "enemy_1062_rager")
+        assert rager.hp_recovery_per_sec == pytest.approx(-330.0, abs=1e-3)
+        assert rager.aura_dps == 0.0
+        helpers = extract_stage_helper_specs(pm86, lm86)
+        assert len(helpers) == 5
+        ps_m86 = PreparedStage(pm86, level_json=lm86, dt=0.25)
+        env = TacticalDeploymentEnv([ps_m86], lowstar_catalog, pool_size=8, backend="cpp", max_steps=6, allow_empty_stop=True)
+        snap = None
+        try:
+            obs = env.reset(0)
+            assert obs["units"].shape[0] == env.max_units
+            snap = env.create_snapshot()
+            env.save_snapshot(snap)
+            obs2, _, _, _ = env.step(env.act_wait_id)
+            assert obs2["units"].shape == obs["units"].shape
+            obs_r = env.restore_snapshot(snap)
+            assert torch.allclose(obs_r["meta"], obs["meta"], atol=1e-5)
+        finally:
+            if snap is not None:
+                env.destroy_snapshot(snap)
+            env.close()
