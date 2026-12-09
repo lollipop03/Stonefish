@@ -812,3 +812,61 @@ def test_v32_regressions_split_enemy_cached_event_and_diverse_near_miss() -> Non
         lvl = repo.load_level_json_for_stage("10-8")
         res = simulate_stage_battle(prof, [], level_json=lvl, dt=0.5)
         assert res.total_enemies >= prof.enemies.total_enemies and res.leaked_count >= 1
+
+
+def test_python_top_m_candidate_reranking_and_cli_flag(lowstar_catalog: UnitCatalog, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify safety-ranked candidate ordering, timeline dedup, early-exit on Python 3★, and `--verify-top-m`."""
+    from types import SimpleNamespace
+    import src.rl_train as rlt
+    from src.main import build_parser
+
+    def _mk(stars: int, hp: float, rew: float, t_sec: float) -> SimpleNamespace:
+        ev = SimpleNamespace(kind="DEPLOY", pool_u_idx=0, row=1, col=1, direction=0, time_sec=t_sec)
+        return SimpleNamespace(
+            stars=stars, min_ally_hp_ratio=hp, leaked_count=0 if stars >= 2 else 1,
+            ally_deaths=0 if stars == 3 else 1, enemies_killed=10, total_enemies=10,
+            reward=rew, timeline=(ev,),
+        )
+
+    c_fragile = _mk(3, 0.05, 8.5, 1.0)
+    c_safe_dup = _mk(3, 0.72, 7.9, 2.0)
+    c_safe = _mk(3, 0.72, 8.0, 2.0)  # identical timeline signature to c_safe_dup
+    c_mid = _mk(3, 0.40, 8.1, 3.0)
+    c_2star = _mk(2, 0.90, 4.0, 4.0)
+    # Higher HP margin ranks ahead inside 3★, while 3★ always beats 2★
+    assert rlt._safety_candidate_key(c_safe) > rlt._safety_candidate_key(c_mid) > rlt._safety_candidate_key(c_fragile) > rlt._safety_candidate_key(c_2star)  # type: ignore[arg-type]
+
+    calls: list[float] = []
+
+    def _fake_replay(_env, _si, _pool, cand):
+        t0 = cand.timeline[0].time_sec
+        calls.append(t0)
+        # First checked (c_safe @ 2.0s) drops to 2★ in Python; second distinct (c_mid @ 3.0s) passes 3★!
+        return _mk(3, 0.55, 8.0, t0) if t0 == 3.0 else _mk(2, 0.0, 3.5, t0)
+
+    monkeypatch.setattr(rlt, "_replay_outcome_in_python", _fake_replay)
+    best_py, used = rlt._rerank_candidates_in_python(
+        None, 0, None, [c_fragile, c_safe_dup, c_safe, c_mid, c_2star], top_m=4  # type: ignore[arg-type]
+    )
+    assert best_py.stars == 3 and best_py.timeline[0].time_sec == 3.0
+    assert calls == [2.0, 3.0] and used == 2  # skipped duplicate 2.0s and stopped early on Python 3★!
+
+    # Restore real replay for end-to-end synthetic check across hybrid/portfolio/repair
+    monkeypatch.undo()
+    prof, sched = build_synthetic_stage("synth:armor")
+    ps = PreparedStage(prof, schedule=sched, dt=0.25)
+    env = TacticalDeploymentEnv([ps], lowstar_catalog, pool_size=8, backend="cpp", max_steps=12, allow_empty_stop=True)
+    try:
+        torch.manual_seed(11)
+        model = TacticalTransformer(TransformerConfig.from_preset("nano", enemy_spatial_bias=True))
+        for mode in ("hybrid", "portfolio", "repair"):
+            ev = evaluate_policy(
+                model, env, verify_backend="python", search_k=4, search_mode=mode,
+                batch_size=2, verify_top_m=3,
+            )
+            assert len(ev.outcomes) == 1 and ev.backend == "python" and np.isfinite(ev.mean_reward)
+    finally:
+        env.close()
+
+    parsed = build_parser().parse_args(["eval", "dummy.pt", "--verify-python", "--verify-top-m", "10"])
+    assert parsed.verify_python is True and parsed.verify_top_m == 10

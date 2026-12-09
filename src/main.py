@@ -509,15 +509,18 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         )
         print(format_eval_report(ev, show_maps=args.show_maps, show_per_stage=not pool_seeds, env=env))
         if args.verify_python and backend != "python":
+            top_m = max(1, int(args.verify_top_m)) if args.search_k > 1 else 1
+            py_lbl = f"transformer(py-verify,top_m={top_m})" if top_m > 1 else "transformer(py-verify)"
             py_ev = evaluate_policy(
                 model,
                 env,
                 pool_seeds=pool_seeds,
                 verify_backend="python",
-                label="transformer(py-verify)",
+                label=py_lbl,
                 search_k=args.search_k,
                 search_temp=args.search_temp,
                 search_mode=args.search_mode,
+                verify_top_m=top_m,
             )
             print(format_eval_report(py_ev, show_per_stage=not pool_seeds, env=env))
     finally:
@@ -734,6 +737,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--baselines", action="store_true")
     p_ev.add_argument("--show-maps", action="store_true")
     p_ev.add_argument("--verify-python", action="store_true")
+    p_ev.add_argument(
+        "--verify-top-m",
+        type=int,
+        default=6,
+        help="Max distinct top safety-ranked C++ candidates to rerank in Python when --verify-python and --search-k > 1 (1 = legacy single replay).",
+    )
     p_ev.set_defaults(func=_cmd_eval)
 
     p_bn = sub.add_parser("bench", help="Benchmark C++17 interactive sim, Python timeline replay & NN.")

@@ -31,7 +31,7 @@ Lightweight Arknights **real-time interactive** tactical battle simulator, `uv`-
 - **Training Algorithms & Test-Time Search (`src/rl_train.py`)**:
   - **`ReST-EM` + Retroactive Snapshot-Rollback Repair (`--rest-rounds`, `--repair-budget`)**: multi-temp batched E-step, safety-ranked persisted `EliteStar3Buffer` (`rank_mode="safety"`, length-balanced `HOLD`, `seed_resume_k1=True`), and multi-root near-miss rollback repair on missed canonical training stages.
   - **Vectorized CPU ZPD `PPO + SIL`**: polishing a `ReST-EM` policy with short on-policy ZPD `PPO + SIL` recalibrates entropy (`0.40 → 0.74–0.80`), improving search diversity, random-roster generalization, and Easy+Hard retention simultaneously.
-  - **5 Search Modes (`--search-mode`)**: `sample`, `portfolio` (batched multi-temp with `stop_on_star3` early-skip), `repair` (`SimSnapshot` failure-guided rollback with emergency `[SAVE]` retreat & leak-plug probes), `beam` (critic-guided), and **`hybrid` (`hybrid-v3` Multi-Root Best-Near-Miss Rollback: batched portfolio → top-3 diverse near-miss snapshot repair)**.
+  - **5 Search Modes (`--search-mode`) + Exact Python Top-`m` Reranking (`--verify-top-m`)**: `sample`, `portfolio` (batched multi-temp with `stop_on_star3` early-skip), `repair` (`SimSnapshot` failure-guided rollback with emergency `[SAVE]` retreat & leak-plug probes), `beam` (critic-guided), and **`hybrid` (`hybrid-v3` Multi-Root Best-Near-Miss Rollback: batched portfolio → top-3 diverse near-miss snapshot repair)**. When `--verify-python` is enabled with `--verify-top-m M` (default `6`), search collects up to multiple distinct C++ `3★` timelines, ranks candidates by `(stars, min_ally_hp_ratio, -(leaks+deaths), kill_rate, reward)`, replays at most `M` unique timelines in exact Python `battle_sim.py`, and exits early on the first verified Python `3★`.
 
 ## Verified Benchmarks & Results
 
@@ -72,7 +72,10 @@ All `hard-val` (`20` unseen hard maps) and `lowstar-val` (`12` unseen easy maps)
 - **`--auto-only` on Hard maps (`1..6★`, `360` loadouts, excludes manual timed skills, zero-shot `J3a`):** `ht60 K1 = 66.7%` (vs `38.3%` heur), unseen `hv20 K1 = 40.0%` (vs `35.0%`), **`hyb16 = 85.0% (17/20)`** (`clk=3.0` permanent infinite-skill toggles).
 - **Limited player boxes & restricted rarities on unseen `hard-val (20)` (zero-shot):** `BoxA_vet30` (`30` `4..6★` ops): `heur 5.0% → 30.0% h16 (6×)`; `BoxB_mid24` (`24` `4..6★`): `0.0% → 10.0% h16`; `BoxC_strict20` (`20` `5..6★`): `5.0% → 30.0% h32 (6×)`; `<=5★` (no `6★`): `heur 0.0% → 15.0% h16`; `<=4★` (`G2_small`): `heur 0.0% → 15.0% h32`.
 - **Untouched random-roster `hv20` (`RAND_STD=(101..505)`, `100` pairs each):** `J1` `R5(6★)=5.0%` (`5×` heur `1.0%`), `R5(5..6★)=8.0%` (vs `6.0%`); `J3a` `R5(4..6★)=5.0%` (`2.5×` heur `2.0%`), `R5(1..6★)=5.0%` (= heur). On `RAND_FRESH=(601..605)` `cat56`: `J1` beat heuristic on clear (`29%` vs `27%`) and kills (`47.4%` vs `44.7%`; `3★` `7%` vs `9%`).
-- **C++↔Python search parity note:** At greedy `K=1`, Python matches or exceeds C++ (`50%` vs `45–50%` on `hard-val`, `83.3%` vs `75%` on `lowstar-val`). Under C++-scored `hybrid-v3` with `stop_on_star3=True`, returning the first C++ `3★` picks tighter margins sensitive to dynamic split/summon enemies (`10-8`, `DH-8`): `J3a h32` reaches **`65.0% (13/20)`** exact Python `3★` (`19/20` clear agree) and `J1 h48` + `J3a h32` verify **`16/20 (80.0%)` distinct unseen hard maps** individually to exact Python `3★`.
+- **Exact Python `battle_sim.py` top-`m` candidate reranking (`verify_top_m`, unseen `hard-val` `20` maps, same `search_k` C++ budget):**
+  - `J3a.best` (`hybrid K=32`): `m=1` **`65.0%` (`13/20`)** → `m=6` **`90.0%` (`18/20`, `99.3%` kills, `61.8%` minHP, `6.49s/map`)** → `m=10` **`95.0%` (`19/20`, `65.0%` minHP, `5.06s/map` — `+30.0pp` exact Python `3★`, missing only `LS-6`!)**.
+  - `J1.best` (`hybrid K=48`): `m=1` **`55.0%` (`11/20`)** → `m=6` **`80.0%` (`16/20`, `4.50s/map`)** → `m=10` **`90.0%` (`18/20`, `100.0% = 20/20` clear, `99.8%` kills, `6.20s/map` — `+35.0pp`!)**.
+  - Single remaining `hard-val` miss (`LS-6`): zero natural DP regen (`cost_increase_time = 99999.0`); greedy `t=0` openings spent all 30 starting DP on two ranged DPS ops (`u=2` for 187s, still killing `58/60`) instead of a vanguard DP generator.
 
 ### Transfer & Fine-Tuning Results (from `v3_d2b_lowcplx_tiny45.best.pt`)
 
@@ -142,9 +145,9 @@ uv run stonefish eval checkpoints/v3_d2b_lowcplx_tiny45.best.pt \
 
 uv run stonefish eval checkpoints/v3_j3a_ppo_sil_polish.best.pt \
   --stages real:hard-val --max-rarity 6 --search-k 32 --search-mode hybrid \
-  --verify-python --show-maps
+  --verify-python --verify-top-m 10 --show-maps
 
-# 8. Run full test suite (30 tests)
+# 8. Run full test suite (31 tests)
 uv run pytest -v
 ```
 

@@ -957,6 +957,8 @@ def search_stage_repair(
     replay_actions: Sequence[tuple[int, int, int]] | None = None,
     record_transitions: bool = False,
     stop_on_star3: bool = True,
+    star3_target: int = 1,
+    collect_outcomes: list[EpisodeOutcome] | None = None,
 ) -> tuple[EpisodeOutcome, list[_RawTrans]]:
     """Failure-guided C++ `SimSnapshot` rollback search for hard maps.
 
@@ -1010,11 +1012,15 @@ def search_stage_repair(
                 assert out is not None
                 best_out = out
                 best_trs = list(prefix_trs) if record_transitions else []
+                if collect_outcomes is not None:
+                    collect_outcomes.append(out)
                 break
             obs = n_obs
 
         assert best_out is not None
-        if max_b <= 1 or (stop_on_star3 and best_out.stars == 3) or not snaps:
+        s3_goal = max(1, int(star3_target))
+        s3_found = 1 if best_out.stars == 3 else 0
+        if max_b <= 1 or (stop_on_star3 and s3_found >= s3_goal) or not snaps:
             return best_out, best_trs
 
         # 2) Build prioritized rollback step indices right before the first leak/death or HOLD
@@ -1116,12 +1122,16 @@ def search_stage_repair(
                 cur_o = n_obs
 
             assert out is not None
+            if collect_outcomes is not None:
+                collect_outcomes.append(out)
+            if out.stars == 3:
+                s3_found += 1
             if (out.stars, out.reward) > (best_out.stars, best_out.reward):
                 best_out = out
                 if record_transitions:
                     best_trs = prefix_trs[:tb] + suf_trs
-                if stop_on_star3 and best_out.stars == 3:
-                    return best_out, best_trs
+            if stop_on_star3 and s3_found >= s3_goal:
+                return best_out, best_trs
         return best_out, best_trs
     finally:
         for sp in snaps:
@@ -1244,8 +1254,9 @@ def evaluate_policy(
     search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid"
     search_seed: int = 0,
     stop_on_star3: bool = False,
+    verify_top_m: int = 1,
 ) -> EvalSummary:
-    """Batched evaluation supporting canonical/random rosters & test-time search modes."""
+    """Batched evaluation supporting canonical/random rosters, search modes & top-m Python reranking."""
     model.eval()
     tasks: list[tuple[int, list[int] | None]] = []
     if pool_seeds:
@@ -1265,6 +1276,9 @@ def evaluate_policy(
     mode = str(search_mode).lower().strip()
     if mode not in ("sample", "portfolio", "repair", "beam", "hybrid"):
         raise ValueError(f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid.")
+    do_py_verify = verify_backend is not None and verify_backend != env.backend
+    top_m = max(1, int(verify_top_m))
+    rerank = do_py_verify and top_m > 1
 
     if k_runs == 1 and mode != "beam":
         outcomes = _run_batched_eval_tasks(
@@ -1283,7 +1297,7 @@ def evaluate_policy(
                 best_outs: list[EpisodeOutcome] = []
                 for si, pool in tasks:
                     bo = search_stage_beam(model, w_env, si, pool, width=width, branches_per_beam=2, temp=search_temp)
-                    if verify_backend is not None and verify_backend != env.backend:
+                    if do_py_verify:
                         bo = _replay_outcome_in_python(env, si, pool, bo)
                     best_outs.append(bo)
                 return _summarize(label, best_outs)
@@ -1295,10 +1309,15 @@ def evaluate_policy(
             try:
                 best_outs = []
                 for si, pool in tasks:
+                    cands: list[EpisodeOutcome] = []
                     bo, _ = search_stage_repair(
-                        model, w_env, si, pool, budget=k_runs, base_temp=search_temp, stop_on_star3=True
+                        model, w_env, si, pool, budget=k_runs, base_temp=search_temp,
+                        stop_on_star3=True, star3_target=top_m if rerank else 1,
+                        collect_outcomes=cands if rerank else None,
                     )
-                    if verify_backend is not None and verify_backend != env.backend:
+                    if rerank and cands:
+                        bo, _ = _rerank_candidates_in_python(env, si, pool, cands, top_m=top_m)
+                    elif do_py_verify:
                         bo = _replay_outcome_in_python(env, si, pool, bo)
                     best_outs.append(bo)
                 return _summarize(label, best_outs)
@@ -1314,12 +1333,36 @@ def evaluate_policy(
         for ti, o in enumerate(det_outs):
             all_candidates[ti].append(o)
 
+        py_best: dict[int, EpisodeOutcome] = {}
+        py_checked_sigs: dict[int, set[tuple]] = {}
+        py_used: dict[int, int] = {}
+
         if mode == "hybrid":
-            # Best-Near-Miss Multi-Root Rollback (hybrid-v3):
-            # 1) Fast batched multi-temp portfolio restarts (early-skipping 3★) keeping up to 3 DIVERSE
-            #    near-miss traces (distinct 2-step openings ranked by stars, -(lk+dth), kills, reward).
-            # 2) Surgical C++ snapshot rollback repair right before the failure across top near-miss roots!
-            missed_idx = [ti for ti, o in enumerate(det_outs) if o.stars < 3]
+            # Best-Near-Miss Multi-Root Rollback (hybrid-v3) with optional lazy Python top-m reranking:
+            # 1) When `rerank` is active, immediately check greedy K=1 C++ 3★ candidates in Python so
+            #    already-verified stages skip portfolio/repair work cleanly.
+            # 2) Run fast batched multi-temp portfolio restarts keeping up to 3 DIVERSE near-miss traces
+            #    and collecting up to `star3_target` distinct C++ 3★ candidates (`1` when not reranking).
+            # 3) If `rerank`, verify top distinct safety-ranked candidates in Python (early-exit on 3★!).
+            # 4) Spend rollback `repair` budget on stages still < 3★ (in C++, or in Python when reranking).
+            if rerank:
+                missed_idx = []
+                for ti, o in enumerate(det_outs):
+                    if o.stars == 3:
+                        si, pool = tasks[ti]
+                        seen_s = py_checked_sigs.setdefault(ti, set())
+                        po, used_n = _rerank_candidates_in_python(
+                            env, si, pool, [o], top_m=1, already_checked=seen_s
+                        )
+                        py_best[ti] = po
+                        py_used[ti] = used_n
+                        if po.stars < 3:
+                            missed_idx.append(ti)
+                    else:
+                        missed_idx.append(ti)
+            else:
+                missed_idx = [ti for ti, o in enumerate(det_outs) if o.stars < 3]
+
             if missed_idx and k_runs > 1:
                 port_k = max(1, int(round((k_runs - 1) * 0.60)))
                 rep_total = max(2, (k_runs - 1) - port_k)
@@ -1331,11 +1374,34 @@ def evaluate_policy(
                     for ti in missed_idx
                     for r in range(port_k)
                 ]
+                port_s3_target = min(top_m, max(2, (top_m + 1) // 2 + 1)) if rerank else 1
                 _run_portfolio_tasks(
                     model, env, stasks, all_candidates, batch_size=batch_size,
-                    top_traces=top_traces, max_roots=max_roots, stop_on_star3=True,
+                    top_traces=top_traces, max_roots=max_roots,
+                    stop_on_star3=True, star3_target=port_s3_target,
                 )
-                still_missed = [ti for ti in missed_idx if max(o.stars for o in all_candidates[ti]) < 3]
+                if rerank:
+                    still_missed = []
+                    for ti in missed_idx:
+                        # Only spend portfolio-stage Python reranks on stages with >=1 C++ 3★ (reserve budget
+                        # for rollback candidates if portfolio found no C++ 3★ yet).
+                        has_cpp_s3 = any(o.stars == 3 for o in all_candidates[ti])
+                        rem_py = max(0, top_m - py_used.get(ti, 0))
+                        if has_cpp_s3 and rem_py > 0:
+                            si, pool = tasks[ti]
+                            seen_s = py_checked_sigs.setdefault(ti, set())
+                            budget_now = max(1, rem_py - 2) if rem_py >= 4 else rem_py
+                            po, used_n = _rerank_candidates_in_python(
+                                env, si, pool, all_candidates[ti], top_m=budget_now,
+                                already_checked=seen_s, best_py=py_best.get(ti),
+                            )
+                            py_best[ti] = po
+                            py_used[ti] = py_used.get(ti, 0) + used_n
+                        if py_best.get(ti) is None or py_best[ti].stars < 3:
+                            still_missed.append(ti)
+                else:
+                    still_missed = [ti for ti in missed_idx if max(o.stars for o in all_candidates[ti]) < 3]
+
                 if still_missed and rep_total >= 2:
                     w_rep = env.clone_shared()
                     try:
@@ -1358,6 +1424,7 @@ def evaluate_policy(
                                 else:
                                     rb = rem_b
                                 rem_b -= rb
+                                rep_cands: list[EpisodeOutcome] = []
                                 bo, _ = search_stage_repair(
                                     model,
                                     w_rep,
@@ -1368,15 +1435,33 @@ def evaluate_policy(
                                     root_temp=0.0,
                                     replay_actions=nm_trace,
                                     stop_on_star3=True,
+                                    star3_target=min(3, top_m) if rerank else 1,
+                                    collect_outcomes=rep_cands if rerank else None,
                                 )
-                                all_candidates[ti].append(bo)
-                                if bo.stars == 3:
-                                    break
+                                if rerank and rep_cands:
+                                    all_candidates[ti].extend(rep_cands)
+                                    # Immediately test any newly found C++ 3★ in Python so we stop early on success
+                                    new_s3 = [c for c in rep_cands if c.stars == 3]
+                                    rem_py = max(0, top_m - py_used.get(ti, 0))
+                                    if new_s3 and rem_py > 0:
+                                        seen_s = py_checked_sigs.setdefault(ti, set())
+                                        po, used_n = _rerank_candidates_in_python(
+                                            env, si, pool, new_s3, top_m=min(2, rem_py),
+                                            already_checked=seen_s, best_py=py_best.get(ti),
+                                        )
+                                        py_best[ti] = po
+                                        py_used[ti] = py_used.get(ti, 0) + used_n
+                                        if po.stars == 3:
+                                            break
+                                else:
+                                    all_candidates[ti].append(bo)
+                                    if bo.stars == 3:
+                                        break
                     finally:
                         w_rep.close()
         else:
             port_sched = (0.35, 0.55, 0.75, 0.95, 1.15, 1.35)
-            expand_idx = [ti for ti, o in enumerate(det_outs) if (not stop_on_star3 or o.stars < 3)]
+            expand_idx = [ti for ti, o in enumerate(det_outs) if (not stop_on_star3 or rerank or o.stars < 3)]
             stasks = [
                 (
                     ti,
@@ -1389,15 +1474,32 @@ def evaluate_policy(
             ]
             if stasks:
                 _run_portfolio_tasks(
-                    model, env, stasks, all_candidates, batch_size=batch_size, stop_on_star3=stop_on_star3
+                    model, env, stasks, all_candidates, batch_size=batch_size,
+                    stop_on_star3=stop_on_star3, star3_target=top_m if (stop_on_star3 and rerank) else 1,
                 )
 
         best_outs = []
         for ti, cands in enumerate(all_candidates):
-            best_o = max(cands, key=lambda o: (o.stars, o.reward))
-            if verify_backend is not None and verify_backend != env.backend:
-                best_o = _replay_outcome_in_python(env, tasks[ti][0], tasks[ti][1], best_o)
-            best_outs.append(best_o)
+            if rerank:
+                cur_py = py_best.get(ti)
+                rem_py = max(0, top_m - py_used.get(ti, 0))
+                if cur_py is not None and cur_py.stars == 3:
+                    best_outs.append(cur_py)
+                elif rem_py > 0:
+                    seen_s = py_checked_sigs.setdefault(ti, set())
+                    po, _ = _rerank_candidates_in_python(
+                        env, tasks[ti][0], tasks[ti][1], cands, top_m=rem_py,
+                        already_checked=seen_s, best_py=cur_py,
+                    )
+                    best_outs.append(po)
+                else:
+                    assert cur_py is not None
+                    best_outs.append(cur_py)
+            else:
+                best_o = max(cands, key=lambda o: (o.stars, o.reward))
+                if do_py_verify:
+                    best_o = _replay_outcome_in_python(env, tasks[ti][0], tasks[ti][1], best_o)
+                best_outs.append(best_o)
         return _summarize(label, best_outs)
     finally:
         torch.random.set_rng_state(torch_state)
@@ -1434,6 +1536,73 @@ def _record_diverse_near_miss(
         bucket.sort(key=lambda x: x[0], reverse=True)
 
 
+def _timeline_signature(out: EpisodeOutcome) -> tuple:
+    """Compact deduplication key for interactive timelines (0.25s tick precision)."""
+    return tuple(
+        (ev.kind, ev.pool_u_idx, ev.row, ev.col, ev.direction, int(round(ev.time_sec * 4.0)))
+        for ev in out.timeline
+    )
+
+
+def _safety_candidate_key(out: EpisodeOutcome) -> tuple[int, float, int, float, float]:
+    """Rank C++ search candidates by exact stars, then HP safety margin inside 3★ (robust to Python replay)."""
+    return (
+        out.stars,
+        float(out.min_ally_hp_ratio) if out.stars == 3 else 0.0,
+        -(out.leaked_count + out.ally_deaths),
+        out.enemies_killed / max(1, out.total_enemies),
+        out.reward,
+    )
+
+
+def _py_outcome_key(out: EpisodeOutcome) -> tuple[int, int, float, float]:
+    return (
+        out.stars,
+        -(out.leaked_count + out.ally_deaths),
+        out.enemies_killed / max(1, out.total_enemies),
+        out.reward,
+    )
+
+
+def _rerank_candidates_in_python(
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None,
+    candidates: Sequence[EpisodeOutcome],
+    *,
+    top_m: int,
+    already_checked: set[tuple] | None = None,
+    best_py: EpisodeOutcome | None = None,
+) -> tuple[EpisodeOutcome, int]:
+    """Replay up to `top_m` top distinct C++ candidates in Python `battle_sim.py`, stopping early on 3★."""
+    seen = already_checked if already_checked is not None else set()
+    uniq: list[tuple[tuple, EpisodeOutcome]] = []
+    local_seen: set[tuple] = set()
+    for c in sorted(candidates, key=_safety_candidate_key, reverse=True):
+        sig = _timeline_signature(c)
+        if sig in seen or sig in local_seen:
+            continue
+        local_seen.add(sig)
+        uniq.append((sig, c))
+
+    used = 0
+    cur_best = best_py
+    for sig, c in uniq[: max(1, int(top_m))]:
+        seen.add(sig)
+        po = _replay_outcome_in_python(env, stage_idx, pool_indices, c)
+        used += 1
+        if cur_best is None or _py_outcome_key(po) > _py_outcome_key(cur_best):
+            cur_best = po
+        if po.stars == 3:
+            break
+
+    if cur_best is None:
+        fallback = max(candidates, key=_safety_candidate_key)
+        cur_best = _replay_outcome_in_python(env, stage_idx, pool_indices, fallback)
+        used += 1
+    return cur_best, used
+
+
 def _run_portfolio_tasks(
     model: TacticalTransformer,
     env: TacticalDeploymentEnv,
@@ -1445,16 +1614,22 @@ def _run_portfolio_tasks(
     top_traces: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]] | None = None,
     max_roots: int = 3,
     stop_on_star3: bool = False,
+    star3_target: int = 1,
 ) -> None:
     """Group stochastic rollouts by temperature for lockstep batched inference (optional 3★ early-skip)."""
     stasks.sort(key=lambda x: x[3])
     bsz = max(1, min(batch_size, len(stasks)))
     workers = [env.clone_shared() for _ in range(bsz)]
-    solved_ti: set[int] = (
-        {ti for ti, cands in enumerate(all_candidates) if any(o.stars == 3 for o in cands)}
-        if stop_on_star3
-        else set()
-    )
+    s3_goal = max(1, int(star3_target))
+    s3_sigs: dict[int, set[tuple]] = {}
+    solved_ti: set[int] = set()
+    if stop_on_star3:
+        for ti, cands in enumerate(all_candidates):
+            sigs = {_timeline_signature(o) for o in cands if o.stars == 3}
+            if sigs:
+                s3_sigs[ti] = sigs
+                if len(sigs) >= s3_goal:
+                    solved_ti.add(ti)
     keep_tr = (best_traces is not None) or (top_traces is not None)
     try:
         pos_i = 0
@@ -1492,7 +1667,10 @@ def _run_portfolio_tasks(
                         ti_id = chunk[k][0]
                         all_candidates[ti_id].append(out)
                         if stop_on_star3 and out.stars == 3:
-                            solved_ti.add(ti_id)
+                            ss = s3_sigs.setdefault(ti_id, set())
+                            ss.add(_timeline_signature(out))
+                            if len(ss) >= s3_goal:
+                                solved_ti.add(ti_id)
                         elif keep_tr and traces is not None and out.stars < 3:
                             if top_traces is not None:
                                 _record_diverse_near_miss(top_traces, ti_id, out, traces[k], max_roots=max_roots)
