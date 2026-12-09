@@ -13,12 +13,12 @@ Lightweight Arknights **real-time interactive** tactical battle simulator, `uv`-
 - **Spatial-Bias Pointer Transformer (`src/rl_model.py`)**:
   - **Zero operator-ID embeddings**: encodes operators strictly via continuous combat stats, rarity, skill-trigger flags, fast-redeploy & refund traits, live HP/SP/cooldown/range state, and exact per-tile range projections — generalizing flexibly across unseen rosters and transferring zero-shot between Easy and Hard maps.
   - **`SpatialEncoderBlock`**: Pre-Norm `RMSNorm`, fused-QKV PyTorch SDPA, `gelu` or **`swiglu`** FFN, **2D ALiBi distance bias** across tiles and deployed units, plus optional **`--enemy-spatial-bias` (`enemy_spatial_bias=True`)** attending directly over active enemy `(row, col)` geometry.
-  - **Token schema (v3.2)**: `[CLS]` (`28`), `TILE` (`24`), `UNIT` (`44` = `24` static + `20` live), `ENEMY` (**`22`** = live state + upcoming wave lookahead), role-match pairwise tile features (**`12`**), direction features (**`9`**).
+  - **Token schema (v3.3, zero-padded backward-compatible loader)**: `[CLS]` (**`30`** = `12` static + `12` live `meta_dyn` + `4` coverage/progress + `2` zero-DP-regen / active-DP-generator flags), `TILE` (**`26`** = `13` static + `11` live `tile_dyn` + `2` early-arrival urgency / early-30s rush threat), `UNIT` (`44` = `24` static + `20` live), `ENEMY` (`22` = live state + upcoming wave lookahead), role-match pairwise tile features (`12`), direction features (`9`).
   - **Dual Critic**: state-value `V(s)` plus auxiliary **`P(3★ | s)`** prediction head.
-  - **Presets (`gelu` / `swiglu`)**: `nano` (`32,834` / `32,578`), `micro` (`62,560` / `63,200`), `tiny` (`88,504` / `88,504`, default), `small` (`153,832` / `154,856`), **`medium`** (`d=80, h=4, L=3, ff=160`: `288,444` / **`286,524`**, `1.12 MB`), **`large`** (`d=96, h=6, L=3, ff=192`: `412,178`).
+  - **Presets (`gelu` / `swiglu`, v3.3 dims)**: `nano`, `micro`, `tiny`, `small`, **`medium`** (`d=80, h=4, L=3, ff=160`: `286,844` `swiglu`, `1.12 MB`), **`large`** (`d=96, h=6, L=3, ff=192`).
 - **Interactive C++17 `SimSession` + `SimSnapshot` Rollback (`src/fast_sim.cpp`, `src/fast_sim.py`) & Exact Python Replay (`src/battle_sim.py`)**:
   - Persistent stateful `rt_*` C ABI with zero-malloc `rt_fill_obs` and `< 2 us` mutable **`rt_snapshot_{create,save,restore,destroy}`** state rewinding for failure-guided rollback and beam search.
-  - Supports `max_time = min(480, max(120, last_spawn + 200))`, `tile_grass` camouflage, `tile_defup`/`tile_healing`/`tile_gazebo`/hazards, active `skill_defense`/`skill_res`/`skill_hp_regen`, multi-hit DEF, instant power-strikes, on-deploy skills, Charger 100% refund & `+1 DP` on kill, Agent `+1 DP` on hit, `cannot_be_healed`, and `EV_NEAR_GOAL` immediate wake.
+  - Supports `max_time = min(480, max(120, last_spawn + 200))`, `tile_grass` camouflage, `tile_defup`/`tile_healing`/`tile_gazebo`/hazards, active `skill_defense`/`skill_res`/`skill_hp_regen`, multi-hit DEF, instant power-strikes, on-deploy skills, Charger 100% refund & `+1 DP` on kill, Agent `+1 DP` on hit, `cannot_be_healed`, `EV_NEAR_GOAL` immediate wake, and **buffered death-split child spawning + death-explosion ARTS damage** matching `battle_sim.py` (`10-8`: `26/26`, `DH-8`: `33`).
   - `simulate_stage_battle(..., scripted_events=...)` in `src/battle_sim.py` replays exact timestamped `DEPLOY`/`SKILL`/`RETREAT`/`REDEPLOY` timelines in Python (including dynamic split/summon enemy stages such as `10-8` and `DH-8`).
 - **Easy / Hard Difficulty Classification & Disjoint Multi-Map Presets (`src/rl_env.py`, `src/main.py`)**:
   - `classify_stage_difficulty` + `stonefish list-stages --difficulty {easy,hard}`:
@@ -75,7 +75,11 @@ All `hard-val` (`20` unseen hard maps) and `lowstar-val` (`12` unseen easy maps)
 - **Exact Python `battle_sim.py` top-`m` candidate reranking (`verify_top_m`, unseen `hard-val` `20` maps, same `search_k` C++ budget):**
   - `J3a.best` (`hybrid K=32`): `m=1` **`65.0%` (`13/20`)** → `m=6` **`90.0%` (`18/20`, `99.3%` kills, `61.8%` minHP, `6.49s/map`)** → `m=10` **`95.0%` (`19/20`, `65.0%` minHP, `5.06s/map` — `+30.0pp` exact Python `3★`, missing only `LS-6`!)**.
   - `J1.best` (`hybrid K=48`): `m=1` **`55.0%` (`11/20`)** → `m=6` **`80.0%` (`16/20`, `4.50s/map`)** → `m=10` **`90.0%` (`18/20`, `100.0% = 20/20` clear, `99.8%` kills, `6.20s/map` — `+35.0pp`!)**.
-  - Single remaining `hard-val` miss (`LS-6`): zero natural DP regen (`cost_increase_time = 99999.0`); greedy `t=0` openings spent all 30 starting DP on two ranged DPS ops (`u=2` for 187s, still killing `58/60`) instead of a vanguard DP generator.
+  - **v3.3 fixes (`META_DIM=30`, `TILE_DIM=26`, `--guard-hold`, `--stage-pool`, `hybrid` DP-gen opening branch, C++ death-splitters):**
+    - `10-8` (`26/26`) and `DH-8` (`33`) now match Python dynamic split-enemy totals identically in C++ `fast_sim`.
+    - `J1.best` (`hybrid K=48`, `--guard-hold`, `m=6`) rose **`80.0% → 95.0% (19/20, +15pp)`** exact Python `3★` (`5.13s/map`, `65.0%` minHP).
+    - 2-round feature-activation `ReST-EM` polish (`v3_m1_v33_polish.best.pt`, `355` eps, `early_step_boost=1.4`, `no_dp_stage_boost=2.2`) lifted `J3a` unseen `hard-val` greedy `K=1` **`40.0% → 50.0% (10/20)`** exact Python `3★` (`35% → 45%` C++), held **`90.0% (18/20)`** `hyb32 m=10`, and unlocked `LS-6` from `0★ 47/60 (u=2)` → **`2★ 60/60 (0 leaks, 1 death, u=7)`** even on the fixed canonical pool.
+    - Core-preserving stage-aware pool (`--stage-pool`, swapping only `1–2` trailing slots `idx >= 6`): `J1` `h48 m=10` cleared **`20/20 (100.0%)`** in Python with **`99.9%` mean kills** (`LS-6`: `59/60, d=0, u=11`); `M1` `h32 m=10` reached **`85.0% (17/20)`** (`LS-6`: `2★ 60/60, d=1, u=9`).
 
 ### Transfer & Fine-Tuning Results (from `v3_d2b_lowcplx_tiny45.best.pt`)
 
@@ -143,11 +147,11 @@ uv run stonefish eval checkpoints/v3_d2b_lowcplx_tiny45.best.pt \
   --stages real:lowstar-val --max-rarity 4 --search-k 8 \
   --pool-seeds 101,202,303,404,505 --baselines --verify-python --show-maps
 
-uv run stonefish eval checkpoints/v3_j3a_ppo_sil_polish.best.pt \
-  --stages real:hard-val --max-rarity 6 --search-k 32 --search-mode hybrid \
-  --verify-python --verify-top-m 10 --show-maps
+uv run stonefish eval checkpoints/v3_j1_medium_esb_hard140.best.pt \
+  --stages real:hard-val --max-rarity 6 --search-k 48 --search-mode hybrid \
+  --guard-hold --verify-python --verify-top-m 6 --show-maps
 
-# 8. Run full test suite (31 tests)
+# 8. Run full test suite (32 tests)
 uv run pytest -v
 ```
 

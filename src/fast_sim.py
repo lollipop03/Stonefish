@@ -88,6 +88,9 @@ class CSpawnSpec(ctypes.Structure):
         ("revive_invuln", ctypes.c_float),
         ("splash_radius", ctypes.c_float),
         ("hp_regen", ctypes.c_float),
+        ("death_spawn_count", ctypes.c_int32),
+        ("death_boom_atk_scale", ctypes.c_float),
+        ("death_boom_radius", ctypes.c_float),
     ]
 
 
@@ -785,6 +788,9 @@ class PackedStageSim:
             ) else 0
             rr = float(en.range_radius or 0.0)
             is_rng = 1 if (en.apply_way in ("RANGED", "ALL") or rr > 0.5) else 0
+            boom_sc = float(getattr(en, "death_boom_atk_scale", 0.0) or 0.0)
+            if boom_sc <= 0.0 and "사망효과" in (getattr(en, "gimmick_tags", ()) or ()):
+                boom_sc = 2.2
             spawn_list.append(
                 CSpawnSpec(
                     spawn_time=float(sp.spawn_time),
@@ -808,6 +814,9 @@ class PackedStageSim:
                     revive_invuln=float(en.phase_revive_duration or 3.0),
                     splash_radius=float(en.splash_radius or 0.0),
                     hp_regen=float(en.hp_recovery_per_sec or 0.0),
+                    death_spawn_count=max(0, int(getattr(en, "death_spawn_count", 0) or 0)),
+                    death_boom_atk_scale=max(0.0, boom_sc),
+                    death_boom_radius=float(getattr(en, "death_boom_radius", 0.0) or 0.0),
                 )
             )
 

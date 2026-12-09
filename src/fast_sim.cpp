@@ -59,6 +59,9 @@ struct CSpawnSpec {
     float revive_invuln;
     float splash_radius;
     float hp_regen;
+    int32_t death_spawn_count;
+    float death_boom_atk_scale;
+    float death_boom_radius;
 };
 
 struct CAllySpec {
@@ -213,9 +216,13 @@ struct EnemyState {
     int32_t spec_idx;
     int32_t route_idx;
     int32_t step_idx;
+    int32_t block_cost;
     float col;
     float row;
     float hp;
+    float max_hp;
+    float atk;
+    float move_speed;
     float wait_left;
     float atk_cd;
     float revive_invuln;
@@ -225,6 +232,14 @@ struct EnemyState {
     bool revived;
     bool stealth;
     bool near_goal_notified;
+    bool is_spawned_child;
+};
+
+struct PendingBoom {
+    float col;
+    float row;
+    float radius;
+    float arts_atk;
 };
 
 struct SimSnapshot {
@@ -252,6 +267,8 @@ struct SimSnapshot {
     int32_t redeploy_count = 0;
     int32_t save_retreat_count = 0;
     int32_t alive_enemies = 0;
+    int32_t spawned_extra = 0;
+    float extra_enemy_hp = 0.0f;
     float dp = 0.0f;
     float total_dp_spent = 0.0f;
     float damage_dealt = 0.0f;
@@ -302,6 +319,8 @@ struct SimSession {
 
     // Battle state
     std::vector<EnemyState> enemies;
+    std::vector<EnemyState> pending_children;
+    std::vector<PendingBoom> pending_booms;
     std::vector<int32_t> target_buf;
     int32_t next_spawn = 0;
     int32_t deploy_seq = 0;
@@ -317,6 +336,8 @@ struct SimSession {
     int32_t redeploy_count = 0;
     int32_t save_retreat_count = 0;
     int32_t alive_enemies = 0;
+    int32_t spawned_extra = 0;
+    float extra_enemy_hp = 0.0f;
     float dp = 0.0f;
     float total_dp_spent = 0.0f;
     float damage_dealt = 0.0f;
@@ -513,12 +534,12 @@ struct SimSession {
         damage_dealt += actual;
         if (e.hp <= 0.0f) {
             const CSpawnSpec& sp = spawns[e.spec_idx];
-            if (sp.has_revive && !e.revived) {
+            if (sp.has_revive && !e.revived && !e.is_spawned_child) {
                 e.revived = true;
-                e.hp = std::max(1.0f, sp.max_hp * sp.revive_hp_ratio);
+                e.hp = std::max(1.0f, e.max_hp * sp.revive_hp_ratio);
                 e.revive_invuln = std::max(0.0f, sp.revive_invuln);
                 if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
-                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - sp.block_cost);
+                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - e.block_cost);
                 }
                 e.blocked_by = -1;
             } else {
@@ -528,9 +549,39 @@ struct SimSession {
                     dp = std::min(cfg.max_dp, dp + specs[attacker_u].dp_on_kill);
                 }
                 if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
-                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - sp.block_cost);
+                    slots[e.blocked_by].used_block = std::max(0, slots[e.blocked_by].used_block - e.block_cost);
                 }
                 e.blocked_by = -1;
+                if (sp.death_boom_atk_scale > 0.0f) {
+                    float brad = std::max(1.0f, sp.death_boom_radius > 0.0f ? sp.death_boom_radius : 1.45f) + 0.1f;
+                    pending_booms.push_back(PendingBoom{e.col, e.row, brad, e.atk * sp.death_boom_atk_scale});
+                }
+                // Match battle_sim.py exact death-split / summon on death (buffered to avoid reallocation mid-loop)
+                if (sp.death_spawn_count > 0 && !e.is_spawned_child) {
+                    float ch_hp = std::max(200.0f, sp.max_hp * 0.35f);
+                    float ch_atk = std::max(50.0f, sp.atk * 0.65f);
+                    float ch_spd = std::min(2.2f, std::max(0.05f, sp.move_speed) * 1.1f);
+                    for (int32_t ci = 0; ci < sp.death_spawn_count; ++ci) {
+                        EnemyState ch{};
+                        ch.spec_idx = e.spec_idx;
+                        ch.route_idx = e.route_idx;
+                        ch.step_idx = e.step_idx;
+                        ch.block_cost = 1;
+                        ch.col = e.col;
+                        ch.row = e.row;
+                        ch.hp = ch_hp;
+                        ch.max_hp = ch_hp;
+                        ch.atk = ch_atk;
+                        ch.move_speed = ch_spd;
+                        ch.blocked_by = -1;
+                        ch.alive = true;
+                        ch.stealth = (sp.is_stealth != 0);
+                        ch.is_spawned_child = true;
+                        pending_children.push_back(ch);
+                        spawned_extra++;
+                        extra_enemy_hp += ch_hp;
+                    }
+                }
             }
         }
     }
@@ -615,16 +666,21 @@ struct SimSession {
             e.spec_idx = next_spawn;
             e.route_idx = sp.route_idx;
             e.step_idx = 0;
+            e.block_cost = sp.block_cost;
             if (sp.route_idx >= 0 && sp.route_idx < static_cast<int32_t>(routes.size()) && routes[sp.route_idx].length > 0) {
                 const CRouteStep& s0 = route_steps[routes[sp.route_idx].offset];
                 e.col = s0.col;
                 e.row = s0.row;
                 e.wait_left = s0.wait_sec;
             }
-            e.hp = std::max(1.0f, sp.max_hp);
+            e.max_hp = std::max(1.0f, sp.max_hp);
+            e.hp = e.max_hp;
+            e.atk = sp.atk;
+            e.move_speed = std::max(0.05f, sp.move_speed);
             e.blocked_by = -1;
             e.alive = true;
             e.stealth = (sp.is_stealth != 0);
+            e.is_spawned_child = false;
             enemies.push_back(e);
             next_spawn++;
         }
@@ -652,11 +708,11 @@ struct SimSession {
                 alive_enemies++;
                 continue;
             }
-            if (sp.hp_regen > 0.0f && e.hp < sp.max_hp) {
-                e.hp = std::min(sp.max_hp, e.hp + sp.hp_regen * dt);
+            if (sp.hp_regen > 0.0f && e.hp < e.max_hp) {
+                e.hp = std::min(e.max_hp, e.hp + sp.hp_regen * dt);
             }
 
-            if (e.blocked_by < 0 && !sp.is_aerial && sp.block_cost > 0) {
+            if (e.blocked_by < 0 && !sp.is_aerial && e.block_cost > 0) {
                 int32_t best_u = -1;
                 float best_d2 = 0.54f * 0.54f;
                 for (int32_t u = 0; u < num_pool; ++u) {
@@ -664,7 +720,7 @@ struct SimSession {
                     if (s.state != 1) continue;
                     const CAllySpec& as = specs[u];
                     int32_t cap = (s.skill_left > 0.0f || s.inf_active) ? as.skill_block_cnt : as.block_cnt;
-                    if (s.used_block + sp.block_cost > cap) continue;
+                    if (s.used_block + e.block_cost > cap) continue;
                     float dc = e.col - static_cast<float>(s.col);
                     float dr = e.row - static_cast<float>(s.row);
                     float d2 = dc * dc + dr * dr;
@@ -675,7 +731,7 @@ struct SimSession {
                 }
                 if (best_u >= 0) {
                     e.blocked_by = best_u;
-                    slots[best_u].used_block += sp.block_cost;
+                    slots[best_u].used_block += e.block_cost;
                 }
             }
 
@@ -684,7 +740,7 @@ struct SimSession {
                     e.wait_left = std::max(0.0f, e.wait_left - dt);
                 } else if (e.route_idx >= 0 && e.route_idx < static_cast<int32_t>(routes.size())) {
                     const CRouteMeta& rm = routes[e.route_idx];
-                    float move_rem = std::max(0.05f, sp.move_speed) * dt;
+                    float move_rem = std::max(0.05f, e.move_speed) * dt;
                     while (move_rem > 1e-5f && e.step_idx + 1 < rm.length) {
                         const CRouteStep& nxt = route_steps[rm.offset + e.step_idx + 1];
                         if (nxt.teleport_jump) {
@@ -917,11 +973,32 @@ struct SimSession {
             }
         }
 
+        // Flush buffered death explosions & death-split children safely after ally attack loop
+        if (!pending_booms.empty()) {
+            for (const auto& b : pending_booms) {
+                float r2 = b.radius * b.radius;
+                for (int32_t u = 0; u < num_pool; ++u) {
+                    if (slots[u].state != 1) continue;
+                    float dc = static_cast<float>(slots[u].col) - b.col;
+                    float dr = static_cast<float>(slots[u].row) - b.row;
+                    if (dc * dc + dr * dr <= r2) {
+                        ev |= deal_ally_dmg(u, b.arts_atk, 1, false);  // ARTS
+                    }
+                }
+            }
+            pending_booms.clear();
+        }
+        if (!pending_children.empty()) {
+            alive_enemies += static_cast<int32_t>(pending_children.size());
+            enemies.insert(enemies.end(), pending_children.begin(), pending_children.end());
+            pending_children.clear();
+        }
+
         // Enemy attacks against deployed allies
         for (auto& e : enemies) {
             if (!e.alive || e.revive_invuln > 0.0f) continue;
             const CSpawnSpec& sp = spawns[e.spec_idx];
-            if (sp.atk <= 0.0f) continue;
+            if (e.atk <= 0.0f) continue;
             e.atk_cd -= dt;
             if (e.atk_cd > 0.0f) continue;
 
@@ -947,7 +1024,7 @@ struct SimSession {
             if (tgt_u >= 0) {
                 float tc = static_cast<float>(slots[tgt_u].col);
                 float tr = static_cast<float>(slots[tgt_u].row);
-                ev |= deal_ally_dmg(tgt_u, sp.atk, sp.dmg_type, false);
+                ev |= deal_ally_dmg(tgt_u, e.atk, sp.dmg_type, false);
                 if (sp.splash_radius > 0.05f) {
                     float s2 = sp.splash_radius * sp.splash_radius;
                     for (int32_t u = 0; u < num_pool; ++u) {
@@ -955,7 +1032,7 @@ struct SimSession {
                         float dc = static_cast<float>(slots[u].col) - tc;
                         float dr = static_cast<float>(slots[u].row) - tr;
                         if (dc * dc + dr * dr <= s2) {
-                            ev |= deal_ally_dmg(u, sp.atk, sp.dmg_type, false);
+                            ev |= deal_ally_dmg(u, e.atk, sp.dmg_type, false);
                         }
                     }
                 }
@@ -974,7 +1051,8 @@ struct SimSession {
 
     void fill_result(CSimResult* out) const {
         const int32_t num_spawns = static_cast<int32_t>(spawns.size());
-        bool cleared = (lp > 0) && (next_spawn >= num_spawns) && (killed + leaked >= num_spawns);
+        const int32_t tot_enemies = num_spawns + spawned_extra;
+        bool cleared = (lp > 0) && (next_spawn >= num_spawns) && (killed + leaked >= tot_enemies);
         int32_t stars = 0;
         if (cleared) {
             if (leaked == 0 && ally_deaths == 0) stars = 3;
@@ -986,7 +1064,7 @@ struct SimSession {
         out->life_points_left = lp;
         out->max_life_points = max_lp;
         out->enemies_killed = killed;
-        out->total_enemies = num_spawns;
+        out->total_enemies = tot_enemies;
         out->leaked_count = leaked;
         out->ally_deaths = ally_deaths;
         out->manual_skill_casts = manual_casts;
@@ -996,7 +1074,8 @@ struct SimSession {
         out->redeploy_count = redeploy_count;
         out->save_retreat_count = save_retreat_count;
         out->duration_sec = t;
-        out->damage_ratio = (total_enemy_hp > 0.0f) ? std::clamp(damage_dealt / total_enemy_hp, 0.0f, 1.0f) : 1.0f;
+        const float denom_hp = total_enemy_hp + extra_enemy_hp;
+        out->damage_ratio = (denom_hp > 0.0f) ? std::clamp(damage_dealt / denom_hp, 0.0f, 1.0f) : 1.0f;
         out->total_dp_spent = total_dp_spent;
         out->min_ally_hp_ratio = (total_deploys == 0) ? 0.0f : std::clamp(min_hp_ratio, 0.0f, 1.0f);
         out->peak_dp_wait_sec = peak_dp_wait;
@@ -1061,6 +1140,8 @@ void rt_reset(SimSession* ss, const CAllySpec* pool_specs, int32_t num_pool) {
     ss->stealth_grid.assign(static_cast<size_t>(ss->grid_size), 0);
 
     ss->enemies.clear();
+    ss->pending_children.clear();
+    ss->pending_booms.clear();
     ss->next_spawn = 0;
     ss->deploy_seq = 0;
     ss->active_deploy_used = 0;
@@ -1075,6 +1156,8 @@ void rt_reset(SimSession* ss, const CAllySpec* pool_specs, int32_t num_pool) {
     ss->redeploy_count = 0;
     ss->save_retreat_count = 0;
     ss->alive_enemies = 0;
+    ss->spawned_extra = 0;
+    ss->extra_enemy_hp = 0.0f;
     ss->dp = ss->cfg.initial_dp;
     ss->total_dp_spent = 0.0f;
     ss->damage_dealt = 0.0f;
@@ -1421,6 +1504,8 @@ void rt_snapshot_save(const SimSession* ss, SimSnapshot* snap) {
     snap->redeploy_count = ss->redeploy_count;
     snap->save_retreat_count = ss->save_retreat_count;
     snap->alive_enemies = ss->alive_enemies;
+    snap->spawned_extra = ss->spawned_extra;
+    snap->extra_enemy_hp = ss->extra_enemy_hp;
     snap->dp = ss->dp;
     snap->total_dp_spent = ss->total_dp_spent;
     snap->damage_dealt = ss->damage_dealt;
@@ -1457,6 +1542,10 @@ int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
     ss->redeploy_count = snap->redeploy_count;
     ss->save_retreat_count = snap->save_retreat_count;
     ss->alive_enemies = snap->alive_enemies;
+    ss->spawned_extra = snap->spawned_extra;
+    ss->extra_enemy_hp = snap->extra_enemy_hp;
+    ss->pending_children.clear();
+    ss->pending_booms.clear();
     ss->dp = snap->dp;
     ss->total_dp_spent = snap->total_dp_spent;
     ss->damage_dealt = snap->damage_dealt;

@@ -485,6 +485,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         max_deploy=args.max_deploy,
         max_steps=args.max_steps,
         complexity_weight=args.complexity_weight,
+        guard_premature_hold=bool(args.guard_hold),
+        use_stage_pool=bool(args.stage_pool),
     )
     try:
         model, extra = TacticalTransformer.load_checkpoint(Path(args.checkpoint))
@@ -743,6 +745,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=6,
         help="Max distinct top safety-ranked C++ candidates to rerank in Python when --verify-python and --search-k > 1 (1 = legacy single replay).",
     )
+    p_ev.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
+    p_ev.add_argument("--stage-pool", action="store_true", help="Select a deterministic stage-aware 12-op squad (extra DP batteries on tight/zero-DP stages, anti-air on drone maps, Arts on armor).")
     p_ev.set_defaults(func=_cmd_eval)
 
     p_bn = sub.add_parser("bench", help="Benchmark C++17 interactive sim, Python timeline replay & NN.")

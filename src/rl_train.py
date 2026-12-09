@@ -383,6 +383,8 @@ class EliteStar3Buffer:
         max_tiles: int | None = None,
         max_enemies: int | None = None,
         max_units: int | None = None,
+        meta_dim: int | None = None,
+        tile_dim: int | None = None,
         enemy_dim: int | None = None,
         pair_tile_dim: int | None = None,
         dir_feat_dim: int | None = None,
@@ -401,9 +403,25 @@ class EliteStar3Buffer:
             cur_nt = int(tens["tiles"].shape[1])
             cur_nu = int(tens["units"].shape[1])
             cur_ne = int(tens["enemies"].shape[1])
+            cur_md = int(tens["meta"].shape[1])
+            cur_td = int(tens["tiles"].shape[2])
             cur_ed = int(tens["enemies"].shape[2])
             if max_units is not None and cur_nu != max_units:
                 continue
+            if meta_dim is not None and cur_md != meta_dim:
+                if cur_md < meta_dim:
+                    pad_m = torch.zeros((tens["meta"].shape[0], meta_dim - cur_md), dtype=tens["meta"].dtype)
+                    tens["meta"] = torch.cat([tens["meta"], pad_m], dim=1)
+                else:
+                    continue
+            if tile_dim is not None and cur_td != tile_dim:
+                if cur_td < tile_dim:
+                    pad_t = torch.zeros(
+                        (tens["tiles"].shape[0], cur_nt, tile_dim - cur_td), dtype=tens["tiles"].dtype
+                    )
+                    tens["tiles"] = torch.cat([tens["tiles"], pad_t], dim=2)
+                else:
+                    continue
             if enemy_dim is not None and cur_ed != enemy_dim:
                 if cur_ed < enemy_dim:
                     pad = torch.zeros(
@@ -1023,11 +1041,19 @@ def search_stage_repair(
         if max_b <= 1 or (stop_on_star3 and s3_found >= s3_goal) or not snaps:
             return best_out, best_trs
 
-        # 2) Build prioritized rollback step indices right before the first leak/death or HOLD
+        # 2) Build prioritized rollback step indices right before the first leak/death or premature HOLD
         t_fail = first_fail_step if first_fail_step is not None else (len(snaps) - 1)
         offsets = (0, 1, 2, 3, 5, 7, 10, 14)
         branch_pts: list[int] = []
         seen_bp: set[int] = set()
+        # If the failed rollout ended in a premature `HOLD`, ALWAYS probe rewinding right to `HOLD` first!
+        premature_hold_tb: int | None = None
+        for idx_h in range(len(prefix_acts) - 1, -1, -1):
+            if prefix_acts[idx_h] == env.act_hold_id:
+                premature_hold_tb = idx_h
+                branch_pts.append(idx_h)
+                seen_bp.add(idx_h)
+                break
         for off in offsets:
             tb = max(0, t_fail - off)
             if tb not in seen_bp:
@@ -1108,11 +1134,20 @@ def search_stage_repair(
                 suf_trs.append((b_obs, b_obs["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, rw))
 
             t_tail = tail_temps[min(round_k, len(tail_temps) - 1)]
+            block_hold_tail = (premature_hold_tb is not None and tb == premature_hold_tb)
             cur_o = n_obs
             while not done:
                 det_t = t_tail <= 1e-4
+                tail_o = cur_o
+                if block_hold_tail and bool(cur_o["action_mask"][env.act_hold_id].item()):
+                    cam = cur_o["action_mask"]
+                    if int(cam.sum().item()) > 1 and (bool(cam[: 2 * nu].any().item()) or env.current_time < env.current_stage.packed_sim.last_spawn_time * 0.85):
+                        cam_m = cam.clone()
+                        cam_m[env.act_hold_id] = False
+                        tail_o = dict(cur_o)
+                        tail_o["action_mask"] = cam_m
                 a2, t2, d2, lp2, val2, pf2, df2 = model.act(
-                    cur_o, env.tile_pair_features, env.dir_features,
+                    tail_o, env.tile_pair_features, env.dir_features,
                     deterministic=det_t, temperature=1.0 if det_t else t_tail,
                 )
                 n_obs, rw, done, out = env.step(a2, t2, d2)
@@ -1375,6 +1410,21 @@ def evaluate_policy(
                     for r in range(port_k)
                 ]
                 port_s3_target = min(top_m, max(2, (top_m + 1) // 2 + 1)) if rerank else 1
+                # Fix #1: On zero-natural-DP-regen stages (`cost_increase_time > 20`, e.g. LS-6/CE-6),
+                # include DP-generator-opened policy rollouts (counted inside the search budget) so the
+                # search does not stall at u=2 with 0 passive DP income.
+                no_dp_set = {ti for ti in missed_idx if env.stages[tasks[ti][0]].is_no_dp_regen}
+                vg_k = min(max(3, port_k // 2), 6) if no_dp_set else 0
+                if no_dp_set:
+                    _run_dp_gen_opening_rollouts(
+                        model, env, tasks, sorted(no_dp_set), all_candidates, top_traces,
+                        num_trials=vg_k, max_roots=max_roots, star3_target=port_s3_target,
+                    )
+                stasks = [
+                    (ti, tasks[ti][0], tasks[ti][1], pt_temps[r % len(pt_temps)])
+                    for ti in missed_idx
+                    for r in range(vg_k if ti in no_dp_set else 0, port_k)
+                ]
                 _run_portfolio_tasks(
                     model, env, stasks, all_candidates, batch_size=batch_size,
                     top_traces=top_traces, max_roots=max_roots,
@@ -1601,6 +1651,75 @@ def _rerank_candidates_in_python(
         cur_best = _replay_outcome_in_python(env, stage_idx, pool_indices, fallback)
         used += 1
     return cur_best, used
+
+
+@torch.inference_mode()
+def _run_dp_gen_opening_rollouts(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    tasks: Sequence[tuple[int, list[int] | None]],
+    task_indices: Sequence[int],
+    all_candidates: list[list[EpisodeOutcome]],
+    top_traces: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]],
+    *,
+    num_trials: int = 4,
+    max_roots: int = 3,
+    star3_target: int = 1,
+) -> None:
+    """On zero-natural-DP-regen stages, force the opening deploy to pick an affordable DP generator.
+
+    Tile & facing direction still come purely from the Transformer's own policy heads (no map hardcoding).
+    """
+    temps = (0.0, 0.55, 0.78, 0.95, 1.12, 0.68)
+    w = env.clone_shared()
+    try:
+        for ti in task_indices:
+            si, pool = tasks[ti]
+            s3_sigs = {_timeline_signature(o) for o in all_candidates[ti] if o.stars == 3}
+            for r in range(max(1, num_trials)):
+                if len(s3_sigs) >= star3_target:
+                    break
+                cur_t = temps[r % len(temps)]
+                det = cur_t <= 1e-4
+                obs = w.reset(si, pool_indices=pool)
+                dp_units = w.dp_gen_unit_indices()
+                if not dp_units:
+                    break
+                trace: list[tuple[int, int, int]] = []
+                opened_vg = False
+                done = False
+                out: EpisodeOutcome | None = None
+                while not done:
+                    act_obs = obs
+                    if not opened_vg:
+                        am = obs["action_mask"]
+                        legal_dp = [u for u in dp_units if bool(am[u].item())]
+                        if legal_dp:
+                            # Vary across legal DP generators on early trials (e.g. Saga vs Ines)
+                            vg_mask = torch.zeros_like(am)
+                            if r < len(legal_dp):
+                                vg_mask[legal_dp[r]] = True
+                            else:
+                                for u in legal_dp:
+                                    vg_mask[u] = True
+                            act_obs = dict(obs)
+                            act_obs["action_mask"] = vg_mask
+                    a_i, t_i, d_i, _, _, _, _ = model.act(
+                        act_obs, w.tile_pair_features, w.dir_features,
+                        deterministic=det, temperature=1.0 if det else cur_t,
+                    )
+                    if a_i in dp_units:
+                        opened_vg = True
+                    trace.append((a_i, t_i, d_i))
+                    obs, _, done, out = w.step(a_i, t_i, d_i)
+                assert out is not None
+                all_candidates[ti].append(out)
+                if out.stars == 3:
+                    s3_sigs.add(_timeline_signature(out))
+                else:
+                    _record_diverse_near_miss(top_traces, ti, out, trace, max_roots=max_roots)
+    finally:
+        w.close()
 
 
 def _run_portfolio_tasks(
@@ -2464,6 +2583,8 @@ class ReSTConfig:
     reward_temp: float = 1.8           # Softmax temperature over `rank_score` favoring high-quality 3★ clears
     rank_mode: str = "balanced"        # "safety" (HP-margin first) | "balanced" | "reward" (legacy)
     balance_hold: bool = True          # Down-weight HOLD in short episodes to stop early-HOLD compression
+    early_step_boost: float = 1.4      # Oversample opening steps (first third) to sharpen K=1 rush defense
+    no_dp_stage_boost: float = 1.8     # Oversample rare zero-natural-DP-regen stages (e.g. LS/CE)
     seed_resume_k1: bool = True        # Preserve resumed model's existing greedy 3★ clears before Round 1
     repair_budget: int = 0             # >0 runs snapshot rollback repair search on missed canonical train stages
     repair_max_stages: int = 16        # Max missed stages per round given retroactive rollback repair
@@ -2554,6 +2675,7 @@ def _sample_weighted_elite_batch(
     *,
     hold_act_id: int | None = None,
     balance_hold: bool = True,
+    early_step_boost: float = 1.0,
 ) -> dict[str, torch.Tensor] | None:
     stages = [si for si, v in buf.by_stage.items() if v]
     if not stages:
@@ -2574,19 +2696,19 @@ def _sample_weighted_elite_batch(
             p = np.exp(np.clip(lw, -10.0, 0.0))
             p /= p.sum()
             ep = bucket[int(rng.choice(len(bucket), p=p))]
-        if balance_hold and hold_act_id is not None and ep.length > 1 and ep.length < 18:
-            acts_ep = ep.tensors["act_id"]
-            if int(acts_ep[-1].item()) == hold_act_id:
-                hw = float(ep.length) / 18.0
-                w_non = float(ep.length - 1)
-                if rng.random() < (hw / (w_non + hw)):
-                    ti = ep.length - 1
-                else:
-                    ti = int(rng.integers(0, ep.length - 1))
-            else:
-                ti = int(rng.integers(0, ep.length))
+        L = ep.length
+        if L <= 1:
+            ti = 0
         else:
-            ti = int(rng.integers(0, ep.length))
+            step_w = np.ones(L, dtype=np.float64)
+            if early_step_boost > 1.0 + 1e-6:
+                early_n = min(L, max(3, (L + 2) // 3))
+                step_w[:early_n] *= float(early_step_boost)
+            if balance_hold and hold_act_id is not None and L < 18:
+                if int(ep.tensors["act_id"][-1].item()) == hold_act_id:
+                    step_w[-1] *= float(L) / 18.0
+            step_w /= step_w.sum()
+            ti = int(rng.choice(L, p=step_w))
         picks.append((ep, ti))
 
     def _f32(k: str) -> torch.Tensor:
@@ -2650,6 +2772,8 @@ def train_rest_em(
             max_tiles=env.max_tiles,
             max_enemies=env.max_enemies,
             max_units=env.max_units,
+            meta_dim=model.cfg.meta_dim,
+            tile_dim=model.cfg.tile_dim,
             enemy_dim=model.cfg.enemy_dim,
             pair_tile_dim=model.cfg.pair_tile_dim,
             dir_feat_dim=model.cfg.dir_feat_dim,
@@ -2900,6 +3024,10 @@ def train_rest_em(
             # M-step: stage-balanced, miss-boosted, reward-weighted pure-3★ distillation + critic/unlikelihood
             model.train()
             st_w = np.where(missed_stages, float(cfg.miss_weight_boost), 1.0)
+            if cfg.no_dp_stage_boost > 1.0 + 1e-6:
+                for si_d, ps_d in enumerate(env.stages):
+                    if ps_d.is_no_dp_regen:
+                        st_w[si_d] *= float(cfg.no_dp_stage_boost)
             ce_vals, ul_vals, ent_vals = [], [], []
             for _ in range(cfg.m_steps_per_round):
                 mb = _sample_weighted_elite_batch(
@@ -2910,6 +3038,7 @@ def train_rest_em(
                     cfg.reward_temp,
                     hold_act_id=env.act_hold_id,
                     balance_hold=cfg.balance_hold,
+                    early_step_boost=cfg.early_step_boost,
                 )
                 if mb is None:
                     break

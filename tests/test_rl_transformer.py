@@ -870,3 +870,60 @@ def test_python_top_m_candidate_reranking_and_cli_flag(lowstar_catalog: UnitCata
 
     parsed = build_parser().parse_args(["eval", "dummy.pt", "--verify-python", "--verify-top-m", "10"])
     assert parsed.verify_python is True and parsed.verify_top_m == 10
+
+
+def test_v33_features_hold_guard_stage_pool_and_cpp_death_split(lowstar_catalog: UnitCatalog, tmp_path: Path) -> None:
+    """Verify v3.3 Fixes #1-#4: META_DIM=30, TILE_DIM=26 compat load, HOLD guard, stage pool & C++ death-split."""
+    from dataclasses import replace as dc_replace
+    from src.main import build_parser
+    from src.rl_model import META_DIM, TILE_DIM
+
+    assert META_DIM == 30 and TILE_DIM == 26
+    # 1) Lossless zero-padded load from legacy meta_dim=28, tile_dim=24 checkpoint
+    legacy_cfg = TransformerConfig.from_preset("nano", meta_dim=28, tile_dim=24)
+    m_old = TacticalTransformer(legacy_cfg)
+    ck = tmp_path / "legacy_v32.pt"
+    m_old.save_checkpoint(ck)
+    m_new, _ = TacticalTransformer.load_checkpoint(ck)
+    assert m_new.cfg.meta_dim == 30 and m_new.cfg.tile_dim == 26
+    assert torch.all(m_new.meta_proj.weight[:, 28:30] == 0.0)
+    assert torch.all(m_new.tile_proj.weight[:, 24:26] == 0.0)
+
+    # 2) No-DP-regen meta[28] flag, early-arrival tile[24:26], premature HOLD guard, and core-preserving stage pool
+    prof, sched = build_synthetic_stage("synth:split")
+    prof_nodp = prof.model_copy(update={"cost_increase_time": 99999.0, "initial_cost": 30})
+    ps_nd = PreparedStage(prof_nodp, schedule=sched, dt=0.25)
+    assert ps_nd.is_no_dp_regen is True
+    assert float(ps_nd.tile_early_feats[:, 0].max()) > 0.3
+    env = TacticalDeploymentEnv([ps_nd], lowstar_catalog, pool_size=10, backend="cpp", guard_premature_hold=True, use_stage_pool=True)
+    try:
+        obs = env.reset(0)
+        assert float(obs["meta"][28].item()) == 1.0
+        assert obs["tiles"].shape[-1] == 26
+        base_pool = lowstar_catalog.sample_pool(10, canonical=True)
+        sp_pool = env.default_pool_for_stage(0)
+        assert len(sp_pool) == 10 and sp_pool[:6] == base_pool[:6]  # primary 6-role core preserved!
+        # Deploy 1 unit -> HOLD remains masked while slots free & interactive deploys available
+        u0 = next(u for u in range(10) if bool(obs["action_mask"][u].item()))
+        t0 = next(t for t in range(ps_nd.num_tiles) if bool(obs["tile_action_mask"][u0, t].item()))
+        obs2, _, done, _ = env.step(u0, t0, 1)
+        if not done and bool(obs2["action_mask"][:20].any().item()):
+            assert not bool(obs2["action_mask"][env.act_hold_id].item())
+    finally:
+        env.close()
+
+    # 3) C++ death-split enemy spawns children and increments total_enemies matching Python semantics
+    sp0 = sched.spawns[0]
+    split_enemy = sp0.enemy.model_copy(update={"max_hp": 120.0, "atk": 10.0, "death_spawn_count": 2, "move_speed": 0.4})
+    split_sched = dc_replace(sched, spawns=[dc_replace(sp0, spawn_time=0.0, enemy=split_enemy)])
+    ps_sp = PreparedStage(prof, schedule=split_sched, dt=0.25)
+    dps_i = next(i for i, t in enumerate(lowstar_catalog.templates) if lowstar_catalog.is_ranged[i] and not lowstar_catalog.is_healer[i] and t.base_atk >= 250)
+    tr = next(i for i, c in enumerate(ps_sp.tiles) if c.buildable_type in ("RANGED", "ALL"))
+    cr = ps_sp.tiles[tr]
+    all_cells = list(range(ps_sp.grid_size))
+    out_sp = ps_sp.packed_sim.run_packed([(cr.row, cr.col, lowstar_catalog.templates[dps_i], all_cells, all_cells)])
+    assert out_sp.total_enemies == 3 and out_sp.enemies_killed == 3 and out_sp.stars == 3
+
+    # 4) CLI flags parse cleanly
+    pa = build_parser().parse_args(["eval", "x.pt", "--guard-hold", "--stage-pool", "--verify-top-m", "8"])
+    assert pa.guard_hold is True and pa.stage_pool is True and pa.verify_top_m == 8

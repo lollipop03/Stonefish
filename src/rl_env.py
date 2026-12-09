@@ -753,6 +753,10 @@ class UnitCatalog:
         self.is_healer = np.array([tpl.is_heal == 1 for tpl in self.templates], dtype=bool)
         self.is_hybrid_healer = np.array([tpl.is_heal == 0 and tpl.skill_is_heal == 1 for tpl in self.templates], dtype=bool)
         self.is_ranged = np.array([lo.features.get("is_ranged", 0.0) >= 0.5 for lo in filtered], dtype=bool)
+        self.is_dp_gen = np.array(
+            [(tpl.skill_dp_gain > 0.0 or tpl.dp_on_kill > 0.0 or tpl.dp_on_hit > 0.0) for tpl in self.templates],
+            dtype=bool,
+        )
         self.can_high_melee = np.array([lo.features.get("high_ground_melee", 0.0) >= 0.5 for lo in filtered], dtype=bool)
         self.base_shapes: list[RangeShape] = []
         self.skill_shapes: list[RangeShape] = []
@@ -942,6 +946,137 @@ class UnitCatalog:
                     chosen.append(idx)
                     seen_chars.add(self.char_ids[idx])
         return chosen
+
+    def sample_stage_pool(self, stage: StageProfile, pool_size: int = 12) -> list[int]:
+        """Deterministic stage-aware squad that preserves the primary 6-role canonical core.
+
+        Starts from the balanced canonical `pool_size` squad and swaps only `1..2` trailing
+        duplicate-role slots (`idx >= 6`) when stage mechanics warrant it (no stage hardcoding):
+          - Zero natural DP regen (`cost_increase_time > 20`) or tight starting DP (`initial_cost <= 10`):
+            swaps in `1` (`2` if zero regen) cheap time-cycling DP battery (`skill_dp_gain > 0`, `cost <= 13`).
+          - Heavy aerial waves (`aerial_count / total >= 0.40`): ensures `>= 3` anti-air ranged DPS.
+          - High-DEF armor waves (`p90_def >= 800`): ensures `>= 2` Arts/True DPS.
+        """
+        cap = min(int(pool_size), self.unique_char_count)
+        chosen = list(self.sample_pool(pool_size=cap, canonical=True))
+        if cap <= 6:
+            return chosen
+        seen_chars: set[str] = {self.char_ids[i] for i in chosen}
+        protected = min(len(CORE_ROLES), cap - 1)
+        next_swap_pos = len(chosen) - 1
+        swapped_slots: set[int] = set()
+
+        def _swap_in(idx: int) -> bool:
+            nonlocal next_swap_pos
+            cid = self.char_ids[idx]
+            if cid in seen_chars:
+                return False
+            while next_swap_pos >= protected and next_swap_pos in swapped_slots:
+                next_swap_pos -= 1
+            if next_swap_pos < protected:
+                return False
+            # Never evict an existing DP generator when swapping in a non-DP unit
+            old_i = chosen[next_swap_pos]
+            seen_chars.discard(self.char_ids[old_i])
+            chosen[next_swap_pos] = idx
+            seen_chars.add(cid)
+            swapped_slots.add(next_swap_pos)
+            next_swap_pos -= 1
+            return True
+
+        no_dp = stage.cost_increase_time > 20.0
+        tight_dp = stage.initial_cost <= 10
+        if no_dp or tight_dp:
+            need_swaps = 2 if no_dp else 1
+            dp_cands = [
+                i for i in range(self.size)
+                if self.templates[i].skill_dp_gain > 0.0
+                and self.templates[i].cost <= 13.0
+                and self.char_ids[i] not in seen_chars
+            ]
+
+            def _dp_score(i: int) -> tuple[float, float, float]:
+                t = self.templates[i]
+                cyc = max(12.0, t.sp_cost + t.skill_duration) if t.sp_cost > 0 else 25.0
+                low_cost_ok = 1.0 if t.cost <= max(10.0, float(stage.initial_cost) + 2.0) else 0.0
+                return (
+                    low_cost_ok if tight_dp else 0.0,
+                    (t.skill_dp_gain / cyc) + 0.05 * t.rarity,
+                    -t.cost,
+                )
+
+            dp_cands.sort(key=_dp_score, reverse=True)
+            added = 0
+            for idx in dp_cands:
+                if added >= need_swaps:
+                    break
+                if _swap_in(idx):
+                    added += 1
+
+        es = stage.enemies
+        tot_e = max(1, es.total_enemies)
+        if (es.aerial_count / tot_e) >= 0.40:
+            cur_aa = sum(
+                1 for i in chosen
+                if self.is_ranged[i] and not self.is_healer[i] and self.templates[i].can_hit_air != 0
+            )
+            if cur_aa < 3:
+                aa_cands = [
+                    i for i in range(self.size)
+                    if self.is_ranged[i] and not self.is_healer[i]
+                    and self.templates[i].can_hit_air != 0 and self.char_ids[i] not in seen_chars
+                ]
+                aa_cands.sort(
+                    key=lambda i: (
+                        1 if self.templates[i].air_priority != 0 else 0,
+                        self.templates[i].rarity,
+                        self.templates[i].base_atk * self.templates[i].base_hits / max(0.3, self.templates[i].base_interval),
+                    ),
+                    reverse=True,
+                )
+                for idx in aa_cands:
+                    if cur_aa >= 3:
+                        break
+                    if _swap_in(idx):
+                        cur_aa += 1
+
+        if es.p90_def >= 800.0:
+            cur_arts = sum(
+                1 for i in chosen
+                if not self.is_healer[i] and (self.templates[i].base_dmg_type >= 1 or self.templates[i].skill_dmg_type >= 1)
+            )
+            if cur_arts < 2:
+                arts_cands = [
+                    i for i in range(self.size)
+                    if not self.is_healer[i]
+                    and (self.templates[i].base_dmg_type >= 1 or self.templates[i].skill_dmg_type >= 1)
+                    and self.char_ids[i] not in seen_chars
+                ]
+                arts_cands.sort(
+                    key=lambda i: (self.templates[i].rarity, max(self.templates[i].base_atk, self.templates[i].skill_atk)),
+                    reverse=True,
+                )
+                for idx in arts_cands:
+                    if cur_arts >= 2:
+                        break
+                    if _swap_in(idx):
+                        cur_arts += 1
+
+        return chosen
+
+
+def select_stage_loadout_pool(
+    loadouts: Sequence[OperatorLoadout],
+    stage: StageProfile,
+    *,
+    pool_size: int = 12,
+    min_rarity: int = 1,
+    max_rarity: int = 6,
+    auto_only: bool = False,
+    roster: UserRoster | None = None,
+) -> list[OperatorLoadout]:
+    cat = UnitCatalog(loadouts, min_rarity=min_rarity, max_rarity=max_rarity, auto_only=auto_only, roster=roster)
+    return [cat.loadouts[i] for i in cat.sample_stage_pool(stage, pool_size=pool_size)]
 
 
 def select_diverse_loadout_pool(
@@ -1228,6 +1363,58 @@ class PreparedStage:
                 dtype=np.float32,
             )
 
+        # Early-arrival & early-30s rush tile urgency `(Nt, 2)` -> appended at TILE cols [24:26]
+        # (appended after [0:24] so legacy zero-padded checkpoints stay mathematically identical!).
+        first_arr_grid = np.full((self.rows, self.cols), np.inf, dtype=np.float32)
+        early30_grid = np.zeros((self.rows, self.cols), dtype=np.float32)
+        for sp in self.schedule.spawns:
+            rt = self.schedule.routes.get(sp.route_index)
+            if rt is None or not rt.steps:
+                continue
+            spd = max(0.10, float(sp.enemy.move_speed or 0.5))
+            cur_t = float(sp.spawn_time)
+            prev_r = float(rt.steps[0].row)
+            prev_c = float(rt.steps[0].col)
+            for s_i, stp in enumerate(rt.steps):
+                sr, sc = float(stp.row), float(stp.col)
+                if s_i > 0 and not stp.teleport_jump:
+                    dist = math.hypot(sr - prev_r, sc - prev_c)
+                    n_sub = max(1, int(math.ceil(dist * 2.0)))
+                    for k in range(1, n_sub + 1):
+                        frac = k / float(n_sub)
+                        tr_i = int(round(prev_r + (sr - prev_r) * frac))
+                        tc_i = int(round(prev_c + (sc - prev_c) * frac))
+                        if 0 <= tr_i < self.rows and 0 <= tc_i < self.cols:
+                            ta = cur_t + (dist * frac) / spd
+                            if ta < first_arr_grid[tr_i, tc_i]:
+                                first_arr_grid[tr_i, tc_i] = ta
+                            if ta <= 30.0:
+                                early30_grid[tr_i, tc_i] += 1.0
+                    cur_t += dist / spd
+                else:
+                    tr_i, tc_i = int(round(sr)), int(round(sc))
+                    if 0 <= tr_i < self.rows and 0 <= tc_i < self.cols:
+                        if cur_t < first_arr_grid[tr_i, tc_i]:
+                            first_arr_grid[tr_i, tc_i] = cur_t
+                        if cur_t <= 30.0:
+                            early30_grid[tr_i, tc_i] += 1.0
+                cur_t += max(0.0, float(stp.wait_sec))
+                prev_r, prev_c = sr, sc
+        e30_norm = float(early30_grid.max()) if early30_grid.size else 0.0
+        if e30_norm > 0.0:
+            early30_grid /= e30_norm
+        self.tile_early_feats = np.zeros((self.num_tiles, 2), dtype=np.float32)
+        for i, cell in enumerate(self.tiles):
+            r, c = cell.row, cell.col
+            r0, r1 = max(0, r - 1), min(self.rows, r + 2)
+            c0, c1 = max(0, c - 1), min(self.cols, c + 2)
+            t_self = float(first_arr_grid[r, c])
+            t_nb = float(first_arr_grid[r0:r1, c0:c1].min())
+            t_eff = min(t_self, t_nb + 2.0)
+            self.tile_early_feats[i, 0] = float(math.exp(-t_eff / 25.0)) if math.isfinite(t_eff) else 0.0
+            self.tile_early_feats[i, 1] = float(early30_grid[r0:r1, c0:c1].max())
+
+        self.is_no_dp_regen: bool = bool(stage.cost_increase_time > 20.0)
         es = stage.enemies
         tot_e = max(1.0, float(es.total_enemies))
         self.stage_meta_static = np.array(
@@ -1333,6 +1520,8 @@ class TacticalDeploymentEnv:
         step_shaping: float = 0.05,
         complexity_weight: float = 1.0,
         allow_empty_stop: bool = False,
+        guard_premature_hold: bool = False,
+        use_stage_pool: bool = False,
         max_tiles: int | None = None,
         max_enemies: int | None = None,
     ) -> None:
@@ -1356,6 +1545,9 @@ class TacticalDeploymentEnv:
         self.step_shaping = float(step_shaping)
         self.complexity_weight = float(complexity_weight)
         self.allow_empty_stop = bool(allow_empty_stop)
+        self.guard_premature_hold = bool(guard_premature_hold)
+        self.use_stage_pool = bool(use_stage_pool)
+        self._stage_pools: dict[int, list[int]] = {}
 
         self.max_tiles = max(max(s.num_tiles for s in self.stages), int(max_tiles or 1))
         self.max_units = max(self.pool_size, len(self.default_pool))
@@ -1432,9 +1624,25 @@ class TacticalDeploymentEnv:
             step_shaping=self.step_shaping,
             complexity_weight=self.complexity_weight,
             allow_empty_stop=self.allow_empty_stop,
+            guard_premature_hold=self.guard_premature_hold,
+            use_stage_pool=self.use_stage_pool,
             max_tiles=self.max_tiles,
             max_enemies=self.max_enemies,
         )
+
+    def default_pool_for_stage(self, stage_idx: int) -> list[int]:
+        if not self.use_stage_pool:
+            return list(self.default_pool)
+        si = int(stage_idx) % len(self.stages)
+        cached = self._stage_pools.get(si)
+        if cached is None:
+            cached = self.catalog.sample_stage_pool(self.stages[si].stage, pool_size=self.pool_size)
+            self._stage_pools[si] = cached
+        return list(cached)
+
+    def dp_gen_unit_indices(self) -> list[int]:
+        """Pool slot indices `u` in the active squad that generate DP (Pioneer/Flagbearer/Charger/Agent)."""
+        return [u for u, ci in enumerate(self._pool_idx) if bool(self.catalog.is_dp_gen[ci])]
 
     def create_snapshot(self) -> dict[str, Any]:
         """Allocate a reusable fast battle snapshot for rollback/beam search on the active stage."""
@@ -1566,7 +1774,11 @@ class TacticalDeploymentEnv:
     ) -> dict[str, torch.Tensor]:
         self._stage_idx = int(stage_idx) % len(self.stages)
         self._cur = self.stages[self._stage_idx]
-        self._pool_idx = list(pool_indices) if pool_indices is not None else list(self.default_pool)
+        self._pool_idx = (
+            list(pool_indices)
+            if pool_indices is not None
+            else self.default_pool_for_stage(self._stage_idx)
+        )
         nu = len(self._pool_idx)
         nt = self._cur.num_tiles
 
@@ -1618,6 +1830,7 @@ class TacticalDeploymentEnv:
         if nt > 0:
             tiles[:nt, :13] = cur.tile_static_feats
             tiles[:nt, 13:24] = self._tile_dyn[:nt]
+            tiles[:nt, 24:26] = cur.tile_early_feats
             tile_valid[:nt] = True
 
         units = np.zeros((self.max_units, UNIT_DIM), dtype=np.float32)
@@ -1665,6 +1878,17 @@ class TacticalDeploymentEnv:
 
         action_mask[self.act_wait_id] = True
         can_hold = self.allow_empty_stop or len(self._ever_deployed_u) > 0
+        if can_hold and self.guard_premature_hold and (not self.allow_empty_stop) and nu > 0:
+            active_now = int((self._unit_dyn[:nu, 1] > 0.5).sum())
+            has_interactive = bool(action_mask[: 2 * nu].any())
+            last_sp = float(cur.packed_sim.last_spawn_time)
+            mid_wave = (last_sp > 10.0) and (cur_t < last_sp * 0.72) and (cur.stage.enemies.max_atk >= 800.0)
+            if (
+                self._step_count < self.max_steps - 2
+                and active_now < self._max_deploy
+                and (has_interactive or mid_wave)
+            ):
+                can_hold = False
         action_mask[self.act_hold_id] = can_hold
 
         dmg_cov_frac = float((cur.threat_flat * (self._dmg_cov_pad[: cur.grid_size] > 0.0)).sum()) / cur.total_threat
@@ -1680,6 +1904,12 @@ class TacticalDeploymentEnv:
         meta[25] = heal_cov_frac
         meta[26] = len(self._ever_deployed_u) / max(1.0, float(self._max_deploy))
         meta[27] = self._step_count / max(1.0, float(self.max_steps))
+        meta[28] = 1.0 if cur.is_no_dp_regen else 0.0
+        dp_gen_active = sum(
+            1 for u_i, ci in enumerate(self._pool_idx)
+            if bool(self.catalog.is_dp_gen[ci]) and self._unit_dyn[u_i, 1] > 0.5
+        )
+        meta[29] = min(1.0, float(dp_gen_active) / 2.0)
 
         return {
             "meta": torch.from_numpy(meta),

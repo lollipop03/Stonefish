@@ -32,8 +32,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-META_DIM = 28             # 12 static + 12 live C++ meta_dyn + 4 env coverage/progress scalars
-TILE_DIM = 24             # 13 static + 11 live C++ tile_dyn
+META_DIM = 30             # 12 static + 12 live C++ meta_dyn + 4 coverage/progress + 2 DP-regen flags
+TILE_DIM = 26             # 13 static + 11 live C++ tile_dyn + 2 early-arrival / early-30s rush urgency
 UNIT_STATIC_DIM = 24
 UNIT_DYN_DIM = 20
 UNIT_DIM = UNIT_STATIC_DIM + UNIT_DYN_DIM  # 44
@@ -691,6 +691,20 @@ class TacticalTransformer(nn.Module):
             )
         raw_cfg = dict(ckpt["config"])
         state = dict(ckpt["state_dict"])
+        saved_md = int(raw_cfg.get("meta_dim", META_DIM))
+        if 1 <= saved_md < META_DIM and "meta_proj.weight" in state:
+            ow = state["meta_proj.weight"]
+            if ow.ndim == 2 and ow.shape[1] == saved_md:
+                pw = torch.zeros((ow.shape[0], META_DIM - saved_md), dtype=ow.dtype, device=ow.device)
+                state["meta_proj.weight"] = torch.cat([ow, pw], dim=1)
+                raw_cfg["meta_dim"] = META_DIM
+        saved_td = int(raw_cfg.get("tile_dim", TILE_DIM))
+        if 1 <= saved_td < TILE_DIM and "tile_proj.weight" in state:
+            ow = state["tile_proj.weight"]
+            if ow.ndim == 2 and ow.shape[1] == saved_td:
+                pw = torch.zeros((ow.shape[0], TILE_DIM - saved_td), dtype=ow.dtype, device=ow.device)
+                state["tile_proj.weight"] = torch.cat([ow, pw], dim=1)
+                raw_cfg["tile_dim"] = TILE_DIM
         saved_ed = int(raw_cfg.get("enemy_dim", ENEMY_DIM))
         if 1 <= saved_ed < ENEMY_DIM and "enemy_proj.weight" in state:
             old_w = state["enemy_proj.weight"]
