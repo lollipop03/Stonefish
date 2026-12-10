@@ -124,6 +124,7 @@ struct CStageConfig {
     float dp_rate;
     float dt;
     float max_time;
+    float global_kill_dp;
 };
 
 struct CSimResult {
@@ -545,6 +546,9 @@ struct SimSession {
             } else {
                 e.alive = false;
                 killed++;
+                if (cfg.global_kill_dp > 0.0f) {
+                    dp = std::min(cfg.max_dp, dp + cfg.global_kill_dp);
+                }
                 if (attacker_u >= 0 && attacker_u < num_pool && specs[attacker_u].dp_on_kill > 0.0f) {
                     dp = std::min(cfg.max_dp, dp + specs[attacker_u].dp_on_kill);
                 }
@@ -560,7 +564,7 @@ struct SimSession {
                 if (sp.death_spawn_count > 0 && !e.is_spawned_child) {
                     float ch_hp = std::max(200.0f, sp.max_hp * 0.35f);
                     float ch_atk = std::max(50.0f, sp.atk * 0.65f);
-                    float ch_spd = std::min(2.2f, std::max(0.05f, sp.move_speed) * 1.1f);
+                    float ch_spd = std::min(1.1f, std::max(0.05f, sp.move_speed) * 1.1f);
                     for (int32_t ci = 0; ci < sp.death_spawn_count; ++ci) {
                         EnemyState ch{};
                         ch.spec_idx = e.spec_idx;

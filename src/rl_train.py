@@ -202,7 +202,7 @@ def _compute_elite_rank_score(reward: float, min_hp: float, rank_mode: str) -> f
 class _CompactEpisode:
     """Memory-frugal (`float16` features) stored 3★ trajectory for Self-Imitation Learning."""
 
-    __slots__ = ("stage_idx", "pool_sig", "stars", "reward", "min_hp", "rank_score", "length", "tensors")
+    __slots__ = ("stage_idx", "pool_sig", "stars", "reward", "min_hp", "rank_score", "length", "tensors", "adj_up", "adj_dn")
 
     def __init__(
         self,
@@ -231,6 +231,12 @@ class _CompactEpisode:
             g = float(transitions[t][9]) + gamma * g
             rets[t] = g
 
+        self.adj_up: torch.Tensor | None = (
+            transitions[0][0]["tile_adj_up"].to(torch.float16) if ("tile_adj_up" in transitions[0][0]) else None
+        )
+        self.adj_dn: torch.Tensor | None = (
+            transitions[0][0]["tile_adj_dn"].to(torch.float16) if ("tile_adj_dn" in transitions[0][0]) else None
+        )
         self.tensors: dict[str, torch.Tensor] = {
             "meta": torch.stack([tr[0]["meta"] for tr in transitions]).to(torch.float16),
             "tiles": torch.stack([tr[0]["tiles"] for tr in transitions]).to(torch.float16),
@@ -270,6 +276,8 @@ class _CompactEpisode:
         obj.min_hp = float(np.clip(min_hp, 0.0, 1.0))
         obj.rank_score = float(rank_score)
         obj.length = int(tensors["act_id"].shape[0])
+        obj.adj_up = None
+        obj.adj_dn = None
         obj.tensors = tensors
         return obj
 
@@ -537,7 +545,7 @@ class EliteStar3Buffer:
             t = torch.stack([ep.tensors[key][ti] for ep, ti in picks])
             return t if dtype is None else t.to(dtype)
 
-        return {
+        out_b = {
             "meta": _cat_f32("meta"),
             "tiles": _cat_f32("tiles"),
             "tile_valid": _cat_raw("tile_valid"),
@@ -555,6 +563,10 @@ class EliteStar3Buffer:
             "ret": _cat_raw("ret", torch.float32),
             "is_s3": _cat_raw("is_s3", torch.float32),
         }
+        if all(getattr(ep, "adj_up", None) is not None for ep, _ in picks):
+            out_b["tile_adj_up"] = torch.stack([ep.adj_up for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+            out_b["tile_adj_dn"] = torch.stack([ep.adj_dn for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+        return out_b
 
     def iter_all_minibatches(
         self, batch_size: int, rng: np.random.Generator
@@ -574,6 +586,13 @@ class EliteStar3Buffer:
         merged["d_act"] = torch.cat([ep.tensors["d_act"] for ep in all_eps], dim=0).to(torch.long)
         merged["ret"] = torch.cat([ep.tensors["ret"] for ep in all_eps], dim=0).to(torch.float32)
         merged["is_s3"] = torch.cat([ep.tensors["is_s3"] for ep in all_eps], dim=0).to(torch.float32)
+        if all(getattr(ep, "adj_up", None) is not None for ep in all_eps):
+            merged["tile_adj_up"] = torch.cat(
+                [ep.adj_up.unsqueeze(0).expand(ep.length, -1, -1) for ep in all_eps], dim=0  # type: ignore[union-attr]
+            ).to(torch.float32)
+            merged["tile_adj_dn"] = torch.cat(
+                [ep.adj_dn.unsqueeze(0).expand(ep.length, -1, -1) for ep in all_eps], dim=0  # type: ignore[union-attr]
+            ).to(torch.float32)
 
         n = merged["act_id"].size(0)
         perm = torch.from_numpy(rng.permutation(n))
@@ -1239,6 +1258,8 @@ def search_stage_beam(
                         n_obs["unit_valid"].unsqueeze(0),
                         n_obs["enemies"].unsqueeze(0),
                         n_obs["enemy_valid"].unsqueeze(0),
+                        tile_adj_up=n_obs["tile_adj_up"].unsqueeze(0) if "tile_adj_up" in n_obs else None,
+                        tile_adj_dn=n_obs["tile_adj_dn"].unsqueeze(0) if "tile_adj_dn" in n_obs else None,
                     )
                     p_s3 = float(torch.sigmoid(s3_lgt[0]).item())
                     sc = (
@@ -1275,6 +1296,133 @@ def search_stage_beam(
             env.destroy_snapshot(sp)
 
 
+@torch.inference_mode()
+def search_stage_puct(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None = None,
+    *,
+    budget: int = 24,
+    branch_width: int = 4,
+    c_puct: float = 1.4,
+    temp: float = 0.95,
+    collect_outcomes: list[EpisodeOutcome] | None = None,
+    stop_on_star3: bool = True,
+    star3_target: int = 1,
+) -> EpisodeOutcome:
+    """AlphaZero-style snapshot PUCT tree search blending dual-critic `P(3★|s)` with fast C++ rollouts."""
+    model.eval()
+    obs0 = env.reset(stage_idx, pool_indices=pool_indices)
+    sp0 = env.create_snapshot()
+    env.save_snapshot(sp0)
+    snaps: list[dict[str, object]] = [sp0]
+    nodes: list[dict[str, Any]] = [
+        {"snap": sp0, "obs": obs0, "expanded": False, "children": [], "done": False, "out": None}
+    ]
+    best_out: EpisodeOutcome | None = None
+    s3_found = 0
+
+    def _expand(nid: int) -> float:
+        nd = nodes[nid]
+        if nd["done"]:
+            o = nd["out"]
+            return 1.0 if o.stars == 3 else (0.55 if o.stars == 2 else 0.15 * (o.enemies_killed / max(1, o.total_enemies)))
+        o = nd["obs"]
+        need_adj = model.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in o)
+        au = o["tile_adj_up"].unsqueeze(0) if need_adj else None
+        ad = o["tile_adj_dn"].unsqueeze(0) if need_adj else None
+        _, _, _, _, v_t, s3_lgt = model.encode(
+            o["meta"].unsqueeze(0), o["tiles"].unsqueeze(0), o["tile_valid"].unsqueeze(0),
+            o["units"].unsqueeze(0), o["unit_valid"].unsqueeze(0),
+            o["enemies"].unsqueeze(0), o["enemy_valid"].unsqueeze(0),
+            tile_adj_up=au, tile_adj_dn=ad,
+        )
+        p_val = 0.7 * float(torch.sigmoid(s3_lgt[0]).item()) + 0.3 * float(torch.sigmoid(v_t[0] * 0.25).item())
+        env.restore_snapshot(nd["snap"])
+        seen_a: set[tuple[int, int, int]] = set()
+        raw_cands: list[tuple[tuple[int, int, int], float]] = []
+        for bi in range(branch_width * 2):
+            if len(raw_cands) >= branch_width:
+                break
+            ai, ti, di, lp, _, _, _ = model.act(
+                o, env.tile_pair_features, env.dir_features,
+                deterministic=(bi == 0), temperature=1.0 if bi == 0 else min(1.4, temp + 0.12 * bi),
+            )
+            key = (ai, ti, di)
+            if key in seen_a:
+                continue
+            seen_a.add(key)
+            raw_cands.append((key, float(lp)))
+        if raw_cands:
+            lps = np.array([x[1] for x in raw_cands], dtype=np.float64)
+            lps -= lps.max()
+            priors = np.exp(lps)
+            priors /= priors.sum()
+            for (key, _), pr in zip(raw_cands, priors):
+                nd["children"].append({"act": key, "prior": float(pr), "n": 0, "w": 0.0, "cid": -1})
+        nd["expanded"] = True
+        return p_val
+
+    try:
+        _expand(0)
+        for _ in range(max(1, int(budget))):
+            nid = 0
+            path: list[dict[str, Any]] = []
+            while nodes[nid]["expanded"] and nodes[nid]["children"] and not nodes[nid]["done"]:
+                ch_list = nodes[nid]["children"]
+                tot_n = math.sqrt(sum(c["n"] for c in ch_list) + 1.0)
+                pick = max(ch_list, key=lambda c: (c["w"] / max(1, c["n"])) + c_puct * c["prior"] * tot_n / (1.0 + c["n"]))
+                path.append(pick)
+                if pick["cid"] < 0:
+                    env.restore_snapshot(nodes[nid]["snap"])
+                    ai, ti, di = pick["act"]
+                    n_obs, _, done, out = env.step(ai, ti, di)
+                    nsp = env.create_snapshot()
+                    env.save_snapshot(nsp)
+                    snaps.append(nsp)
+                    cid = len(nodes)
+                    nodes.append({"snap": nsp, "obs": n_obs, "expanded": False, "children": [], "done": done, "out": out})
+                    pick["cid"] = cid
+                    nid = cid
+                    break
+                nid = pick["cid"]
+            v_leaf = _expand(nid)
+            if nodes[nid]["done"]:
+                ro = nodes[nid]["out"]
+            else:
+                env.restore_snapshot(nodes[nid]["snap"])
+                cur_o = nodes[nid]["obs"]
+                done = False
+                ro = None
+                while not done:
+                    ai, ti, di, *_ = model.act(cur_o, env.tile_pair_features, env.dir_features, deterministic=True)
+                    cur_o, _, done, ro = env.step(ai, ti, di)
+            assert ro is not None
+            if collect_outcomes is not None:
+                collect_outcomes.append(ro)
+            if best_out is None or (ro.stars, ro.min_ally_hp_ratio, ro.reward) > (best_out.stars, best_out.min_ally_hp_ratio, best_out.reward):
+                best_out = ro
+            if ro.stars == 3:
+                s3_found += 1
+            r_sc = (
+                (0.85 + 0.15 * float(ro.min_ally_hp_ratio))
+                if ro.stars == 3
+                else (0.52 if ro.stars == 2 else (0.30 if ro.stars == 1 else 0.18 * (ro.enemies_killed / max(1, ro.total_enemies))))
+            )
+            backup = 0.72 * r_sc + 0.28 * v_leaf
+            for edge in path:
+                edge["n"] += 1
+                edge["w"] += backup
+            if stop_on_star3 and s3_found >= star3_target:
+                break
+        assert best_out is not None
+        return best_out
+    finally:
+        for sp in snaps:
+            env.destroy_snapshot(sp)
+
+
 def evaluate_policy(
     model: TacticalTransformer,
     env: TacticalDeploymentEnv,
@@ -1286,10 +1434,11 @@ def evaluate_policy(
     batch_size: int = 12,
     search_k: int = 1,
     search_temp: float = 0.85,
-    search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid"
+    search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid" | "puct"
     search_seed: int = 0,
     stop_on_star3: bool = False,
     verify_top_m: int = 1,
+    candidate_scorer: Callable[[EpisodeOutcome, PreparedStage], float] | None = None,
 ) -> EvalSummary:
     """Batched evaluation supporting canonical/random rosters, search modes & top-m Python reranking."""
     model.eval()
@@ -1309,8 +1458,8 @@ def evaluate_policy(
 
     k_runs = max(1, int(search_k))
     mode = str(search_mode).lower().strip()
-    if mode not in ("sample", "portfolio", "repair", "beam", "hybrid"):
-        raise ValueError(f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid.")
+    if mode not in ("sample", "portfolio", "repair", "beam", "hybrid", "puct"):
+        raise ValueError(f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid|puct.")
     do_py_verify = verify_backend is not None and verify_backend != env.backend
     top_m = max(1, int(verify_top_m))
     rerank = do_py_verify and top_m > 1
@@ -1339,6 +1488,26 @@ def evaluate_policy(
             finally:
                 w_env.close()
 
+        if mode == "puct":
+            w_env = env.clone_shared()
+            try:
+                best_outs = []
+                for si, pool in tasks:
+                    cands_p: list[EpisodeOutcome] = []
+                    bo = search_stage_puct(
+                        model, w_env, si, pool, budget=k_runs, temp=search_temp,
+                        collect_outcomes=cands_p if rerank else None,
+                        stop_on_star3=True, star3_target=top_m if rerank else 1,
+                    )
+                    if rerank and cands_p:
+                        bo, _ = _rerank_candidates_in_python(env, si, pool, cands_p, top_m=top_m, candidate_scorer=candidate_scorer)
+                    elif do_py_verify:
+                        bo = _replay_outcome_in_python(env, si, pool, bo)
+                    best_outs.append(bo)
+                return _summarize(label, best_outs)
+            finally:
+                w_env.close()
+
         if mode == "repair":
             w_env = env.clone_shared()
             try:
@@ -1351,7 +1520,7 @@ def evaluate_policy(
                         collect_outcomes=cands if rerank else None,
                     )
                     if rerank and cands:
-                        bo, _ = _rerank_candidates_in_python(env, si, pool, cands, top_m=top_m)
+                        bo, _ = _rerank_candidates_in_python(env, si, pool, cands, top_m=top_m, candidate_scorer=candidate_scorer)
                     elif do_py_verify:
                         bo = _replay_outcome_in_python(env, si, pool, bo)
                     best_outs.append(bo)
@@ -1444,6 +1613,7 @@ def evaluate_policy(
                             po, used_n = _rerank_candidates_in_python(
                                 env, si, pool, all_candidates[ti], top_m=budget_now,
                                 already_checked=seen_s, best_py=py_best.get(ti),
+                                candidate_scorer=candidate_scorer,
                             )
                             py_best[ti] = po
                             py_used[ti] = py_used.get(ti, 0) + used_n
@@ -1498,6 +1668,7 @@ def evaluate_policy(
                                         po, used_n = _rerank_candidates_in_python(
                                             env, si, pool, new_s3, top_m=min(2, rem_py),
                                             already_checked=seen_s, best_py=py_best.get(ti),
+                                            candidate_scorer=candidate_scorer,
                                         )
                                         py_best[ti] = po
                                         py_used[ti] = py_used.get(ti, 0) + used_n
@@ -1540,6 +1711,7 @@ def evaluate_policy(
                     po, _ = _rerank_candidates_in_python(
                         env, tasks[ti][0], tasks[ti][1], cands, top_m=rem_py,
                         already_checked=seen_s, best_py=cur_py,
+                        candidate_scorer=candidate_scorer,
                     )
                     best_outs.append(po)
                 else:
@@ -1623,12 +1795,20 @@ def _rerank_candidates_in_python(
     top_m: int,
     already_checked: set[tuple] | None = None,
     best_py: EpisodeOutcome | None = None,
+    candidate_scorer: Callable[[EpisodeOutcome, PreparedStage], float] | None = None,
 ) -> tuple[EpisodeOutcome, int]:
     """Replay up to `top_m` top distinct C++ candidates in Python `battle_sim.py`, stopping early on 3★."""
     seen = already_checked if already_checked is not None else set()
+    ps_obj = env.stages[stage_idx] if (candidate_scorer is not None and env is not None) else None
+
+    def _rank_key(c: EpisodeOutcome) -> tuple:
+        if candidate_scorer is not None and ps_obj is not None:
+            return (1 if c.stars == 3 else 0, float(candidate_scorer(c, ps_obj)), _safety_candidate_key(c))
+        return _safety_candidate_key(c)
+
     uniq: list[tuple[tuple, EpisodeOutcome]] = []
     local_seen: set[tuple] = set()
-    for c in sorted(candidates, key=_safety_candidate_key, reverse=True):
+    for c in sorted(candidates, key=_rank_key, reverse=True):
         sig = _timeline_signature(c)
         if sig in seen or sig in local_seen:
             continue
@@ -2000,6 +2180,13 @@ def _merge_compact_batches(
     merged["d_act"] = torch.cat([ep.tensors["d_act"] for ep in episodes], dim=0).to(torch.long)
     merged["ret"] = torch.cat([ep.tensors["ret"] for ep in episodes], dim=0).to(torch.float32)
     merged["is_s3"] = torch.cat([ep.tensors["is_s3"] for ep in episodes], dim=0).to(torch.float32)
+    if all(getattr(ep, "adj_up", None) is not None for ep in episodes):
+        merged["tile_adj_up"] = torch.cat(
+            [ep.adj_up.unsqueeze(0).expand(ep.length, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+        ).to(torch.float32)
+        merged["tile_adj_dn"] = torch.cat(
+            [ep.adj_dn.unsqueeze(0).expand(ep.length, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+        ).to(torch.float32)
     n = merged["act_id"].size(0)
     perm = torch.from_numpy(rng.permutation(n))
     mb = max(8, int(batch_size))
@@ -2313,6 +2500,7 @@ def train_ppo(
 
             # Build flattened GAE rollout buffer
             b_meta, b_tiles, b_tv, b_units, b_uv, b_en, b_ev = [], [], [], [], [], [], []
+            b_au, b_ad = [], []
             b_am, b_tm, b_pf, b_df = [], [], [], []
             b_aid, b_tact, b_dact, b_old_lp, b_old_val, b_adv, b_ret, b_s3 = [], [], [], [], [], [], [], []
 
@@ -2336,6 +2524,9 @@ def train_ppo(
                     b_uv.append(o["unit_valid"])
                     b_en.append(o["enemies"])
                     b_ev.append(o["enemy_valid"])
+                    if "tile_adj_up" in o:
+                        b_au.append(o["tile_adj_up"])
+                        b_ad.append(o["tile_adj_dn"])
                     b_am.append(o["action_mask"])
                     b_tm.append(tr[1])
                     b_pf.append(tr[2])
@@ -2371,6 +2562,9 @@ def train_ppo(
                 "ret": torch.tensor(b_ret, dtype=torch.float32),
                 "is_s3": torch.tensor(b_s3, dtype=torch.float32),
             }
+            if len(b_au) == num_steps:
+                buf["tile_adj_up"] = torch.stack(b_au)
+                buf["tile_adj_dn"] = torch.stack(b_ad)
             buf["adv"] = (buf["adv"] - buf["adv"].mean()) / buf["adv"].std(unbiased=False).clamp(min=1e-6)
 
             frac = (upd - 1) / max(1, cfg.updates - 1)
@@ -2718,7 +2912,7 @@ def _sample_weighted_elite_batch(
         t = torch.stack([ep.tensors[k][ti] for ep, ti in picks])
         return t if dt is None else t.to(dt)
 
-    return {
+    out_sb = {
         "meta": _f32("meta"),
         "tiles": _f32("tiles"),
         "tile_valid": _raw("tile_valid"),
@@ -2736,6 +2930,10 @@ def _sample_weighted_elite_batch(
         "ret": _raw("ret", torch.float32),
         "is_s3": _raw("is_s3", torch.float32),
     }
+    if all(getattr(ep, "adj_up", None) is not None for ep, _ in picks):
+        out_sb["tile_adj_up"] = torch.stack([ep.adj_up for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+        out_sb["tile_adj_dn"] = torch.stack([ep.adj_dn for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+    return out_sb
 
 
 def train_rest_em(

@@ -243,6 +243,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
         spatial_bias=not args.no_spatial_bias,
         enemy_spatial_bias=bool(args.enemy_spatial_bias),
         ffn_type=args.ffn_type,
+        arch=args.arch,
+        temporal_wave=bool(args.temporal_wave),
     )
     probe = TacticalTransformer(m_cfg)
     print(
@@ -650,6 +652,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--val-pool-seeds", default="0", help="CSV of pool seeds for checkpoint selection (e.g. `0,101,202`).")
     p_tr.add_argument("--preset", choices=("nano", "micro", "tiny", "small", "medium", "large"), default="tiny")
     p_tr.add_argument("--ffn-type", choices=("gelu", "swiglu"), default="gelu")
+    p_tr.add_argument("--arch", choices=("transformer", "mlp_fast", "deepsets", "gnn", "gnn_spatial", "hybrid_gnn_attn"), default="transformer")
+    p_tr.add_argument("--temporal-wave", action="store_true")
     p_tr.add_argument("--d-model", type=int, default=None)
     p_tr.add_argument("--heads", type=int, default=None)
     p_tr.add_argument("--layers", type=int, default=None)
@@ -732,7 +736,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--complexity-weight", type=float, default=1.0)
     p_ev.add_argument("--search-k", type=int, default=1)
     p_ev.add_argument("--search-temp", type=float, default=0.85)
-    p_ev.add_argument("--search-mode", choices=("sample", "portfolio", "repair", "beam", "hybrid"), default="sample")
+    p_ev.add_argument("--search-mode", choices=("sample", "portfolio", "repair", "beam", "hybrid", "puct"), default="sample")
     p_ev.add_argument("--dt", type=float, default=0.25)
     p_ev.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
     p_ev.add_argument("--threads", type=int, default=1)

@@ -165,6 +165,7 @@ class CStageConfig(ctypes.Structure):
         ("dp_rate", ctypes.c_float),
         ("dt", ctypes.c_float),
         ("max_time", ctypes.c_float),
+        ("global_kill_dp", ctypes.c_float),
     ]
 
 
@@ -858,7 +859,7 @@ class PackedStageSim:
                     atk=max(0.0, float(en.atk)),
                     defense=max(0.0, float(en.defense)),
                     res=max(0.0, float(en.magic_resistance)),
-                    move_speed=max(0.05, float(en.move_speed or 0.8)),
+                    move_speed=max(0.08, float(en.move_speed or 0.8) * 0.5),
                     attack_interval=max(0.25, float(en.base_attack_time or 2.0)),
                     range_radius=rr if is_rng else 0.0,
                     block_cost=max(0, int(en.block_cost)),
@@ -885,9 +886,13 @@ class PackedStageSim:
         self._routes_arr = (CRouteMeta * max(1, self._num_routes))(*route_meta_list)
         self._spawns_arr = (CSpawnSpec * max(1, self._num_spawns))(*spawn_list)
 
+        runes = getattr(self.schedule, "runes", None)
         self.tile_def_mult, self.tile_regen_hps, self.tile_hazard_dps, self.tile_air_mult, self.tile_camo = (
             _extract_tile_modifier_arrays(stage)
         )
+        toxic_dps = float(getattr(runes, "global_periodic_true_dps", 0.0) or 0.0)
+        if toxic_dps > 0.0:
+            self.tile_hazard_dps = self.tile_hazard_dps + np.float32(toxic_dps)
         self._tdef_ptr = self.tile_def_mult.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
         self._treg_ptr = self.tile_regen_hps.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
         self._thaz_ptr = self.tile_hazard_dps.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
@@ -906,16 +911,25 @@ class PackedStageSim:
             )
             for h in extract_stage_helper_specs(stage, level_json)
         )
+        g_lp = getattr(runes, "global_lifepoint", None)
+        g_max_dp = getattr(runes, "global_max_cost", None)
+        g_init_add = float(getattr(runes, "global_initial_cost_add", 0.0) or 0.0)
+        g_pl_delta = int(getattr(runes, "global_placable_delta", 0) or 0)
+        g_dp_mul = float(getattr(runes, "cost_recovery_mul", 1.0) or 1.0)
+        g_no_nat_dp = bool(getattr(runes, "disable_natural_dp", False))
+        g_kill_dp = float(getattr(runes, "global_kill_dp_gain", 0.0) or 0.0)
+        base_dp_rate = 0.0 if g_no_nat_dp else (g_dp_mul / max(0.1, float(stage.cost_increase_time)))
         self._cfg = CStageConfig(
             rows=self.rows,
             cols=self.cols,
-            max_lp=max(1, int(stage.max_life_point)),
-            char_limit=max(1, int(stage.character_limit)),
-            initial_dp=float(stage.initial_cost),
-            max_dp=float(stage.max_cost),
-            dp_rate=1.0 / max(0.1, float(stage.cost_increase_time)),
+            max_lp=max(1, int(g_lp if g_lp is not None else stage.max_life_point)),
+            char_limit=max(1, int(stage.character_limit) + g_pl_delta),
+            initial_dp=max(0.0, float(stage.initial_cost) + g_init_add),
+            max_dp=float(g_max_dp if g_max_dp is not None else stage.max_cost),
+            dp_rate=float(base_dp_rate),
             dt=self.dt,
             max_time=estimate_schedule_horizon(self.schedule),
+            global_kill_dp=float(g_kill_dp),
         )
 
     def create_session(self, *, lib: ctypes.CDLL | None = None) -> "InteractiveSimSession":

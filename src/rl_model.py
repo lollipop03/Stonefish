@@ -76,6 +76,16 @@ MODEL_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+VALID_ARCHS: tuple[str, ...] = (
+    "transformer",
+    "mlp_fast",
+    "deepsets",
+    "gnn",
+    "gnn_spatial",
+    "hybrid_gnn_attn",
+)
+
+
 @dataclass(frozen=True)
 class TransformerConfig:
     d_model: int = 48
@@ -91,6 +101,8 @@ class TransformerConfig:
     spatial_bias: bool = True
     enemy_spatial_bias: bool = False  # If True, assign enemy tokens their spawn (row, col) in 2D ALiBi
     ffn_type: str = "gelu"  # "gelu" | "swiglu"
+    arch: str = "transformer"  # transformer | mlp_fast | deepsets | gnn | gnn_spatial | hybrid_gnn_attn
+    temporal_wave: bool = False  # If True, run sorted-by-arrival GRU over enemy wave tokens
 
     @classmethod
     def from_preset(cls, preset: str = "tiny", **overrides: Any) -> "TransformerConfig":
@@ -210,6 +222,241 @@ def _masked_mean(x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     return (x * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0)
 
 
+def _masked_max(x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    if x.size(1) == 0:
+        return x.new_zeros((x.size(0), x.size(2)))
+    any_v = mask.any(dim=1, keepdim=True)
+    filled = x.masked_fill(~mask.unsqueeze(-1), -1e4)
+    return torch.where(any_v, filled.max(dim=1).values, torch.zeros_like(filled[:, 0, :]))
+
+
+def _make_ffn(d_model: int, dim_ff: int, ffn_type: str) -> tuple[nn.Linear, nn.Linear]:
+    if ffn_type == "swiglu":
+        hid = max(16, int(round(dim_ff * 2.0 / 3.0 / 8.0)) * 8)
+        return nn.Linear(d_model, hid * 2, bias=False), nn.Linear(hid, d_model, bias=False)
+    return nn.Linear(d_model, dim_ff, bias=False), nn.Linear(dim_ff, d_model, bias=False)
+
+
+def _apply_ffn(h: torch.Tensor, ff1: nn.Linear, ff2: nn.Linear, ffn_type: str) -> torch.Tensor:
+    if ffn_type == "swiglu":
+        a, b = ff1(h).chunk(2, dim=-1)
+        return ff2(F.silu(a) * b)
+    return ff2(F.gelu(ff1(h)))
+
+
+def _rbf_row_norm(
+    pos_q: torch.Tensor,      # (B, Nq, 2)
+    valid_q: torch.Tensor,    # (B, Nq) bool
+    pos_k: torch.Tensor,      # (B, Nk, 2)
+    valid_k: torch.Tensor,    # (B, Nk) bool
+    raw_gamma: torch.Tensor,  # scalar parameter
+    *,
+    drop_diag: bool = False,
+) -> torch.Tensor:
+    d2 = torch.cdist(pos_q, pos_k, p=2.0).pow(2)
+    gamma = F.softplus(raw_gamma) * 6.0 + 0.25
+    w = torch.exp((-gamma) * d2)
+    mask = valid_q.unsqueeze(2) & valid_k.unsqueeze(1)
+    if drop_diag and pos_q.size(1) == pos_k.size(1):
+        eye = torch.eye(pos_q.size(1), dtype=torch.bool, device=pos_q.device).unsqueeze(0)
+        mask = mask & (~eye)
+    w = w.masked_fill(~mask, 0.0)
+    return w / w.sum(dim=-1, keepdim=True).clamp(min=1e-6)
+
+
+class MLPFastBlock(nn.Module):
+    """Minimal O(N) factorized residual MLP with shared global mean pooling (no self-attention)."""
+
+    def __init__(self, d_model: int, dim_ff: int, *, ffn_type: str = "gelu") -> None:
+        super().__init__()
+        self.ffn_type = ffn_type
+        self.norm1 = RMSNorm(d_model)
+        self.ctx_proj = nn.Linear(d_model * 4, d_model, bias=False)
+        self.tok_proj = nn.Linear(d_model, d_model, bias=False)
+        self.norm2 = RMSNorm(d_model)
+        self.ff1, self.ff2 = _make_ffn(d_model, max(16, dim_ff), ffn_type)
+
+    def forward(
+        self,
+        h_cls: torch.Tensor,
+        h_tile: torch.Tensor,
+        h_unit: torch.Tensor,
+        h_enemy: torch.Tensor,
+        tile_valid: torch.Tensor,
+        unit_valid: torch.Tensor,
+        enemy_valid: torch.Tensor,
+        **_unused: Any,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        nt_len, nu_len, ne_len = h_tile.size(1), h_unit.size(1), h_enemy.size(1)
+        x = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+        nx = self.norm1(x)
+        nc, nt, nu, ne = nx.split([1, nt_len, nu_len, ne_len], dim=1)
+        g = self.ctx_proj(
+            torch.cat(
+                [nc.squeeze(1), _masked_mean(nt, tile_valid), _masked_mean(nu, unit_valid), _masked_mean(ne, enemy_valid)],
+                dim=-1,
+            )
+        ).unsqueeze(1)
+        x = x + F.gelu(self.tok_proj(nx) + g)
+        x = x + _apply_ffn(self.norm2(x), self.ff1, self.ff2, self.ffn_type)
+        return x.split([1, nt_len, nu_len, ne_len], dim=1)
+
+
+class DeepSetsBlock(nn.Module):
+    """O(N) zero-attention FiLM-gated DeepSets block using masked mean + max segment pools."""
+
+    def __init__(self, d_model: int, dim_ff: int, *, ffn_type: str = "swiglu") -> None:
+        super().__init__()
+        self.ffn_type = ffn_type
+        self.norm1 = RMSNorm(d_model)
+        # Global summary: cls (d) + mean/max of tile, unit, enemy (6d) = 7d -> bottleneck d
+        self.pool_fuse = nn.Linear(d_model * 7, d_model, bias=False)
+        self.film_all = nn.Linear(d_model, d_model * 8)  # scale+shift for cls, tile, unit, enemy
+        self.tok_mix = nn.Linear(d_model, d_model, bias=False)
+        self.norm2 = RMSNorm(d_model)
+        self.ff1, self.ff2 = _make_ffn(d_model, dim_ff, ffn_type)
+
+    def forward(
+        self,
+        h_cls: torch.Tensor,
+        h_tile: torch.Tensor,
+        h_unit: torch.Tensor,
+        h_enemy: torch.Tensor,
+        tile_valid: torch.Tensor,
+        unit_valid: torch.Tensor,
+        enemy_valid: torch.Tensor,
+        **_unused: Any,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        nt_len, nu_len, ne_len = h_tile.size(1), h_unit.size(1), h_enemy.size(1)
+        x = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+        nx = self.norm1(x)
+        nc, nt, nu, ne = nx.split([1, nt_len, nu_len, ne_len], dim=1)
+        g_raw = torch.cat(
+            [
+                nc.squeeze(1),
+                _masked_mean(nt, tile_valid),
+                _masked_max(nt, tile_valid),
+                _masked_mean(nu, unit_valid),
+                _masked_max(nu, unit_valid),
+                _masked_mean(ne, enemy_valid),
+                _masked_max(ne, enemy_valid),
+            ],
+            dim=-1,
+        )
+        g = F.silu(self.pool_fuse(g_raw))
+        sc, bc, st, bt, su, bu, se, be = self.film_all(g).chunk(8, dim=-1)
+        mod = torch.cat(
+            [
+                nc * (1.0 + 0.5 * torch.tanh(sc).unsqueeze(1)) + bc.unsqueeze(1),
+                nt * (1.0 + 0.5 * torch.tanh(st).unsqueeze(1)) + bt.unsqueeze(1),
+                nu * (1.0 + 0.5 * torch.tanh(su).unsqueeze(1)) + bu.unsqueeze(1),
+                ne * (1.0 + 0.5 * torch.tanh(se).unsqueeze(1)) + be.unsqueeze(1),
+            ],
+            dim=1,
+        )
+        x = x + self.tok_mix(mod)
+        x = x + _apply_ffn(self.norm2(x), self.ff1, self.ff2, self.ffn_type)
+        return x.split([1, nt_len, nu_len, ne_len], dim=1)
+
+
+class SpatialGNNBlock(nn.Module):
+    """Heterogeneous tower-defense message passing over Dijkstra route-flow & spatial RBF graphs."""
+
+    def __init__(
+        self,
+        d_model: int,
+        dim_ff: int,
+        *,
+        use_route_graph: bool = True,
+        ffn_type: str = "swiglu",
+    ) -> None:
+        super().__init__()
+        self.use_route_graph = bool(use_route_graph)
+        self.ffn_type = ffn_type
+        self.norm1 = RMSNorm(d_model)
+        self.w_t_loc = nn.Linear(d_model, d_model, bias=False)
+        if self.use_route_graph:
+            self.w_t_up = nn.Linear(d_model, d_model, bias=False)
+            self.w_t_dn = nn.Linear(d_model, d_model, bias=False)
+        self.w_u2t = nn.Linear(d_model, d_model, bias=False)
+        self.w_e2t = nn.Linear(d_model, d_model, bias=False)
+        self.w_t2u = nn.Linear(d_model, d_model, bias=False)
+        self.w_t2e = nn.Linear(d_model, d_model, bias=False)
+        self.w_glob = nn.Linear(d_model * 4, d_model, bias=False)
+        self.gamma_tt = nn.Parameter(torch.tensor(1.2))
+        self.gamma_ut = nn.Parameter(torch.tensor(1.0))
+        self.gamma_et = nn.Parameter(torch.tensor(0.4))
+        self.norm2 = RMSNorm(d_model)
+        self.ff1, self.ff2 = _make_ffn(d_model, dim_ff, ffn_type)
+
+    def forward(
+        self,
+        h_cls: torch.Tensor,
+        h_tile: torch.Tensor,
+        h_unit: torch.Tensor,
+        h_enemy: torch.Tensor,
+        tile_valid: torch.Tensor,
+        unit_valid: torch.Tensor,
+        enemy_valid: torch.Tensor,
+        tile_pos: torch.Tensor,
+        unit_pos: torch.Tensor,
+        unit_dep: torch.Tensor,
+        enemy_pos: torch.Tensor,
+        tile_adj_up: torch.Tensor | None = None,
+        tile_adj_dn: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        nc, nt, nu, ne = self.norm1(h_cls), self.norm1(h_tile), self.norm1(h_unit), self.norm1(h_enemy)
+        pm_t = _masked_mean(nt, tile_valid)
+        pm_u = _masked_mean(nu, unit_valid)
+        pm_e = _masked_mean(ne, enemy_valid)
+        g = self.w_glob(torch.cat([nc.squeeze(1), pm_t, pm_u, pm_e], dim=-1)).unsqueeze(1)
+
+        a_tt = _rbf_row_norm(tile_pos, tile_valid, tile_pos, tile_valid, self.gamma_tt, drop_diag=True)
+        a_tu = _rbf_row_norm(tile_pos, tile_valid, unit_pos, unit_dep, self.gamma_ut)
+        a_te = _rbf_row_norm(tile_pos, tile_valid, enemy_pos, enemy_valid, self.gamma_et)
+        msg_t = torch.bmm(a_tt, self.w_t_loc(nt)) + torch.bmm(a_tu, self.w_u2t(nu)) + torch.bmm(a_te, self.w_e2t(ne)) + g
+        if self.use_route_graph and tile_adj_up is not None and tile_adj_dn is not None:
+            msg_t = msg_t + torch.bmm(tile_adj_up, self.w_t_up(nt)) + torch.bmm(tile_adj_dn, self.w_t_dn(nt))
+
+        a_ut = _rbf_row_norm(unit_pos, unit_dep, tile_pos, tile_valid, self.gamma_ut)
+        loc_u = torch.bmm(a_ut, self.w_t2u(nt))
+        ready_u = self.w_t2u(pm_t).unsqueeze(1)
+        msg_u = torch.where(unit_dep.unsqueeze(-1), loc_u, ready_u) + g
+
+        a_et = _rbf_row_norm(enemy_pos, enemy_valid, tile_pos, tile_valid, self.gamma_et)
+        msg_e = torch.bmm(a_et, self.w_t2e(nt)) + g
+
+        nt_len, nu_len, ne_len = h_tile.size(1), h_unit.size(1), h_enemy.size(1)
+        x = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+        msg = torch.cat([g, msg_t, msg_u, msg_e], dim=1)
+        x = x + F.silu(msg)
+        x = x + _apply_ffn(self.norm2(x), self.ff1, self.ff2, self.ffn_type)
+        return x.split([1, nt_len, nu_len, ne_len], dim=1)
+
+
+class WaveTimelineGRU(nn.Module):
+    """Order enemy wave tokens by earliest spawn time (`col 16`) and enrich with a lightweight GRU."""
+
+    def __init__(self, d_model: int) -> None:
+        super().__init__()
+        self.norm = RMSNorm(d_model)
+        self.gru = nn.GRU(d_model, d_model, batch_first=True)
+        self.gate = nn.Parameter(torch.tensor(0.25))
+
+    def forward(self, h_enemy: torch.Tensor, enemies: torch.Tensor, enemy_valid: torch.Tensor) -> torch.Tensor:
+        if h_enemy.size(1) <= 1 or enemies.size(-1) < 17:
+            return h_enemy
+        t_first = enemies[:, :, 16].masked_fill(~enemy_valid, 1e6)
+        order = torch.argsort(t_first, dim=1)
+        inv_order = torch.argsort(order, dim=1)
+        idx_exp = order.unsqueeze(-1).expand_as(h_enemy)
+        sorted_h = torch.gather(self.norm(h_enemy), 1, idx_exp)
+        out_s, _ = self.gru(sorted_h)
+        out = torch.gather(out_s, 1, inv_order.unsqueeze(-1).expand_as(h_enemy))
+        out = out.masked_fill(~enemy_valid.unsqueeze(-1), 0.0)
+        return h_enemy + self.gate * out
+
+
 def _build_spatial_distances(
     tiles: torch.Tensor,       # (B, Nt, TILE_DIM) — cols 0,1 are (row_norm, col_norm)
     tile_valid: torch.Tensor,  # (B, Nt) bool
@@ -266,19 +513,51 @@ class TacticalTransformer(nn.Module):
         self.segment_emb = nn.Embedding(NUM_SEGMENTS, d)
         self.in_norm = RMSNorm(d)
 
-        # Bidirectional spatial encoder
-        self.blocks = nn.ModuleList(
-            [
-                SpatialEncoderBlock(
-                    d,
-                    self.cfg.n_heads,
-                    self.cfg.dim_ff,
-                    use_spatial_bias=self.cfg.spatial_bias,
-                    ffn_type=self.cfg.ffn_type,
+        self.arch = str(self.cfg.arch or "transformer")
+        if self.arch not in VALID_ARCHS:
+            raise ValueError(f"Unknown arch '{self.arch}'. Choose from {VALID_ARCHS}.")
+        self.wave_gru: WaveTimelineGRU | None = WaveTimelineGRU(d) if self.cfg.temporal_wave else None
+
+        # Role-specific backbone blocks sharing identical input projections & actor-critic heads
+        blocks: list[nn.Module] = []
+        for li in range(self.cfg.n_layers):
+            if self.arch == "transformer":
+                blocks.append(
+                    SpatialEncoderBlock(
+                        d,
+                        self.cfg.n_heads,
+                        self.cfg.dim_ff,
+                        use_spatial_bias=self.cfg.spatial_bias,
+                        ffn_type=self.cfg.ffn_type,
+                    )
                 )
-                for _ in range(self.cfg.n_layers)
-            ]
-        )
+            elif self.arch == "mlp_fast":
+                blocks.append(MLPFastBlock(d, self.cfg.dim_ff, ffn_type=self.cfg.ffn_type))
+            elif self.arch == "deepsets":
+                blocks.append(DeepSetsBlock(d, self.cfg.dim_ff, ffn_type=self.cfg.ffn_type))
+            elif self.arch in ("gnn", "gnn_spatial"):
+                blocks.append(
+                    SpatialGNNBlock(
+                        d,
+                        self.cfg.dim_ff,
+                        use_route_graph=(self.arch == "gnn"),
+                        ffn_type=self.cfg.ffn_type,
+                    )
+                )
+            else:  # hybrid_gnn_attn: route-GNN local layers + final global spatial attention layer
+                if li < max(1, self.cfg.n_layers - 1):
+                    blocks.append(SpatialGNNBlock(d, self.cfg.dim_ff, use_route_graph=True, ffn_type=self.cfg.ffn_type))
+                else:
+                    blocks.append(
+                        SpatialEncoderBlock(
+                            d,
+                            self.cfg.n_heads,
+                            self.cfg.dim_ff,
+                            use_spatial_bias=self.cfg.spatial_bias,
+                            ffn_type=self.cfg.ffn_type,
+                        )
+                    )
+        self.blocks = nn.ModuleList(blocks)
         self.out_norm = RMSNorm(d)
 
         # 1) Unified primary interactive action heads -> [DEPLOY(0..Nu), SKILL(0..Nu), RETREAT(0..Nu), WAIT, HOLD]
@@ -373,6 +652,9 @@ class TacticalTransformer(nn.Module):
         unit_valid: torch.Tensor,   # (B, Nu) bool
         enemies: torch.Tensor,      # (B, Ne, ENEMY_DIM)
         enemy_valid: torch.Tensor,  # (B, Ne) bool
+        *,
+        tile_adj_up: torch.Tensor | None = None,
+        tile_adj_dn: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return `(h_cls, h_tile, h_unit, h_ctx, value, star3_logit)`."""
         bsz = meta.size(0)
@@ -381,37 +663,91 @@ class TacticalTransformer(nn.Module):
         ne = enemies.size(1)
         seg = self.segment_emb.weight
 
-        h_cls = self.meta_proj(meta).unsqueeze(1) + seg[0]
-        h_tile = self.tile_proj(tiles) + seg[1]
-        h_unit = self.unit_proj(units) + seg[2]
-        h_enemy = self.enemy_proj(enemies) + seg[3]
+        h_cls = self.in_norm(self.meta_proj(meta).unsqueeze(1) + seg[0])
+        h_tile = self.in_norm(self.tile_proj(tiles) + seg[1])
+        h_unit = self.in_norm(self.unit_proj(units) + seg[2])
+        h_enemy = self.in_norm(self.enemy_proj(enemies) + seg[3])
+        if self.wave_gru is not None:
+            h_enemy = self.wave_gru(h_enemy, enemies, enemy_valid)
 
-        seq = self.in_norm(torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1))
-        cls_valid = torch.ones((bsz, 1), dtype=torch.bool, device=meta.device)
-        full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
-
-        dist = (
-            _build_spatial_distances(
-                tiles,
-                tile_valid,
-                units,
-                unit_valid,
-                ne,
-                enemies=enemies,
-                enemy_valid=enemy_valid,
-                enemy_spatial_bias=self.cfg.enemy_spatial_bias,
+        if self.arch == "transformer":
+            seq = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+            cls_valid = torch.ones((bsz, 1), dtype=torch.bool, device=meta.device)
+            full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
+            dist = (
+                _build_spatial_distances(
+                    tiles,
+                    tile_valid,
+                    units,
+                    unit_valid,
+                    ne,
+                    enemies=enemies,
+                    enemy_valid=enemy_valid,
+                    enemy_spatial_bias=self.cfg.enemy_spatial_bias,
+                )
+                if self.cfg.spatial_bias
+                else None
             )
-            if self.cfg.spatial_bias
-            else None
-        )
-        for blk in self.blocks:
-            seq = blk(seq, full_valid, dist)
-        seq = self.out_norm(seq)
-
-        out_cls = seq[:, 0, :]
-        out_tile = seq[:, 1 : 1 + nt, :]
-        out_unit = seq[:, 1 + nt : 1 + nt + nu, :]
-        out_enemy = seq[:, 1 + nt + nu :, :]
+            for blk in self.blocks:
+                seq = blk(seq, full_valid, dist)
+            seq = self.out_norm(seq)
+            out_cls = seq[:, 0, :]
+            out_tile = seq[:, 1 : 1 + nt, :]
+            out_unit = seq[:, 1 + nt : 1 + nt + nu, :]
+            out_enemy = seq[:, 1 + nt + nu :, :]
+        else:
+            needs_pos = self.arch in ("gnn", "gnn_spatial", "hybrid_gnn_attn")
+            tile_pos = tiles[:, :, :2] if needs_pos else None
+            unit_dep = (unit_valid & (units[:, :, UNIT_COL_IS_DEPLOYED] > 0.5)) if needs_pos else None
+            unit_pos = (
+                torch.stack([units[:, :, UNIT_COL_DEP_ROW], units[:, :, UNIT_COL_DEP_COL]], dim=-1)
+                if needs_pos
+                else None
+            )
+            if needs_pos and enemies.size(-1) >= 20:
+                enemy_pos = enemies[:, :, 18:20]
+            elif needs_pos:
+                enemy_pos = enemies.new_zeros((bsz, ne, 2))
+            else:
+                enemy_pos = None
+            adj_u = tile_adj_up[:, :nt, :nt] if (tile_adj_up is not None and tile_adj_up.size(1) >= nt) else None
+            adj_d = tile_adj_dn[:, :nt, :nt] if (tile_adj_dn is not None and tile_adj_dn.size(1) >= nt) else None
+            full_valid_hyb = None
+            dist_hyb = None
+            for blk in self.blocks:
+                if isinstance(blk, SpatialEncoderBlock):
+                    if full_valid_hyb is None:
+                        cls_valid = torch.ones((bsz, 1), dtype=torch.bool, device=meta.device)
+                        full_valid_hyb = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
+                        dist_hyb = (
+                            _build_spatial_distances(
+                                tiles, tile_valid, units, unit_valid, ne,
+                                enemies=enemies, enemy_valid=enemy_valid,
+                                enemy_spatial_bias=self.cfg.enemy_spatial_bias,
+                            )
+                            if self.cfg.spatial_bias
+                            else None
+                        )
+                    seq = blk(torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1), full_valid_hyb, dist_hyb)
+                    h_cls = seq[:, 0:1, :]
+                    h_tile = seq[:, 1 : 1 + nt, :]
+                    h_unit = seq[:, 1 + nt : 1 + nt + nu, :]
+                    h_enemy = seq[:, 1 + nt + nu :, :]
+                elif isinstance(blk, SpatialGNNBlock):
+                    h_cls, h_tile, h_unit, h_enemy = blk(
+                        h_cls, h_tile, h_unit, h_enemy,
+                        tile_valid, unit_valid, enemy_valid,
+                        tile_pos=tile_pos, unit_pos=unit_pos, unit_dep=unit_dep, enemy_pos=enemy_pos,
+                        tile_adj_up=adj_u, tile_adj_dn=adj_d,
+                    )
+                else:
+                    h_cls, h_tile, h_unit, h_enemy = blk(
+                        h_cls, h_tile, h_unit, h_enemy, tile_valid, unit_valid, enemy_valid
+                    )
+            out_cls = self.out_norm(h_cls).squeeze(1)
+            out_tile = self.out_norm(h_tile)
+            out_unit = self.out_norm(h_unit)
+            out_enemy = self.out_norm(h_enemy)
 
         pool_tile = _masked_mean(out_tile, tile_valid)
         pool_unit = _masked_mean(out_unit, unit_valid)
@@ -529,8 +865,12 @@ class TacticalTransformer(nn.Module):
 
         nt = tiles.size(1)
         nu = units.size(1)
+        need_adj = self.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in obs_list[0])
+        adj_up = torch.stack([o["tile_adj_up"] for o in obs_list]) if need_adj else None
+        adj_dn = torch.stack([o["tile_adj_dn"] for o in obs_list]) if need_adj else None
         h_cls, h_tile, h_unit, h_ctx, values, _ = self.encode(
-            meta, tiles, tile_valid, units, unit_valid, enemies, enemy_valid
+            meta, tiles, tile_valid, units, unit_valid, enemies, enemy_valid,
+            tile_adj_up=adj_up, tile_adj_dn=adj_dn,
         )
 
         p_logits = self.primary_logits(h_ctx, h_unit, meta, units)
@@ -633,6 +973,8 @@ class TacticalTransformer(nn.Module):
             batch["unit_valid"],
             batch["enemies"],
             batch["enemy_valid"],
+            tile_adj_up=batch.get("tile_adj_up"),
+            tile_adj_dn=batch.get("tile_adj_dn"),
         )
         bsz = h_cls.size(0)
         nu = h_unit.size(1)
@@ -729,6 +1071,8 @@ class TacticalTransformer(nn.Module):
                 pw = torch.zeros((ow.shape[0], DIR_FEAT_DIM - saved_dd), dtype=ow.dtype, device=ow.device)
                 state["dir_feat_proj.weight"] = torch.cat([ow, pw], dim=1)
                 raw_cfg["dir_feat_dim"] = DIR_FEAT_DIM
+        raw_cfg.setdefault("arch", "transformer")
+        raw_cfg.setdefault("temporal_wave", False)
         cfg = TransformerConfig(**raw_cfg)
         model = cls(cfg)
         model.load_state_dict(state)

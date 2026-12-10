@@ -2085,10 +2085,12 @@ class StageRepository:
         data_dir: Path = DATA_DIR,
         lock_file: Path = LOCK_FILE,
         map_cache_dir: Path = MAP_CACHE_DIR,
+        include_roguelike: bool = False,
     ):
         self.data_dir = data_dir
         self.lock_file = lock_file
         self.map_cache_dir = map_cache_dir
+        self.include_roguelike = bool(include_roguelike)
         self._stage_table: dict[str, dict[str, Any]] | None = None
         self._roguelike_table: RoguelikeTable | None = None
         self._roguelike_checked: bool = False
@@ -2103,7 +2105,7 @@ class StageRepository:
 
     def get_roguelike_table(self) -> RoguelikeTable | None:
         """Lazily load official `roguelike_topic_table.json` (IS2~IS6 themes, stages, difficulties, relics)."""
-        if RoguelikeTable is None:
+        if RoguelikeTable is None or not self.include_roguelike:
             return None
         if not self._roguelike_checked:
             self._roguelike_checked = True

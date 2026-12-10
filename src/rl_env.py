@@ -1414,7 +1414,57 @@ class PreparedStage:
             self.tile_early_feats[i, 0] = float(math.exp(-t_eff / 25.0)) if math.isfinite(t_eff) else 0.0
             self.tile_early_feats[i, 1] = float(early30_grid[r0:r1, c0:c1].max())
 
-        self.is_no_dp_regen: bool = bool(stage.cost_increase_time > 20.0)
+        self.is_no_dp_regen: bool = bool(
+            stage.cost_increase_time > 20.0 or getattr(getattr(self.schedule, "runes", None), "disable_natural_dp", False)
+        )
+
+        # Row-normalized directed Dijkstra route-flow adjacency `(max_tiles, max_tiles)` for route-GNN encoders.
+        # Links deployable tiles on (w=1.0) or adjacent to (w=0.45) each enemy route step `k` with upstream steps
+        # `k-1..k-4` (`tile_adj_up`) and downstream steps `k+1..k+4` (`tile_adj_dn`).
+        adj_up = np.zeros((max_tiles, max_tiles), dtype=np.float32)
+        adj_dn = np.zeros((max_tiles, max_tiles), dtype=np.float32)
+        cell_to_tiles: dict[tuple[int, int], list[tuple[int, float]]] = {}
+        for ti_idx, cell in enumerate(self.tiles):
+            cr, cc = cell.row, cell.col
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    nr, nc = cr + dr, cc + dc
+                    if 0 <= nr < self.rows and 0 <= nc < self.cols:
+                        w_loc = 1.0 if (dr == 0 and dc == 0) else 0.45
+                        cell_to_tiles.setdefault((nr, nc), []).append((ti_idx, w_loc))
+        rt_weights: dict[int, float] = {}
+        for sp in self.schedule.spawns:
+            rt_weights[sp.route_index] = rt_weights.get(sp.route_index, 0.0) + 1.0
+        for r_idx, rt in self.schedule.routes.items():
+            rw = rt_weights.get(r_idx, 0.5)
+            seq_cells: list[tuple[int, int]] = []
+            for stp in rt.steps:
+                rc = (max(0, min(self.rows - 1, int(round(stp.row)))), max(0, min(self.cols - 1, int(round(stp.col)))))
+                if not seq_cells or seq_cells[-1] != rc:
+                    seq_cells.append(rc)
+            n_sc = len(seq_cells)
+            for k in range(n_sc):
+                t_cur = cell_to_tiles.get(seq_cells[k])
+                if not t_cur:
+                    continue
+                for delta in range(1, 5):
+                    if k + delta >= n_sc:
+                        break
+                    t_nxt = cell_to_tiles.get(seq_cells[k + delta])
+                    if not t_nxt:
+                        continue
+                    dec = rw * math.exp(-delta / 2.2)
+                    for i_u, wu in t_cur:
+                        for i_v, wv in t_nxt:
+                            if i_u != i_v:
+                                val = dec * wu * wv
+                                adj_dn[i_u, i_v] += val
+                                adj_up[i_v, i_u] += val
+        for mat in (adj_up, adj_dn):
+            rs = mat.sum(axis=1, keepdims=True)
+            np.divide(mat, np.maximum(rs, 1e-6), out=mat, where=(rs > 1e-6))
+        self.tile_adj_up_t: torch.Tensor = torch.from_numpy(adj_up)
+        self.tile_adj_dn_t: torch.Tensor = torch.from_numpy(adj_dn)
         es = stage.enemies
         tot_e = max(1.0, float(es.total_enemies))
         self.stage_meta_static = np.array(
@@ -1911,6 +1961,20 @@ class TacticalDeploymentEnv:
         )
         meta[29] = min(1.0, float(dp_gen_active) / 2.0)
 
+        mt = self.max_tiles
+        au = cur.tile_adj_up_t
+        ad = cur.tile_adj_dn_t
+        if au.shape[0] != mt:
+            au_p = torch.zeros((mt, mt), dtype=torch.float32)
+            ad_p = torch.zeros((mt, mt), dtype=torch.float32)
+            cp = min(mt, au.shape[0])
+            au_p[:cp, :cp] = au[:cp, :cp]
+            ad_p[:cp, :cp] = ad[:cp, :cp]
+            au, ad = au_p, ad_p
+        else:
+            au = au[:mt, :mt]
+            ad = ad[:mt, :mt]
+
         return {
             "meta": torch.from_numpy(meta),
             "tiles": torch.from_numpy(tiles),
@@ -1921,6 +1985,8 @@ class TacticalDeploymentEnv:
             "enemy_valid": torch.from_numpy(enemy_valid),
             "action_mask": torch.from_numpy(action_mask),
             "tile_action_mask": torch.from_numpy(tile_action_mask),
+            "tile_adj_up": au,
+            "tile_adj_dn": ad,
         }
 
     def tile_pair_features(self, u_idx: int) -> torch.Tensor:
