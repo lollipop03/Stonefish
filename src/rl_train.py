@@ -18,6 +18,7 @@ Designed for low-RAM single-core/dual-thread hosts (default `threads=1`, `batch_
 from __future__ import annotations
 
 import json
+import math
 import os
 import resource
 import time
