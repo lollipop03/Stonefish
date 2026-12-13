@@ -17,6 +17,38 @@ def _parse_csv(raw: str) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _stage_level_map(level_offset: int = 0) -> dict[str, tuple[int, int] | None]:
+    """Map every stage code to the promotion/level the map recommends (+ optional offset).
+
+    `level_offset` is a rarity-compensation allowance: the in-game recommendation assumes
+    a 5-6 star squad, so a <=4 star squad can need a few levels above it. Clamping to each
+    operator's own phase cap still applies per operator.
+    """
+    from src.level_policy import stage_recommendations
+
+    recs = stage_recommendations()
+    if level_offset:
+        return {
+            code: (rec[0], max(1, rec[1] + int(level_offset))) if rec is not None else None
+            for code, rec in recs.items()
+        }
+    return recs
+
+
+def _parse_level_ladder(spec: str | None) -> list[tuple[int, int]] | None:
+    """Parse `--level-ladder "0:1,0:10,0:20,0:30,1:20,1:40"` into (phase, level) rungs."""
+    if not spec:
+        return None
+    rungs: list[tuple[int, int]] = []
+    for part in str(spec).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        phase_raw, _, level_raw = part.partition(":")
+        rungs.append((int(phase_raw), int(level_raw)))
+    return rungs or None
+
+
 def _load_optional_roster(roster_path: str | None):
     if not roster_path:
         return None
@@ -25,7 +57,7 @@ def _load_optional_roster(roster_path: str | None):
     p = Path(roster_path)
     if not p.exists():
         raise FileNotFoundError(f"Roster file not found: {p}")
-    return UserRoster.load(p)
+    return UserRoster.model_validate_json(p.read_text(encoding="utf-8"))
 
 
 def _cmd_info(_: argparse.Namespace) -> int:
@@ -226,6 +258,12 @@ def _cmd_train(args: argparse.Namespace) -> int:
         complexity_weight=args.complexity_weight,
         max_tiles=shared_max_tiles,
         max_enemies=shared_max_enemies,
+        level_ladder=_parse_level_ladder(getattr(args, "level_ladder", None)),
+        stage_levels=(
+            {c: v for c, v in _stage_level_map().items() if v is not None}
+            if getattr(args, "stage_levels", False)
+            else None
+        ),
     )
     env = TacticalDeploymentEnv(prepared, catalog, **env_kw)  # type: ignore[arg-type]
     val_env = (
@@ -489,6 +527,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         complexity_weight=args.complexity_weight,
         guard_premature_hold=bool(args.guard_hold),
         use_stage_pool=bool(args.stage_pool),
+        stage_levels=(
+            {
+                c: v
+                for c, v in _stage_level_map(getattr(args, "level_offset", 0) or 0).items()
+                if v is not None
+            }
+            if getattr(args, "stage_levels", False)
+            else None
+        ),
     )
     try:
         model, extra = TacticalTransformer.load_checkpoint(Path(args.checkpoint))
@@ -664,6 +711,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--max-rarity", type=int, default=4)
     p_tr.add_argument("--auto-only", action="store_true")
     p_tr.add_argument("--roster", default=None, help="Optional UserRoster JSON path to filter owned operators.")
+    p_tr.add_argument(
+        "--stage-levels",
+        action="store_true",
+        help="Eval-matched curriculum: play each stage at its own map dangerLevel recommendation.",
+    )
+    p_tr.add_argument(
+        "--level-ladder",
+        default=None,
+        help="Comma list of phase:level rungs rotated per episode so training spans the eval investment axis (e.g. 0:1,0:10,0:20,0:30,1:20,1:40).",
+    )
     p_tr.add_argument("--pool-size", type=int, default=12)
     p_tr.add_argument("--pool-seed", type=int, default=0)
     p_tr.add_argument("--fixed-pool", action="store_true")
@@ -751,6 +808,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ev.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
     p_ev.add_argument("--stage-pool", action="store_true", help="Select a deterministic stage-aware 12-op squad (extra DP batteries on tight/zero-DP stages, anti-air on drone maps, Arts on armor).")
+    p_ev.add_argument(
+        "--level-offset",
+        type=int,
+        default=0,
+        help="Add N levels to each map's recommended level (rarity-compensation allowance).",
+    )
+    p_ev.add_argument(
+        "--stage-levels",
+        action="store_true",
+        help="Play each map at its own dangerLevel recommendation (gate definition). Without this the eval uses one fixed roster level.",
+    )
     p_ev.set_defaults(func=_cmd_eval)
 
     p_bn = sub.add_parser("bench", help="Benchmark C++17 interactive sim, Python timeline replay & NN.")

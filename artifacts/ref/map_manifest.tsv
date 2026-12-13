@@ -1,0 +1,296 @@
+code	class	phase	level	source	dangerLevel	levelId	name
+0-1	easy	0	1	direct	LV.1	Obt/Main/level_main_00-01	붕괴
+0-10	easy	0	1	direct	LV.1	Obt/Main/level_main_00-10	역경
+0-11	easy	0	1	direct	LV.1	Obt/Main/level_main_00-11	포위망 돌파
+0-2	easy	0	1	direct	LV.1	Obt/Main/level_main_00-02	방어
+0-3	easy	0	1	direct	LV.1	Obt/Main/level_main_00-03	추격
+0-4	easy	0	1	direct	LV.1	Obt/Main/level_main_00-04	혼전
+0-5	easy	0	1	direct	LV.1	Obt/Main/level_main_00-05	부식
+0-6	easy	0	1	direct	LV.1	Obt/Main/level_main_00-06	강타
+0-7	easy	0	1	direct	LV.1	Obt/Main/level_main_00-07	감염
+0-8	easy	0	1	direct	LV.1	Obt/Main/level_main_00-08	사냥
+0-9	easy	0	1	direct	LV.1	Obt/Main/level_main_00-09	니어
+1-1	easy	0	5	direct	LV.5	Obt/Main/level_main_01-01	절해고도
+1-10	easy	0	15	direct	LV.15	Obt/Main/level_main_01-10	잔류
+1-12	easy	0	20	direct	LV.20	Obt/Main/level_main_01-12	대가
+1-3	easy	0	5	direct	LV.5	Obt/Main/level_main_01-03	광분
+1-4	easy	0	5	direct	LV.5	Obt/Main/level_main_01-04	전조
+1-5	easy	0	10	direct	LV.10	Obt/Main/level_main_01-05	마비
+1-6	easy	0	10	direct	LV.10	Obt/Main/level_main_01-06	재앙
+1-7	easy	0	10	direct	LV.10	Obt/Main/level_main_01-07	폭군
+1-8	easy	0	15	direct	LV.15	Obt/Main/level_main_01-08	의지
+1-9	easy	0	15	direct	LV.15	Obt/Main/level_main_01-09	패주
+10-10	hard	2	10	sibling	-	Obt/Main/level_easy_10-09	지난날의 그림자
+10-11	hard	2	25	sibling	-	Obt/Main/level_easy_10-10	만신창이
+10-12	hard	2	15	sibling	-	Obt/Main/level_easy_10-11	원한의 끝
+10-2	hard	1	60	sibling	-	Obt/Main/level_easy_10-01	목표 탈환
+10-3	hard	1	65	sibling	-	Obt/Main/level_easy_10-02	고개 숙여
+10-4	hard	2	1	sibling	-	Obt/Main/level_easy_10-03	경고 사격
+10-5	hard	2	1	sibling	-	Obt/Main/level_easy_10-04	도시의 숨결
+10-6	hard	2	1	sibling	-	Obt/Main/level_easy_10-05	동족이 아닐지라도
+10-7	hard	2	20	sibling	-	Obt/Main/level_easy_10-06	이어지는 아픔
+10-8	hard	2	1	sibling	-	Obt/Main/level_easy_10-07	애도할 틈도 없이
+10-9	hard	2	1	sibling	-	Obt/Main/level_easy_10-08	타향의 옛 친구
+11-1	hard	2	1	sibling	-	Obt/Main/level_easy_11-01	명예를 위하여
+11-11	hard	2	25	sibling	-	Obt/Main/level_easy_11-09	입장 차이
+11-12	hard	2	30	sibling	-	Obt/Main/level_easy_11-10	밀려오는 파도
+11-2	hard	2	1	sibling	-	Obt/Main/level_easy_11-02	한 줄기의 빛
+11-3	hard	2	20	sibling	-	Obt/Main/level_easy_11-03	피어오르는 증기
+11-5	hard	2	10	sibling	-	Obt/Main/level_easy_11-04	등가교환
+11-6	hard	2	15	sibling	-	Obt/Main/level_easy_11-05	문명의 해석
+11-7	hard	2	20	sibling	None	Obt/Main/level_easy_11-06	홍류에 휩쓸려
+11-8	hard	2	30	sibling	None	Obt/Main/level_easy_11-07	정체
+11-9	hard	2	30	sibling	None	Obt/Main/level_easy_11-08	목숨을 목숨으로
+12-10	hard	2	30	sibling	-	Obt/Main/level_easy_12-09	분주한 라디오 핫라인
+12-2	hard	1	60	sibling	-	Obt/Main/level_easy_12-01	조용한 기다림
+12-3	hard	2	1	sibling	-	Obt/Main/level_easy_12-02	선의의 배신
+12-4	hard	2	10	sibling	-	Obt/Main/level_easy_12-03	단결은 과욕
+12-5	hard	2	10	sibling	-	Obt/Main/level_easy_12-04	취약한 강철
+12-6	hard	2	15	sibling	-	Obt/Main/level_easy_12-05	누구의 전쟁인가
+12-7	hard	2	30	sibling	-	Obt/Main/level_easy_12-06	생사 논의
+12-8	hard	2	15	sibling	-	Obt/Main/level_easy_12-07	전장에서의 재회
+12-9	hard	2	25	sibling	-	Obt/Main/level_easy_12-08	열정이 넘치던 날들
+2-1	easy	0	20	direct	LV.20	Obt/Main/level_main_02-01	용문으로
+2-10	easy	1	1	direct	1차 정예화 Lv.1	Obt/Main/level_main_02-10	너무 늦어버린
+2-2	easy	0	25	direct	LV.25	Obt/Main/level_main_02-02	칼날이 닿기 전에
+2-3	easy	0	30	direct	LV.30	Obt/Main/level_main_02-03	무죄추정
+2-4	easy	0	30	direct	LV.30	Obt/Main/level_main_02-04	펭귄 로지스틱스
+2-5	easy	0	35	direct	LV.35	Obt/Main/level_main_02-05	낙하물
+2-6	easy	0	35	direct	LV.35	Obt/Main/level_main_02-06	손잡이를 꼭 잡고
+2-7	easy	0	35	direct	LV.35	Obt/Main/level_main_02-07	위생관리
+2-8	easy	0	40	direct	LV.40	Obt/Main/level_main_02-08	못 지킬 약속
+2-9	easy	0	40	direct	LV.40	Obt/Main/level_main_02-09	이면공작
+3-1	easy	0	40	direct	LV.40	Obt/Main/level_main_03-01	합류
+3-2	easy	1	1	direct	1차 정예화 Lv.1	Obt/Main/level_main_03-02	기억
+3-3	easy	1	10	direct	1차 정예화 Lv.10	Obt/Main/level_main_03-03	회전
+3-4	easy	1	20	direct	1차 정예화 Lv.20	Obt/Main/level_main_03-04	균열
+3-5	easy	1	20	direct	1차 정예화 Lv.20	Obt/Main/level_main_03-05	통화
+3-6	easy	1	25	direct	1차 정예화 Lv.25	Obt/Main/level_main_03-06	결정
+3-7	easy	1	25	direct	1차 정예화 Lv.25	Obt/Main/level_main_03-07	굉음
+3-8	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_main_03-08	황혼
+4-1	easy	1	30	direct	1차 정예화 Lv.30	Obt/Main/level_main_04-01	프리 허그
+4-2	easy	1	30	direct	1차 정예화 Lv.30	Obt/Main/level_main_04-02	빗 속을 거닐며
+4-3	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_main_04-03	인공냉각
+4-4	easy	1	40	direct	1차 정예화 Lv.40	Obt/Main/level_main_04-04	두려워하지 마
+4-5	easy	1	40	direct	1차 정예화 Lv.40	Obt/Main/level_main_04-05	관료주의
+4-6	easy	1	45	direct	1차 정예화 Lv.45	Obt/Main/level_main_04-06	소견다괴
+5-1	easy	1	50	direct	1차 정예화 Lv.50	Obt/Main/level_main_05-01	적의 적은 나의 아군
+5-10	easy	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_05-10	긴긴밤의 끝
+5-2	easy	1	50	direct	1차 정예화 Lv.50	Obt/Main/level_main_05-02	유구무언
+5-3	easy	1	70	direct	1차 정예화 Lv.70	Obt/Main/level_main_05-03	살신성인
+5-4	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_05-04	아무도 없는 집
+5-5	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_05-05	끊이지 않는 불길
+5-6	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_05-06	위장 작전
+5-7	easy	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_05-07	생과 사를 함께
+5-8	easy	1	65	direct	1차 정예화 Lv.65	Obt/Main/level_main_05-08	손바닥 보듯이
+5-9	easy	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_05-09	악마들
+6-1	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_06-01	교착 상태
+6-10	easy	1	65	direct	1차 정예화 Lv.65	Obt/Main/level_main_06-09	방울을 열다
+6-11	easy	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_06-10	 '이런' 일
+6-12	easy	1	70	direct	1차 정예화 Lv.70	Obt/Main/level_main_06-11	빙원의 눈
+6-2	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_06-02	오해들
+6-3	easy	1	65	direct	1차 정예화 Lv.65	Obt/Main/level_main_06-03	동시에 길을 잃다
+6-4	easy	1	70	direct	1차 정예화 Lv.70	Obt/Main/level_main_06-04	곪아버린 상처
+6-5	easy	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_06-05	누굴 처리하라고?
+6-8	easy	1	60	direct	1차 정예화 Lv.60	Obt/Main/level_main_06-07	하늘에서 떨어질 뿐!
+6-9	easy	1	65	direct	1차 정예화 Lv.65	Obt/Main/level_main_06-08	각도를 바꿔서
+7-10	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-08	암담한 불꽃
+7-11	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-09	스며들다-1
+7-12	hard	2	25	direct	2차 정예화 Lv.25	Obt/Main/level_main_07-10	스며들다-2
+7-13	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_07-11	감염자의 방패-1
+7-14	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_07-12	유격-1
+7-15	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_07-13	유격-2
+7-16	hard	2	25	direct	2차 정예화 Lv.25	Obt/Main/level_main_07-14	홀로
+7-17	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_07-15	감염자의 방패-2
+7-18	hard	2	30	direct	2차 정예화 Lv.30	Obt/Main/level_main_07-16	애국자의 죽음
+7-2	hard	1	70	direct	1차 정예화 Lv.70	Obt/Main/level_main_07-01	이별의 밤
+7-3	hard	1	70	direct	1차 정예화 Lv.70	Obt/Main/level_main_07-02	변절의 칼날
+7-4	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-03	함께 했던 약속-1
+7-5	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-04	함께 했던 약속-2
+7-6	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-05	잊혀진 땅
+7-8	hard	2	1	direct	2차 정예화 Lv.1	Obt/Main/level_main_07-06	침묵하는 자의 분노-1
+7-9	hard	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_07-07	침묵하는 자의 분노-2
+9-10	hard	1	50	sibling	-	Obt/Main/level_easy_09-08	천둥의 울림
+9-11	hard	1	60	sibling	-	Obt/Main/level_easy_09-09	장기전
+9-12	hard	1	60	sibling	-	Obt/Main/level_easy_09-10	다가오는 그림자
+9-13	hard	1	70	sibling	-	Obt/Main/level_easy_09-11	전장에서의 구조
+9-14	hard	1	70	sibling	-	Obt/Main/level_easy_09-12	휘날리는 깃발
+9-15	hard	1	70	sibling	-	Obt/Main/level_easy_09-13	뜨겁게 달은 대지
+9-16	hard	2	1	sibling	-	Obt/Main/level_easy_09-14	포위 돌파
+9-2	hard	1	30	sibling	-	Obt/Main/level_easy_09-01	귀혼대의 위협
+9-3	hard	1	30	sibling	-	Obt/Main/level_easy_09-02	오락
+9-4	hard	1	35	sibling	-	Obt/Main/level_easy_09-03	사방에서 일어난 불길
+9-5	hard	1	40	sibling	-	Obt/Main/level_easy_09-04	임계치
+9-6	hard	1	40	sibling	-	Obt/Main/level_easy_09-05	더블린
+9-7	hard	1	45	sibling	-	Obt/Main/level_easy_09-06	숨바꼭질
+9-9	hard	1	50	sibling	-	Obt/Main/level_easy_09-07	무고한 자
+AP-1	easy	0	1	direct	LV.1	Obt/Weekly/level_weekly_toxic_1	채굴 엄호
+AP-2	easy	0	30	direct	LV.30	Obt/Weekly/level_weekly_toxic_2	수송 엄호
+AP-3	hard	1	10	direct	1차 정예화 Lv.10	Obt/Weekly/level_weekly_toxic_3	정련 자재 엄호
+AP-4	hard	1	40	direct	1차 정예화 Lv.40	Obt/Weekly/level_weekly_toxic_4	광물창고 엄호
+AP-5	hard	2	20	direct	2차 정예화 Lv.20	Obt/Weekly/level_weekly_toxic_5	정련 공장 엄호
+BI-5	hard	1	30	direct	1차 정예화 Lv.30	Activities/ACT14SIDE/level_act14side_05	사냥터
+CA-1	easy	0	1	direct	LV.1	Obt/Weekly/level_weekly_fly_1	요양지 정리
+CA-2	easy	0	20	direct	LV.20	Obt/Weekly/level_weekly_fly_2	탐사기지 정리
+CA-3	hard	0	40	direct	LV.40	Obt/Weekly/level_weekly_fly_3	순찰로 정리
+CA-4	hard	1	35	direct	1차 정예화 Lv.35	Obt/Weekly/level_weekly_fly_4	임무구역 정리
+CA-5	hard	1	60	direct	1차 정예화 Lv.60	Obt/Weekly/level_weekly_fly_5	요충지 정리
+CB-1	easy	0	20	direct	LV.20	Activities/ACT5D0/level_act5d0_01	6:44P.M.
+CB-10	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT5D0/level_act5d0_10	1:11A.M.
+CB-2	easy	0	30	direct	LV.30	Activities/ACT5D0/level_act5d0_02	7:15P.M.
+CB-3	easy	0	35	direct	LV.35	Activities/ACT5D0/level_act5d0_03	7:22P.M.
+CB-4	easy	1	1	direct	1차 정예화 Lv.1	Activities/ACT5D0/level_act5d0_04	7:59P.M.
+CB-6	hard	1	20	direct	1차 정예화 Lv.20	Activities/ACT5D0/level_act5d0_06	10:26P.M.
+CB-7	hard	1	30	direct	1차 정예화 Lv.30	Activities/ACT5D0/level_act5d0_07	11:08P.M.
+CB-8	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT5D0/level_act5d0_08	11:41P.M.
+CB-9	hard	1	45	direct	1차 정예화 Lv.45	Activities/ACT5D0/level_act5d0_09	0:01A.M.
+CE-1	easy	0	1	direct	LV.1	Obt/Weekly/level_weekly_melee_1	개인 가구 호송
+CE-2	easy	0	20	direct	LV.20	Obt/Weekly/level_weekly_melee_2	공업 설비 호송
+CE-3	easy	0	40	direct	LV.40	Obt/Weekly/level_weekly_melee_3	희귀 원료 호송
+CE-4	hard	1	20	direct	1차 정예화 Lv.20	Obt/Weekly/level_weekly_melee_4	국제범죄자 호송
+CE-5	hard	1	50	direct	1차 정예화 Lv.50	Obt/Weekly/level_weekly_melee_5	기밀정보 호송
+CE-6	hard	2	20	direct	2차 정예화 Lv.20	Obt/Weekly/level_weekly_melee_6	실험 원본 호송
+DH-1	easy	0	20	direct	LV.20	Activities/ACT12SIDE/level_act12side_01	뜻밖의 입선
+DH-2	easy	0	40	direct	LV.40	Activities/ACT12SIDE/level_act12side_02	제1라운드
+DH-3	easy	1	20	direct	1차 정예화 Lv.20	Activities/ACT12SIDE/level_act12side_03	불의를 향해 뽑은 총
+DH-4	easy	1	20	direct	1차 정예화 Lv.20	Activities/ACT12SIDE/level_act12side_04	철인 삼종
+DH-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT12SIDE/level_act12side_05	고난 속 역전
+DH-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT12SIDE/level_act12side_06	맹렬한 추격
+DH-7	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT12SIDE/level_act12side_07	해변의 저지
+DH-8	hard	1	60	direct	1차 정예화 Lv.60	Activities/ACT12SIDE/level_act12side_08	상륙 작전
+DH-9	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT12SIDE/level_act12side_09	용쟁쥐투
+DH-EX-5	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT12SIDE/level_act12side_ex05	해변 전망대
+DH-EX-6	hard	2	20	direct	2차 정예화 Lv.20	Activities/ACT12SIDE/level_act12side_ex06	해변 파티
+DH-EX-7	hard	2	25	direct	2차 정예화 Lv.25	Activities/ACT12SIDE/level_act12side_ex07	인공 파도
+DH-EX-8	hard	2	30	direct	2차 정예화 Lv.30	Activities/ACT12SIDE/level_act12side_ex08	밀고 당기기
+DM-5	hard	1	35	direct	1차 정예화 Lv.35	Activities/ACT9D0/level_act9d0_05	깃발
+DM-6	hard	1	35	direct	1차 정예화 Lv.35	Activities/ACT9D0/level_act9d0_06	멀리 떠나다
+DM-EX-4	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT9D0/level_act9d0_ex04	재판
+DM-EX-5	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT9D0/level_act9d0_ex05	전쟁 준비
+DM-EX-6	hard	2	20	direct	2차 정예화 Lv.20	Activities/ACT9D0/level_act9d0_ex06	대류
+GT-1	easy	0	1	direct	LV.1	Activities/A001/level_a001_01	하이 눈
+GT-2	easy	0	30	direct	LV.30	Activities/A001/level_a001_02	눈치
+GT-3	easy	1	1	direct	1차 정예화 Lv.1	Activities/A001/level_a001_03	뜻밖의 여정
+GT-4	hard	1	10	direct	1차 정예화 Lv.10	Activities/A001/level_a001_04	공범 증언
+GT-5	hard	1	20	direct	1차 정예화 Lv.20	Activities/A001/level_a001_05	각자의 의견
+GT-6	hard	1	40	direct	1차 정예화 Lv.40	Activities/A001/level_a001_06	골든 트라이앵글
+GT-EX-2	hard	1	10	direct	1차 정예화 Lv.10	Activities/A001/level_a001_ex02	노인을 위한 나라는 없다
+GT-EX-3	hard	1	25	direct	1차 정예화 Lv.25	Activities/A001/level_a001_ex03	늑대와 함께 춤을
+H7-1	hard	1	30	global-median	-	Obt/Hard/level_hard_07-01	스타파이어 작전-1
+H7-2	hard	1	30	global-median	-	Obt/Hard/level_hard_07-02	스타파이어 작전-2
+JT8-2	hard	2	30	direct	2차 정예화 Lv.30	Obt/Main/level_main_08-16	두 눈, 해질녘에 떠진
+JT8-3	hard	2	40	direct	2차 정예화 Lv.40	Obt/Main/level_main_08-17	머리, 불길을 즈려밟고 치켜든
+LS-1	easy	0	1	direct	LV.1	Obt/Weekly/level_weekly_killcost_1	조우전 연습
+LS-2	easy	0	20	direct	LV.20	Obt/Weekly/level_weekly_killcost_2	게릴라전 연습
+LS-3	easy	0	40	direct	LV.40	Obt/Weekly/level_weekly_killcost_3	진지전 연습
+LS-4	hard	1	25	direct	1차 정예화 Lv.25	Obt/Weekly/level_weekly_killcost_4	특수전 연습
+LS-5	hard	1	50	direct	1차 정예화 Lv.50	Obt/Weekly/level_weekly_killcost_5	섬멸전 연습
+LS-6	hard	2	20	direct	2차 정예화 Lv.20	Obt/Weekly/level_weekly_killcost_6	기동 작전 훈련
+M8-6	hard	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_08-09	안녕, 다시 만나기 위해
+M8-7	hard	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_08-12	악담, 끝이 좋지 않은
+M8-8	hard	2	30	direct	2차 정예화 Lv.30	Obt/Main/level_main_08-14	소생, 떠오른 꿈나라에서의
+MB-1	easy	0	20	direct	LV.20	Activities/ACT15D0/level_act15d0_01	밀회
+MB-2	easy	0	40	direct	LV.40	Activities/ACT15D0/level_act15d0_02	다른 시각
+MB-3	easy	1	20	direct	1차 정예화 Lv.20	Activities/ACT15D0/level_act15d0_03	첫 피습
+MB-4	easy	1	30	direct	1차 정예화 Lv.30	Activities/ACT15D0/level_act15d0_04	용감, 무모
+MB-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT15D0/level_act15d0_05	위험한 거래
+MB-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT15D0/level_act15d0_06	계획 세우기
+MB-7	hard	1	70	direct	1차 정예화 Lv.70	Activities/ACT15D0/level_act15d0_07	배반
+MB-8	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT15D0/level_act15d0_08	격전의 최후
+MB-EX-5	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT15D0/level_act15d0_ex05	앞뒤로 만난 적
+MB-EX-6	hard	2	20	direct	2차 정예화 Lv.20	Activities/ACT15D0/level_act15d0_ex06	공장
+MB-EX-7	hard	2	25	direct	2차 정예화 Lv.25	Activities/ACT15D0/level_act15d0_ex07	공사 중
+MB-EX-8	hard	2	30	direct	2차 정예화 Lv.30	Activities/ACT15D0/level_act15d0_ex08	선착순
+MN-1	easy	0	20	direct	LV.20	Activities/ACT13D5/level_act13d5_01	앨런 테크놀러지
+MN-2	easy	0	40	direct	LV.40	Activities/ACT13D5/level_act13d5_02	로어 가드
+MN-3	easy	1	20	direct	1차 정예화 Lv.20	Activities/ACT13D5/level_act13d5_03	로즈 미디어 그룹
+MN-4	easy	1	30	direct	1차 정예화 Lv.30	Activities/ACT13D5/level_act13d5_04	글로리어스 실드 공업
+MN-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT13D5/level_act13d5_05	스워마 식품
+MN-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT13D5/level_act13d5_06	블루이어 와인셀러
+MN-7	hard	1	70	direct	1차 정예화 Lv.70	Activities/ACT13D5/level_act13d5_07	미에슈코 그룹
+MN-8	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT13D5/level_act13d5_08	상업연합회
+MN-EX-5	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT13D5/level_act13d5_ex05	소리없는 합창
+MN-EX-6	hard	2	20	direct	2차 정예화 Lv.20	Activities/ACT13D5/level_act13d5_ex06	폭탄미궁
+MN-EX-7	hard	2	25	direct	2차 정예화 Lv.25	Activities/ACT13D5/level_act13d5_ex07	왼손의 싸움
+MN-EX-8	hard	2	30	direct	2차 정예화 Lv.30	Activities/ACT13D5/level_act13d5_ex08	오래된 대결
+NL-1	easy	0	20	direct	LV.20	Activities/act13side/level_act13side_01	금잔화
+NL-2	easy	0	40	direct	LV.40	Activities/act13side/level_act13side_02	죽어가는 가시
+NL-3	easy	1	20	direct	1차 정예화 Lv.20	Activities/act13side/level_act13side_03	준비 중
+NL-4	easy	1	20	direct	1차 정예화 Lv.20	Activities/act13side/level_act13side_04	시의 모습
+NL-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/act13side/level_act13side_06	포위된 자
+NL-7	hard	1	50	direct	1차 정예화 Lv.50	Activities/act13side/level_act13side_07	꿈의 여운
+NL-8	hard	1	60	direct	1차 정예화 Lv.60	Activities/act13side/level_act13side_08	최후의 케식
+OF-1	easy	0	15	direct	LV.15	Activities/ACT3D0/level_act3d0_01	메이드 인 볼케이노
+OF-2	easy	0	25	direct	LV.25	Activities/ACT3D0/level_act3d0_02	쇼 머스트 고 온
+OF-3	easy	0	35	direct	LV.35	Activities/ACT3D0/level_act3d0_03	레이스
+OF-4	easy	0	40	direct	LV.40	Activities/ACT3D0/level_act3d0_04	히 이즈 더 챔피온
+OF-5	hard	1	1	direct	1차 정예화 Lv.1	Activities/ACT3D0/level_act3d0_05	돈 스탑 미 나우
+OF-6	hard	1	15	direct	1차 정예화 Lv.15	Activities/ACT3D0/level_act3d0_06	킬러 퀸
+OF-7	hard	1	25	direct	1차 정예화 Lv.25	Activities/ACT3D0/level_act3d0_07	해머 투 폴
+OF-8	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT3D0/level_act3d0_08	시에스타 랩소디
+PR-A-1	easy	0	40	direct	LV.40	Obt/Promote/level_promote_a_1	방어
+PR-A-2	hard	1	50	direct	1차 정예화 Lv.50	Obt/Promote/level_promote_a_2	사수
+PR-B-1	easy	0	40	direct	LV.40	Obt/Promote/level_promote_b_1	방해
+PR-B-2	hard	1	50	direct	1차 정예화 Lv.50	Obt/Promote/level_promote_b_2	공격
+PR-C-1	easy	0	40	direct	LV.40	Obt/Promote/level_promote_c_1	신속
+PR-C-2	hard	1	50	direct	1차 정예화 Lv.50	Obt/Promote/level_promote_c_2	돌격
+PR-D-1	easy	0	40	direct	LV.40	Obt/Promote/level_promote_d_1	돌파
+PR-D-2	hard	1	50	direct	1차 정예화 Lv.50	Obt/Promote/level_promote_d_2	맹공
+R8-1	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_08-01	어제, 이삭이 갈라져 버린
+R8-10	hard	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_08-11	침묵의 도살자
+R8-11	hard	2	25	direct	2차 정예화 Lv.25	Obt/Main/level_main_08-13	눈꽃, 까맣게 영토를 물들인
+R8-2	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_08-02	무고한 혈육
+R8-3	hard	2	10	direct	2차 정예화 Lv.10	Obt/Main/level_main_08-03	밀짚, 쉽게 타오르는
+R8-4	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_08-04	불씨, 한순간에 사라질
+R8-5	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_08-05	추위, 감각으로부터 느껴지는
+R8-6	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_08-06	전장, 끝없이 번지는
+R8-7	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_main_08-07	견인된 포화
+R8-8	hard	2	25	direct	2차 정예화 Lv.25	Obt/Main/level_main_08-08	인심, 변덕스러운
+R8-9	hard	2	20	direct	2차 정예화 Lv.20	Obt/Main/level_main_08-10	만남, 늘 이별이 함께하는
+RI-1	easy	0	20	direct	LV.20	Activities/ACT12D0/level_act12d0_01	낙하물
+RI-2	easy	0	40	direct	LV.40	Activities/ACT12D0/level_act12d0_02	굵기 차이
+RI-3	easy	1	20	direct	1차 정예화 Lv.20	Activities/ACT12D0/level_act12d0_03	옛날
+RI-4	easy	1	30	direct	1차 정예화 Lv.30	Activities/ACT12D0/level_act12d0_04	기계 짐승의 울음소리
+RI-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT12D0/level_act12d0_05	저마다의 장점
+RI-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT12D0/level_act12d0_06	해후
+RI-7	hard	1	70	direct	1차 정예화 Lv.70	Activities/ACT12D0/level_act12d0_07	먼저 온 손님
+RI-8	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT12D0/level_act12d0_08	가비알의 주먹
+RI-9	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT12D0/level_act12d0_09	이스케이프 더 정글
+RI-EX-5	hard	2	10	direct	2차 정예화 Lv.10	Activities/ACT12D0/level_act12d0_ex05	나뭇잎 함정
+RI-EX-6	hard	2	20	direct	2차 정예화 Lv.20	Activities/ACT12D0/level_act12d0_ex06	홍수
+RI-EX-7	hard	2	25	direct	2차 정예화 Lv.25	Activities/ACT12D0/level_act12d0_ex07	부드러운 지형
+RI-EX-8	hard	2	30	direct	2차 정예화 Lv.30	Activities/ACT12D0/level_act12d0_ex08	종횡무진
+S2-1	easy	0	20	direct	LV.20	Obt/Main/level_sub_02-01	지연-1
+S2-10	easy	0	40	direct	LV.40	Obt/Main/level_sub_02-10	질식-1
+S2-11	easy	0	40	direct	LV.40	Obt/Main/level_sub_02-11	질식-2
+S2-12	easy	1	1	direct	1차 정예화 Lv.1	Obt/Main/level_sub_02-12	질식-3
+S2-2	easy	0	25	direct	LV.25	Obt/Main/level_sub_02-02	지연-2
+S2-3	easy	0	25	direct	LV.25	Obt/Main/level_sub_02-03	봉쇄-1
+S2-4	easy	0	30	direct	LV.30	Obt/Main/level_sub_02-04	봉쇄-2
+S2-5	easy	0	30	direct	LV.30	Obt/Main/level_sub_02-05	캐스터-1
+S2-6	easy	0	30	direct	LV.30	Obt/Main/level_sub_02-06	캐스터-2
+S2-7	easy	0	35	direct	LV.35	Obt/Main/level_sub_02-07	캐스터-3
+S2-8	easy	0	35	direct	LV.35	Obt/Main/level_sub_02-08	함정-1
+S2-9	easy	0	35	direct	LV.35	Obt/Main/level_sub_02-09	함정-2
+S3-1	easy	1	10	direct	1차 정예화 Lv.10	Obt/Main/level_sub_03-1-1	잠복-1
+S3-2	easy	1	15	direct	1차 정예화 Lv.15	Obt/Main/level_sub_03-1-2	잠복-2
+S3-3	easy	1	30	direct	1차 정예화 Lv.30	Obt/Main/level_sub_03-2-1	정찰-1
+S3-4	easy	1	30	direct	1차 정예화 Lv.30	Obt/Main/level_sub_03-2-2	정찰-2
+S3-5	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_sub_03-2-3	정찰-3
+S3-6	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_sub_03-3-1	화력 집중-1
+S3-7	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_sub_03-3-2	은닉-1
+S4-1	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_sub_04-1-1	결정-1
+S4-2	easy	1	35	direct	1차 정예화 Lv.35	Obt/Main/level_sub_04-1-2	결정-2
+S4-3	easy	1	40	direct	1차 정예화 Lv.40	Obt/Main/level_sub_04-1-3	결정-3
+S7-1	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_sub_07-1-1	매복-1
+S7-2	hard	2	15	direct	2차 정예화 Lv.15	Obt/Main/level_sub_07-1-2	매복-2
+SK-1	easy	0	1	direct	LV.1	Obt/Weekly/level_weekly_armor_1	폐허 소탕
+SK-2	easy	0	30	direct	LV.30	Obt/Weekly/level_weekly_armor_2	은닉처 소탕
+SK-3	easy	1	1	direct	1차 정예화 Lv.1	Obt/Weekly/level_weekly_armor_3	초소 소탕
+SK-4	hard	1	35	direct	1차 정예화 Lv.35	Obt/Weekly/level_weekly_armor_4	기지 소탕
+SK-5	hard	2	1	direct	2차 정예화 Lv.1	Obt/Weekly/level_weekly_armor_5	요새 소탕
+SV-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/act18d3/level_act18d3_05	버려진 사람
+TW-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/ACT11D0/level_act11d0_05	윈터위습 엘레지
+TW-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/ACT11D0/level_act11d0_06	만연하는 분노
+WD-5	hard	1	40	direct	1차 정예화 Lv.40	Activities/act18d0/level_act18d0_05	리프스팁의 땅
+WD-6	hard	1	50	direct	1차 정예화 Lv.50	Activities/act18d0/level_act18d0_06	파디샤의 꿈

@@ -223,6 +223,8 @@ STAGE_PRESETS: dict[str, tuple[str, ...]] = {
     "real:lowstar-quick": REAL_LOWSTAR_QUICK_STAGES,
     "real:lowstar-all": REAL_LOWSTAR_TRAIN_STAGES + REAL_LOWSTAR_VAL_STAGES,
     "real:easy-ch56": REAL_EASY_CH56_STAGES,
+    # Held-out easy benchmark for models trained only on real:lowstar-train (44 maps, never trained by v3_d2b/m6).
+    "real:easy-holdout": REAL_LOWSTAR_S2_STAGES + REAL_LOWSTAR_SIDESTORY_STAGES,
     "real:hard-quick": REAL_HARD_QUICK_STAGES,
     "real:hard-train": REAL_HARD_TRAIN_STAGES,
     "real:hard-val": REAL_HARD_VAL_STAGES,
@@ -1574,11 +1576,23 @@ class TacticalDeploymentEnv:
         use_stage_pool: bool = False,
         max_tiles: int | None = None,
         max_enemies: int | None = None,
+        level_ladder: Sequence[tuple[int, int]] | None = None,
+        stage_levels: dict[str, tuple[int, int]] | None = None,
     ) -> None:
         if not stages:
             raise ValueError("TacticalDeploymentEnv requires at least one PreparedStage.")
         self.stages = list(stages)
         self.catalog = catalog
+        # Per-episode level curriculum: rotate operator investment across the eval axis
+        # (promotion, level) so the policy sees LV.1..max instead of a single operating point.
+        self._base_catalog: UnitCatalog = catalog
+        self.level_ladder: list[tuple[int, int]] = [(int(p), int(l)) for p, l in (level_ladder or [])]
+        self._ladder_cache: dict[tuple[int, int], UnitCatalog] = {}
+        self._reset_count = 0
+        # Eval-matched curriculum: play each stage at its own map `dangerLevel`.
+        self.stage_levels: dict[str, tuple[int, int]] = {
+            str(k): (int(v[0]), int(v[1])) for k, v in (stage_levels or {}).items()
+        }
         self.pool_size = min(int(pool_size), catalog.unique_char_count)
         self.default_pool: list[int] = (
             list(default_pool_indices)
@@ -1822,6 +1836,18 @@ class TacticalDeploymentEnv:
         *,
         pool_indices: Sequence[int] | None = None,
     ) -> dict[str, torch.Tensor]:
+        rung: tuple[int, int] | None = None
+        if self.stage_levels:
+            rung = self.stage_levels.get(str(self.stages[int(stage_idx) % len(self.stages)].stage.code))
+        if rung is None and self.level_ladder:
+            rung = self.level_ladder[self._reset_count % len(self.level_ladder)]
+        if rung is not None:
+            rung_catalog = self._ladder_cache.get(rung)
+            if rung_catalog is None:
+                rung_catalog = catalog_with_levels(self._base_catalog, rung[0], rung[1])
+                self._ladder_cache[rung] = rung_catalog
+            self.catalog = rung_catalog
+            self._reset_count += 1
         self._stage_idx = int(stage_idx) % len(self.stages)
         self._cur = self.stages[self._stage_idx]
         self._pool_idx = (
@@ -2640,3 +2666,36 @@ def render_ascii_map(
                 f"{h.role_tag}, DP {op.cost}) @ ({h.row},{h.col}) {DIR_ARROWS[h.direction % 4]}"
             )
     return "\n".join(lines)
+
+
+def catalog_with_levels(catalog: UnitCatalog, phase: int, level: int) -> UnitCatalog:
+    """Sibling catalog with every operator placed at `(phase, level)`.
+
+    Used by the per-episode level curriculum so one training run spans the same
+    investment axis the evaluation uses (map `dangerLevel` -> phase/level).
+    Investment profile fixed: skill level 7, no modules, favor 100.
+    """
+    from src.roster import RosterEntry, UserRoster
+
+    entries = {
+        str(cid): RosterEntry(
+            char_id=str(cid),
+            owned=True,
+            phase=int(phase),
+            level=int(level),
+            favor_percent=100,
+            skill_level=7,
+            potential_rank=0,
+            equip_id="",
+            equip_level=0,
+        )
+        for cid in set(catalog.char_ids)
+    }
+    overlay = UserRoster(default_max_level=False, entries=entries)
+    return UnitCatalog(
+        catalog.loadouts,
+        min_rarity=catalog.min_rarity,
+        max_rarity=catalog.max_rarity,
+        auto_only=catalog.auto_only,
+        roster=overlay,
+    )

@@ -1555,14 +1555,22 @@ def _resolve_stage_enemy_entry(
         if bk.endswith(".damage_resistance") and 0.0 < bv < 0.95:
             dmg_red = max(dmg_red, min(0.80, bv))
 
+    # Gamedata spells these families inconsistently: lowercase `deathrattle.*` on some
+    # enemies, capitalized `DeathRattle.*` / `DeadSpawn.*` on others, and the child
+    # enemy id lives in `valueStr` (the numeric `value` is 0.0). Match case-insensitively
+    # across all known variants so death-split support is not silently inert.
+    bb_str_ci = {str(k).lower(): v for k, v in bb_str_map.items()}
+    bb_num_ci = {str(k).lower(): v for k, v in bb_map.items()}
     death_spawn_enemy_id = (
-        bb_str_map.get("deadspawn.enemy_key")
-        or bb_str_map.get("deathrattle.enemy_key")
+        bb_str_ci.get("deadspawn.enemy_key")
+        or bb_str_ci.get("deathrattle.enemy_key")
         or ""
     )
-    death_spawn_cnt = min(4, max(0, int(round(float(bb_map.get("deadspawn.cnt") or 0.0)))))
+    death_spawn_cnt = min(4, max(0, int(round(float(bb_num_ci.get("deadspawn.cnt") or 0.0)))))
+    if death_spawn_cnt == 0 and "deathrattle.cnt" in bb_num_ci:
+        death_spawn_cnt = min(4, max(0, int(round(float(bb_num_ci.get("deathrattle.cnt") or 0.0)))))
     if death_spawn_cnt == 0 and death_spawn_enemy_id:
-        death_spawn_cnt = 2 if "deathrattle.enemy_key" in bb_str_map else 1
+        death_spawn_cnt = 2 if "deathrattle.enemy_key" in bb_str_ci else 1
     if charge_speed_bonus > 0.0 and charge_atk_scale <= 1.0:
         charge_atk_scale = 1.65
 
