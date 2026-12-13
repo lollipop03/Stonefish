@@ -1066,6 +1066,171 @@ class UnitCatalog:
 
         return chosen
 
+    def select_p1_squad(
+        self,
+        stage: StageProfile,
+        pool_size: int = 12,
+        archetype: str = "auto",
+    ) -> list[int]:
+        """Select a stage-adaptive P1 squad (unique characters, zero per-map hardcoding)."""
+        arch = str(archetype or "auto").lower()
+        if arch not in ("auto", "aoe_phys", "arts_heavy", "anti_air"):
+            raise ValueError(f"Unknown p1_archetype '{archetype}' (expected auto|aoe_phys|arts_heavy|anti_air).")
+
+        cap = min(int(pool_size), self.unique_char_count)
+        chosen: list[int] = []
+        seen_chars: set[str] = set()
+
+        def _pick(cands: list[int], score_fn) -> bool:
+            avail = [i for i in cands if self.char_ids[i] not in seen_chars]
+            if not avail:
+                return False
+            best = max(avail, key=score_fn)
+            chosen.append(best)
+            seen_chars.add(self.char_ids[best])
+            return True
+
+        es = stage.enemies
+        tot_e = max(1, es.total_enemies)
+        aerial_ratio = es.aerial_count / tot_e
+        no_dp = stage.cost_increase_time > 20.0
+        tight_dp = stage.initial_cost <= 10
+
+        # 1. Two DP generators (Flagbearer / cheap DP battery + 2-block Pioneer)
+        pioneers = [i for i in range(self.size) if self.loadouts[i].operator.profession == "PIONEER" and self.templates[i].skill_dp_gain > 0.0]
+        _pick(
+            pioneers,
+            lambda i: (
+                1.0 if self.templates[i].cost <= 11.5 else 0.0,
+                self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration),
+                -self.templates[i].cost,
+            ),
+        )
+        if no_dp or tight_dp:
+            _pick(
+                pioneers,
+                lambda i: (
+                    1.0 if self.templates[i].cost <= max(13.0, float(stage.initial_cost) + 3.0) else 0.0,
+                    self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration),
+                    self.loadouts[i].cycle.combined_cycle_dps,
+                ),
+            )
+        else:
+            _pick(
+                [i for i in pioneers if self.templates[i].block_cnt >= 2] or pioneers,
+                lambda i: (
+                    self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration)
+                    + 0.003 * self.loadouts[i].cycle.combined_cycle_dps,
+                    self.templates[i].rarity,
+                    -self.templates[i].cost,
+                ),
+            )
+
+        # 2. Two Defenders (`profession == TANK` avoids `skill_is_heal` healer-role tag collision)
+        tanks = [i for i in range(self.size) if self.loadouts[i].operator.profession == "TANK" and self.templates[i].block_cnt >= 3]
+        _pick(
+            tanks,
+            lambda i: (
+                0.55 * max(self.templates[i].defense, self.templates[i].skill_defense)
+                + 0.16 * self.templates[i].max_hp
+                + 260.0 * self.templates[i].skill_is_heal
+                + 120.0 * (1.0 if self.templates[i].skill_hp_regen > 0.0 else 0.0)
+                - 8.0 * self.templates[i].cost
+            ),
+        )
+        prefer_arts_tank = es.p90_def >= 550.0 or es.total_enemies >= 35 or arch == "arts_heavy"
+        _pick(
+            tanks,
+            lambda i: (
+                1.0 if (prefer_arts_tank and (self.templates[i].skill_dmg_type >= 1 or self.templates[i].skill_targets >= 2)) else (1.0 if (not prefer_arts_tank and self.templates[i].skill_is_heal == 1) else 0.0),
+                self.loadouts[i].cycle.combined_cycle_dps + 0.45 * max(self.templates[i].defense, self.templates[i].skill_defense) + 15.0 * self.templates[i].res,
+            ),
+        )
+
+        # 3. Two Medics (`profession == MEDIC`: AoE multi-target + high-HPS single/burst)
+        medics = [i for i in range(self.size) if self.loadouts[i].operator.profession == "MEDIC"]
+        _pick(
+            medics,
+            lambda i: (
+                1.0 if (self.templates[i].base_targets >= 2 or self.templates[i].skill_targets >= 3) else 0.0,
+                self.templates[i].base_targets * 250.0 + self.templates[i].skill_targets * 80.0 + self.loadouts[i].cycle.active.single_target_dps,
+            ),
+        )
+        _pick(
+            medics,
+            lambda i: (
+                self.loadouts[i].cycle.active.single_target_dps + 120.0 * self.templates[i].rarity - 8.0 * self.templates[i].cost,
+            ),
+        )
+
+        # 4. Three Frontline / Melee DPS (3-blk AoE guard + high-DPS multi-target guard + flex)
+        melee = [i for i in range(self.size) if not self.is_ranged[i] and self.loadouts[i].operator.profession in ("WARRIOR", "SPECIAL", "PIONEER")]
+        _pick(
+            [i for i in melee if self.templates[i].block_cnt >= 3] or melee,
+            lambda i: (
+                1.0 if (self.templates[i].base_targets >= 2 or self.templates[i].skill_targets >= 2) else 0.0,
+                self.loadouts[i].cycle.combined_cycle_dps + 0.15 * self.templates[i].max_hp,
+            ),
+        )
+        _pick(
+            [i for i in melee if self.loadouts[i].operator.profession == "WARRIOR" and self.templates[i].block_cnt >= 2] or melee,
+            lambda i: (
+                self.loadouts[i].cycle.combined_cycle_dps + (220.0 if self.templates[i].skill_targets >= 2 else 0.0) - 6.0 * self.templates[i].cost,
+            ),
+        )
+        _pick(
+            melee,
+            lambda i: (
+                (450.0 if (aerial_ratio >= 0.15 and self.templates[i].can_hit_air != 0) else 0.0)
+                + self.loadouts[i].cycle.combined_cycle_dps
+                + 0.10 * self.templates[i].max_hp
+                - 12.0 * self.templates[i].cost
+            ),
+        )
+
+        # 5. Three Ranged DPS adapted by stage & archetype
+        ranged_dps = [i for i in range(self.size) if self.is_ranged[i] and self.loadouts[i].operator.profession != "MEDIC" and not self.is_healer[i]]
+        aa_snipers = [i for i in ranged_dps if self.loadouts[i].operator.profession == "SNIPER" and self.templates[i].can_hit_air != 0] or ranged_dps
+        aoe_phys = [i for i in ranged_dps if self.templates[i].base_dmg_type == 0 and (self.templates[i].base_targets >= 2 or self.templates[i].skill_targets >= 2)] or ranged_dps
+        st_arts = [i for i in ranged_dps if (self.templates[i].base_dmg_type >= 1 or self.templates[i].skill_dmg_type >= 1) and self.templates[i].can_hit_air != 0] or ranged_dps
+        aoe_arts = [i for i in st_arts if (self.templates[i].base_targets >= 3 or self.templates[i].skill_targets >= 3)] or st_arts
+
+        sc_aa = lambda i: (220.0 * (self.templates[i].air_priority != 0) + self.loadouts[i].cycle.combined_cycle_dps - 6.0 * self.templates[i].cost)
+        sc_aoe_p = lambda i: (self.templates[i].base_targets * 130.0 + self.templates[i].skill_targets * 55.0 + self.loadouts[i].cycle.combined_cycle_dps - 5.0 * self.templates[i].cost)
+        sc_st_a = lambda i: (self.loadouts[i].cycle.combined_cycle_dps + 80.0 * self.templates[i].rarity - 5.0 * self.templates[i].cost)
+        sc_aoe_a = lambda i: (self.templates[i].base_targets * 80.0 + self.templates[i].skill_targets * 65.0 + self.loadouts[i].cycle.combined_cycle_dps + 0.1 * max(self.templates[i].base_atk, self.templates[i].skill_atk) - 4.0 * self.templates[i].cost)
+
+        if arch == "aoe_phys":
+            plan = ((aoe_phys, sc_aoe_p), (aa_snipers, sc_aa), (aoe_arts, sc_aoe_a))
+        elif arch == "arts_heavy":
+            plan = ((st_arts, sc_st_a), (aoe_arts, sc_aoe_a), (aa_snipers, sc_aa))
+        elif arch == "anti_air":
+            plan = ((aa_snipers, sc_aa), (aa_snipers, sc_aa), (aoe_arts, sc_aoe_a))
+        elif aerial_ratio >= 0.25:
+            plan = ((aa_snipers, sc_aa), (aa_snipers, sc_aa), (st_arts, sc_st_a))
+        elif es.p90_def >= 600.0:
+            plan = ((st_arts, sc_st_a), (aoe_arts, sc_aoe_a), (aa_snipers, sc_aa))
+        elif es.total_enemies >= 40:
+            plan = ((aoe_phys, sc_aoe_p), (aoe_arts, sc_aoe_a), (aa_snipers, sc_aa))
+        else:
+            plan = ((aa_snipers, sc_aa), (aoe_phys, sc_aoe_p), (st_arts, sc_st_a))
+
+        for cands, sfn in plan:
+            if len(chosen) >= cap:
+                break
+            _pick(cands, sfn)
+
+        # Fallback fill up to cap using canonical pool order
+        if len(chosen) < cap:
+            for idx in self.sample_pool(pool_size=self.unique_char_count, canonical=True):
+                if len(chosen) >= cap:
+                    break
+                if self.char_ids[idx] not in seen_chars:
+                    chosen.append(idx)
+                    seen_chars.add(self.char_ids[idx])
+
+        return chosen[:cap]
+
 
 def select_stage_loadout_pool(
     loadouts: Sequence[OperatorLoadout],
@@ -1574,6 +1739,8 @@ class TacticalDeploymentEnv:
         allow_empty_stop: bool = False,
         guard_premature_hold: bool = False,
         use_stage_pool: bool = False,
+        use_p1_squad: bool = False,
+        p1_archetype: str = "auto",
         max_tiles: int | None = None,
         max_enemies: int | None = None,
         level_ladder: Sequence[tuple[int, int]] | None = None,
@@ -1611,6 +1778,8 @@ class TacticalDeploymentEnv:
         self.allow_empty_stop = bool(allow_empty_stop)
         self.guard_premature_hold = bool(guard_premature_hold)
         self.use_stage_pool = bool(use_stage_pool)
+        self.use_p1_squad = bool(use_p1_squad)
+        self.p1_archetype = str(p1_archetype or "auto")
         self._stage_pools: dict[int, list[int]] = {}
 
         self.max_tiles = max(max(s.num_tiles for s in self.stages), int(max_tiles or 1))
@@ -1673,9 +1842,9 @@ class TacticalDeploymentEnv:
 
     def clone_shared(self) -> "TacticalDeploymentEnv":
         """Create a sibling env sharing immutable `stages` & `catalog` (with its own C++ sessions)."""
-        return TacticalDeploymentEnv(
+        cloned = TacticalDeploymentEnv(
             self.stages,
-            self.catalog,
+            self._base_catalog,
             pool_size=self.pool_size,
             default_pool_indices=self.default_pool,
             backend=self.backend,
@@ -1690,17 +1859,28 @@ class TacticalDeploymentEnv:
             allow_empty_stop=self.allow_empty_stop,
             guard_premature_hold=self.guard_premature_hold,
             use_stage_pool=self.use_stage_pool,
+            use_p1_squad=self.use_p1_squad,
+            p1_archetype=self.p1_archetype,
             max_tiles=self.max_tiles,
             max_enemies=self.max_enemies,
+            level_ladder=self.level_ladder,
+            stage_levels=self.stage_levels,
         )
+        cloned._ladder_cache = self._ladder_cache
+        return cloned
 
     def default_pool_for_stage(self, stage_idx: int) -> list[int]:
-        if not self.use_stage_pool:
+        if not self.use_stage_pool and not self.use_p1_squad:
             return list(self.default_pool)
         si = int(stage_idx) % len(self.stages)
         cached = self._stage_pools.get(si)
         if cached is None:
-            cached = self.catalog.sample_stage_pool(self.stages[si].stage, pool_size=self.pool_size)
+            if self.use_p1_squad:
+                cached = self._base_catalog.select_p1_squad(
+                    self.stages[si].stage, pool_size=self.pool_size, archetype=self.p1_archetype
+                )
+            else:
+                cached = self._base_catalog.sample_stage_pool(self.stages[si].stage, pool_size=self.pool_size)
             self._stage_pools[si] = cached
         return list(cached)
 
@@ -1848,6 +2028,8 @@ class TacticalDeploymentEnv:
                 self._ladder_cache[rung] = rung_catalog
             self.catalog = rung_catalog
             self._reset_count += 1
+        elif self.stage_levels or self.level_ladder:
+            self.catalog = self._base_catalog
         self._stage_idx = int(stage_idx) % len(self.stages)
         self._cur = self.stages[self._stage_idx]
         self._pool_idx = (
@@ -2264,7 +2446,7 @@ class TacticalDeploymentEnv:
             cur.stage,
             hints,
             level_json=cur.level_json,
-            roster=cur.roster,
+            roster=(self.catalog.roster if self.catalog.roster is not None else cur.roster),
             respect_input_order=True,
             scripted_events=scripted,
             dt=cur.packed_sim.dt,

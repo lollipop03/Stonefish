@@ -258,6 +258,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
         complexity_weight=args.complexity_weight,
         max_tiles=shared_max_tiles,
         max_enemies=shared_max_enemies,
+        use_p1_squad=bool(getattr(args, "p1_squad", False)),
+        p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
         level_ladder=_parse_level_ladder(getattr(args, "level_ladder", None)),
         stage_levels=(
             {c: v for c, v in _stage_level_map().items() if v is not None}
@@ -527,6 +529,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         complexity_weight=args.complexity_weight,
         guard_premature_hold=bool(args.guard_hold),
         use_stage_pool=bool(args.stage_pool),
+        use_p1_squad=bool(getattr(args, "p1_squad", False)),
+        p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
         stage_levels=(
             {
                 c: v
@@ -721,6 +725,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma list of phase:level rungs rotated per episode so training spans the eval investment axis (e.g. 0:1,0:10,0:20,0:30,1:20,1:40).",
     )
+    p_tr.add_argument("--p1-squad", action="store_true", help="Use deterministic stage-adaptive P1 squad selection.")
+    p_tr.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
     p_tr.add_argument("--pool-size", type=int, default=12)
     p_tr.add_argument("--pool-seed", type=int, default=0)
     p_tr.add_argument("--fixed-pool", action="store_true")
@@ -808,6 +814,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ev.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
     p_ev.add_argument("--stage-pool", action="store_true", help="Select a deterministic stage-aware 12-op squad (extra DP batteries on tight/zero-DP stages, anti-air on drone maps, Arts on armor).")
+    p_ev.add_argument("--p1-squad", action="store_true", help="Select a deterministic stage-adaptive P1 squad (DP battery, AoE guard, Cuora/Dur-nar, AoE medic, AoE/Arts/AA ranged).")
+    p_ev.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
     p_ev.add_argument(
         "--level-offset",
         type=int,
