@@ -92,7 +92,15 @@ def test_select_p1_squad_composition_and_archetypes() -> None:
         assert profs.count("MEDIC") >= 2
         assert sum(1 for i in sq if cat4.loadouts[i].operator.profession == "TANK" and cat4.templates[i].block_cnt >= 3) >= 2
         assert sum(1 for i in sq if cat4.templates[i].skill_dp_gain > 0) >= 2
+        assert sum(1 for i in sq if cat4.loadouts[i].operator.profession == "PIONEER" and cat4.templates[i].block_cnt >= 2 and cat4.templates[i].skill_dp_gain >= 6.0) >= 1
+        assert all((cat4.loadouts[i].operator.sub_profession_id or "").lower() != "summoner" for i in sq)
         assert sum(1 for i in sq if cat4.templates[i].base_targets >= 2 or cat4.templates[i].skill_targets >= 2) >= 2
+
+    env_p1 = TacticalDeploymentEnv(stages, cat4, pool_size=12, use_p1_squad=True, p1_archetype="auto")
+    try:
+        assert env_p1.default_pool_for_stage(0) == cat4.select_p1_squad(stages[0].stage, pool_size=12, archetype="auto")
+    finally:
+        env_p1.close()
 
     sq_aoe = cat4.select_p1_squad(stages[0].stage, pool_size=12, archetype="aoe_phys")
     sq_arts = cat4.select_p1_squad(stages[0].stage, pool_size=12, archetype="arts_heavy")

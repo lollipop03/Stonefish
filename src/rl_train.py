@@ -968,12 +968,9 @@ def evaluate_greedy_baseline(
     outs: list[EpisodeOutcome] = []
     seeds = list(pool_seeds) if pool_seeds else [0]
     for ps in seeds:
-        pool = (
-            list(env.default_pool)
-            if ps == 0
-            else env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(ps))
-        )
+        rand_pool = None if ps == 0 else env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(ps))
         for si in range(len(env.stages)):
+            pool = env.default_pool_for_stage(si) if ps == 0 else rand_pool
             o = run_greedy_danger_episode(env, si, pool_indices=pool)
             assert isinstance(o, EpisodeOutcome)
             if verify_backend is not None and verify_backend != env.backend:
@@ -1446,13 +1443,13 @@ def evaluate_policy(
     tasks: list[tuple[int, list[int] | None]] = []
     if pool_seeds:
         for s in pool_seeds:
-            pool = (
-                list(env.default_pool)
-                if s == 0
-                else env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(s))
-            )
-            for si in range(len(env.stages)):
-                tasks.append((si, pool))
+            if s == 0:
+                for si in range(len(env.stages)):
+                    tasks.append((si, env.default_pool_for_stage(si)))
+            else:
+                pool = env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(s))
+                for si in range(len(env.stages)):
+                    tasks.append((si, pool))
     else:
         for si in range(len(env.stages)):
             tasks.append((si, None))
@@ -2123,7 +2120,7 @@ def _seed_heuristic_buffer(
             got_s3 = False
             for tr in range(trials_per_stage):
                 if (not randomize_pool) or tr == 0 or (trials_per_stage >= 6 and tr == 1):
-                    pool = list(env.default_pool)
+                    pool = env.default_pool_for_stage(si)
                     noise = 0.0 if tr == 0 else 0.14
                 else:
                     pool = env.catalog.sample_pool(env.pool_size, rng=rng)
@@ -2144,7 +2141,7 @@ def _seed_heuristic_buffer(
             if not got_s3 and hard_extra_trials > 0:
                 for et in range(hard_extra_trials):
                     use_canon = (not randomize_pool) or (et % 2 == 0)
-                    pool = list(env.default_pool) if use_canon else env.catalog.sample_pool(env.pool_size, rng=rng)
+                    pool = env.default_pool_for_stage(si) if use_canon else env.catalog.sample_pool(env.pool_size, rng=rng)
                     noise = 0.16 + 0.015 * min(10, et)
                     out, trs = run_greedy_danger_episode(
                         worker, si, pool_indices=pool, rng=rng, noise=noise, record_transitions=True
@@ -2432,7 +2429,7 @@ def train_ppo(
                 pool = (
                     env.catalog.sample_pool(env.pool_size, rng=rng)
                     if use_rand
-                    else list(env.default_pool)
+                    else env.default_pool_for_stage(si)
                 )
                 next_job += 1
                 slot_stage[k] = si
@@ -3065,7 +3062,7 @@ def train_rest_em(
             chunk_si = list(range(pos_s, min(num_stages, pos_s + bsz)))
             pos_s += len(chunk_si)
             active = list(range(len(chunk_si)))
-            obs_cur = [workers[k].reset(chunk_si[k], pool_indices=list(env.default_pool)) for k in active]
+            obs_cur = [workers[k].reset(chunk_si[k], pool_indices=env.default_pool_for_stage(chunk_si[k])) for k in active]
             ep_trs: list[list[_RawTrans]] = [[] for _ in chunk_si]
             while active:
                 acts = model.act_batch(
@@ -3087,7 +3084,7 @@ def train_rest_em(
                         if out.stars == 3:
                             rk_s3 += 1
                             missed_stages[chunk_si[k]] = False
-                            if buf.add(chunk_si[k], env.default_pool, out, ep_trs[k], min_stars=3):
+                            if buf.add(chunk_si[k], env.default_pool_for_stage(chunk_si[k]), out, ep_trs[k], min_stars=3):
                                 rk_added += 1
                         else:
                             _record_bad_steps(ep_trs[k], out)
@@ -3118,14 +3115,13 @@ def train_rest_em(
                     nc = max(0, cfg.samples_canon * mult)
                     nr = max(0, cfg.samples_rand * (mult if missed_stages[si] else 1)) if cfg.randomize_pool else 0
                     for k in range(nc):
-                        jobs.append((si, list(env.default_pool), float(temps[k % len(temps)])))
+                        jobs.append((si, env.default_pool_for_stage(si), float(temps[k % len(temps)])))
                     for k in range(nr):
                         pool = env.catalog.sample_pool(env.pool_size, rng=rng)
                         jobs.append((si, pool, float(temps[k % len(temps)])))
                 rng.shuffle(jobs)
 
                 top_nm_canon: dict[int, list[tuple[tuple[int, int, float, float], tuple, list[tuple[int, int, int]]]]] = {}
-                def_pool_sig = tuple(env.default_pool)
                 model.eval()
                 bsz = len(workers)
                 # Group by temperature so each batched forward pass uses a single temperature
@@ -3164,7 +3160,7 @@ def train_rest_em(
                                         new_elites += 1
                                 else:
                                     _record_bad_steps(ep_trs[k], out)
-                                    if cfg.repair_budget > 1 and tuple(chunk[k][1]) == def_pool_sig:
+                                    if cfg.repair_budget > 1 and chunk[k][1] == env.default_pool_for_stage(chunk[k][0]):
                                         _record_diverse_near_miss(
                                             top_nm_canon,
                                             chunk[k][0],
@@ -3197,8 +3193,9 @@ def train_rest_em(
                                 rb = cfg.repair_budget if (len(roots) == 1) else (
                                     max(4, int(round(cfg.repair_budget * 0.62))) if r_i == 0 else max(3, cfg.repair_budget - int(round(cfg.repair_budget * 0.62)))
                                 )
+                                stage_pool = env.default_pool_for_stage(si)
                                 ro, rtrs = search_stage_repair(
-                                    model, w0, si, env.default_pool,
+                                    model, w0, si, stage_pool,
                                     budget=rb,
                                     base_temp=min(1.25, 0.90 + 0.15 * r_i),
                                     root_temp=0.0,
@@ -3210,7 +3207,7 @@ def train_rest_em(
                                 if ro.stars == 3 and rtrs:
                                     rep_hits += 1
                                     repaired_ok = True
-                                    if buf.add(si, env.default_pool, ro, rtrs, min_stars=3):
+                                    if buf.add(si, stage_pool, ro, rtrs, min_stars=3):
                                         new_elites += 1
                                     break
                             _ = repaired_ok

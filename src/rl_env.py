@@ -1096,28 +1096,28 @@ class UnitCatalog:
         no_dp = stage.cost_increase_time > 20.0
         tight_dp = stage.initial_cost <= 10
 
-        # 1. Two DP generators (Flagbearer / cheap DP battery + 2-block Pioneer)
+        # 1. Two DP generators (Flagbearer DP battery + 2-block Pioneer)
         pioneers = [i for i in range(self.size) if self.loadouts[i].operator.profession == "PIONEER" and self.templates[i].skill_dp_gain > 0.0]
+        flag_pioneers = [i for i in pioneers if self.templates[i].skill_dp_gain >= 10.0 and self.templates[i].cost <= 11.5] or pioneers
         _pick(
-            pioneers,
+            flag_pioneers,
             lambda i: (
-                1.0 if self.templates[i].cost <= 11.5 else 0.0,
                 self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration),
                 -self.templates[i].cost,
             ),
         )
-        if no_dp or tight_dp:
+        pioneers_2blk = [i for i in pioneers if self.templates[i].block_cnt >= 2 and self.templates[i].skill_dp_gain >= 6.0] or pioneers
+        if no_dp:
             _pick(
-                pioneers,
+                [i for i in pioneers if self.templates[i].cost <= 13.0 and self.templates[i].skill_dp_gain >= 8.0] or pioneers_2blk,
                 lambda i: (
-                    1.0 if self.templates[i].cost <= max(13.0, float(stage.initial_cost) + 3.0) else 0.0,
                     self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration),
                     self.loadouts[i].cycle.combined_cycle_dps,
                 ),
             )
         else:
             _pick(
-                [i for i in pioneers if self.templates[i].block_cnt >= 2] or pioneers,
+                pioneers_2blk,
                 lambda i: (
                     self.templates[i].skill_dp_gain / max(8.0, self.templates[i].sp_cost + self.templates[i].skill_duration)
                     + 0.003 * self.loadouts[i].cycle.combined_cycle_dps,
@@ -1179,7 +1179,7 @@ class UnitCatalog:
             ),
         )
         _pick(
-            melee,
+            [i for i in melee if self.templates[i].block_cnt >= 2] or melee,
             lambda i: (
                 (450.0 if (aerial_ratio >= 0.15 and self.templates[i].can_hit_air != 0) else 0.0)
                 + self.loadouts[i].cycle.combined_cycle_dps
@@ -1188,15 +1188,21 @@ class UnitCatalog:
             ),
         )
 
-        # 5. Three Ranged DPS adapted by stage & archetype
-        ranged_dps = [i for i in range(self.size) if self.is_ranged[i] and self.loadouts[i].operator.profession != "MEDIC" and not self.is_healer[i]]
+        # 5. Three Ranged DPS adapted by stage & archetype (exclude summoners whose tokens are unmodeled in fast_sim)
+        ranged_dps = [
+            i for i in range(self.size)
+            if self.is_ranged[i]
+            and self.loadouts[i].operator.profession != "MEDIC"
+            and not self.is_healer[i]
+            and (self.loadouts[i].operator.sub_profession_id or "").lower() != "summoner"
+        ]
         aa_snipers = [i for i in ranged_dps if self.loadouts[i].operator.profession == "SNIPER" and self.templates[i].can_hit_air != 0] or ranged_dps
         aoe_phys = [i for i in ranged_dps if self.templates[i].base_dmg_type == 0 and (self.templates[i].base_targets >= 2 or self.templates[i].skill_targets >= 2)] or ranged_dps
         st_arts = [i for i in ranged_dps if (self.templates[i].base_dmg_type >= 1 or self.templates[i].skill_dmg_type >= 1) and self.templates[i].can_hit_air != 0] or ranged_dps
         aoe_arts = [i for i in st_arts if (self.templates[i].base_targets >= 3 or self.templates[i].skill_targets >= 3)] or st_arts
 
-        sc_aa = lambda i: (220.0 * (self.templates[i].air_priority != 0) + self.loadouts[i].cycle.combined_cycle_dps - 6.0 * self.templates[i].cost)
-        sc_aoe_p = lambda i: (self.templates[i].base_targets * 130.0 + self.templates[i].skill_targets * 55.0 + self.loadouts[i].cycle.combined_cycle_dps - 5.0 * self.templates[i].cost)
+        sc_aa = lambda i: (self.loadouts[i].cycle.combined_cycle_dps + 80.0 * (self.templates[i].air_priority != 0) + 0.08 * self.templates[i].max_hp - 5.0 * self.templates[i].cost)
+        sc_aoe_p = lambda i: (self.loadouts[i].cycle.combined_cycle_dps + 40.0 * self.templates[i].base_targets + 25.0 * self.templates[i].skill_targets - 4.0 * self.templates[i].cost)
         sc_st_a = lambda i: (self.loadouts[i].cycle.combined_cycle_dps + 80.0 * self.templates[i].rarity - 5.0 * self.templates[i].cost)
         sc_aoe_a = lambda i: (self.templates[i].base_targets * 80.0 + self.templates[i].skill_targets * 65.0 + self.loadouts[i].cycle.combined_cycle_dps + 0.1 * max(self.templates[i].base_atk, self.templates[i].skill_atk) - 4.0 * self.templates[i].cost)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import sys
 import time
@@ -218,6 +219,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         roster=roster,
         dt=args.dt,
         max_tiles=args.max_tiles,
+        warm_ranges=False,
     )
     val_prepared = []
     if val_specs:
@@ -227,7 +229,9 @@ def _cmd_train(args: argparse.Namespace) -> int:
             roster=roster,
             dt=args.dt,
             max_tiles=args.max_tiles,
+            warm_ranges=False,
         )
+    gc.collect()
 
     shared_max_tiles = max(
         max(s.num_tiles for s in prepared),
@@ -258,6 +262,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         complexity_weight=args.complexity_weight,
         max_tiles=shared_max_tiles,
         max_enemies=shared_max_enemies,
+        guard_premature_hold=bool(getattr(args, "guard_hold", False)),
         use_p1_squad=bool(getattr(args, "p1_squad", False)),
         p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
         level_ladder=_parse_level_ladder(getattr(args, "level_ladder", None)),
@@ -512,7 +517,9 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         roster=roster,
         dt=args.dt,
         max_tiles=args.max_tiles,
+        warm_ranges=False,
     )
+    gc.collect()
     eval_pool = (
         catalog.sample_pool(args.pool_size, canonical=True)
         if args.pool_seed == 0
@@ -727,6 +734,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tr.add_argument("--p1-squad", action="store_true", help="Use deterministic stage-adaptive P1 squad selection.")
     p_tr.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
+    p_tr.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
     p_tr.add_argument("--pool-size", type=int, default=12)
     p_tr.add_argument("--pool-seed", type=int, default=0)
     p_tr.add_argument("--fixed-pool", action="store_true")
