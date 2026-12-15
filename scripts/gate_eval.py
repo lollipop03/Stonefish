@@ -56,6 +56,19 @@ def run_pool(args: argparse.Namespace, pool: int) -> dict[str, int]:
     return stars
 
 
+def _git_head_short() -> str:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", required=True)
@@ -69,6 +82,9 @@ def main() -> int:
     ap.add_argument("--out", default="")
     args = ap.parse_args()
     pools = [int(x) for x in args.pools.split(",") if x.strip()]
+    extra_toks = args.extra.split()
+    policy_mode = "p1-squad" if "--p1-squad" in extra_toks else "fixed-pool"
+    guard_hold = "--guard-hold" in extra_toks
 
     matrix: dict[str, dict[int, int]] = defaultdict(dict)
     for pool in pools:
@@ -120,6 +136,10 @@ def main() -> int:
                 {
                     "checkpoint": args.checkpoint,
                     "label": args.label,
+                    "git_head": _git_head_short(),
+                    "true_stage_levels": True,
+                    "policy_mode": policy_mode,
+                    "guard_hold": guard_hold,
                     "stages": args.stages,
                     "search_k": args.search_k,
                     "extra": args.extra,

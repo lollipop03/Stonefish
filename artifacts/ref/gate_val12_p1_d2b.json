@@ -1,0 +1,62 @@
+{
+  "checkpoint": "checkpoints/v3_d2b_lowcplx_tiny45.best.pt",
+  "label": "d2b val-12 p1-squad TRUE --stage-levels",
+  "git_head": "e0601c1",
+  "true_stage_levels": true,
+  "policy_mode": "p1-squad",
+  "guard_hold": true,
+  "stages": "real:lowstar-val",
+  "search_k": 1,
+  "extra": "--p1-squad --guard-hold",
+  "pools": [
+    0
+  ],
+  "matrix": {
+    "0-11": {
+      "0": 3
+    },
+    "0-5": {
+      "0": 1
+    },
+    "1-12": {
+      "0": 0
+    },
+    "1-4": {
+      "0": 3
+    },
+    "2-4": {
+      "0": 2
+    },
+    "2-8": {
+      "0": 0
+    },
+    "3-2": {
+      "0": 0
+    },
+    "3-6": {
+      "0": 0
+    },
+    "CE-3": {
+      "0": 1
+    },
+    "LS-3": {
+      "0": 2
+    },
+    "S3-2": {
+      "0": 0
+    },
+    "SK-3": {
+      "0": 0
+    }
+  },
+  "per_pool": {
+    "0": {
+      "n": 12,
+      "three_star": 0.16666666666666666,
+      "W": 0.25
+    }
+  },
+  "mean_three_star": 0.16666666666666666,
+  "mean_W": 0.25,
+  "best_per_map_three_star": 0.16666666666666666
+}
