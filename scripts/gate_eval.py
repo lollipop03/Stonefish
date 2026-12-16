@@ -83,7 +83,11 @@ def main() -> int:
     args = ap.parse_args()
     pools = [int(x) for x in args.pools.split(",") if x.strip()]
     extra_toks = args.extra.split()
-    policy_mode = "p1-squad" if "--p1-squad" in extra_toks else "fixed-pool"
+    policy_mode = (
+        "squad-model"
+        if "--squad-model" in extra_toks
+        else ("p1-squad" if "--p1-squad" in extra_toks else "fixed-pool")
+    )
     guard_hold = "--guard-hold" in extra_toks
 
     matrix: dict[str, dict[int, int]] = defaultdict(dict)

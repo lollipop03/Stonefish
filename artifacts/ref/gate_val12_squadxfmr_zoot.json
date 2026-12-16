@@ -1,0 +1,62 @@
+{
+  "checkpoint": "checkpoints/v4_p1_4star_zoot.best.pt",
+  "label": "zoot val-12 squad-xfmr TRUE --stage-levels",
+  "git_head": "9dded3f",
+  "true_stage_levels": true,
+  "policy_mode": "squad-model",
+  "guard_hold": true,
+  "stages": "real:lowstar-val",
+  "search_k": 1,
+  "extra": "--squad-model checkpoints/v4_squad_xfmr.best.pt --guard-hold",
+  "pools": [
+    0
+  ],
+  "matrix": {
+    "0-11": {
+      "0": 1
+    },
+    "0-5": {
+      "0": 3
+    },
+    "1-12": {
+      "0": 0
+    },
+    "1-4": {
+      "0": 1
+    },
+    "2-4": {
+      "0": 0
+    },
+    "2-8": {
+      "0": 0
+    },
+    "3-2": {
+      "0": 0
+    },
+    "3-6": {
+      "0": 0
+    },
+    "CE-3": {
+      "0": 0
+    },
+    "LS-3": {
+      "0": 0
+    },
+    "S3-2": {
+      "0": 0
+    },
+    "SK-3": {
+      "0": 0
+    }
+  },
+  "per_pool": {
+    "0": {
+      "n": 12,
+      "three_star": 0.08333333333333333,
+      "W": 0.08333333333333333
+    }
+  },
+  "mean_three_star": 0.08333333333333333,
+  "mean_W": 0.08333333333333333,
+  "best_per_map_three_star": 0.08333333333333333
+}

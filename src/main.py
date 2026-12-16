@@ -186,6 +186,16 @@ def _resolve_backend(choice: str) -> str:
         raise RuntimeError(f"Interactive v3 env requires C++17 fast_sim, compile failed: {exc}") from exc
 
 
+def _load_optional_squad_selector(raw_path: str | None):
+    if not raw_path:
+        return None
+    from src.squad_selector import SquadSelectorTransformer
+
+    model, _ = SquadSelectorTransformer.load_checkpoint(Path(raw_path))
+    model.eval()
+    return model
+
+
 def _cmd_train(args: argparse.Namespace) -> int:
     import numpy as np
     import torch
@@ -248,6 +258,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         else catalog.sample_pool(args.pool_size, rng=np.random.default_rng(args.pool_seed))
     )
 
+    squad_sel = _load_optional_squad_selector(getattr(args, "squad_model", None))
     env_kw = dict(
         pool_size=args.pool_size,
         default_pool_indices=eval_pool,
@@ -265,6 +276,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         guard_premature_hold=bool(getattr(args, "guard_hold", False)),
         use_p1_squad=bool(getattr(args, "p1_squad", False)),
         p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
+        squad_selector=squad_sel,
         level_ladder=_parse_level_ladder(getattr(args, "level_ladder", None)),
         stage_levels=(
             {c: v for c, v in _stage_level_map().items() if v is not None}
@@ -525,6 +537,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         if args.pool_seed == 0
         else catalog.sample_pool(args.pool_size, rng=np.random.default_rng(args.pool_seed))
     )
+    squad_sel = _load_optional_squad_selector(getattr(args, "squad_model", None))
     env = TacticalDeploymentEnv(
         prepared,
         catalog,
@@ -538,6 +551,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         use_stage_pool=bool(args.stage_pool),
         use_p1_squad=bool(getattr(args, "p1_squad", False)),
         p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
+        squad_selector=squad_sel,
         stage_levels=(
             {
                 c: v
@@ -734,6 +748,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tr.add_argument("--p1-squad", action="store_true", help="Use deterministic stage-adaptive P1 squad selection.")
     p_tr.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
+    p_tr.add_argument("--squad-model", default=None, help="Optional SquadSelectorTransformer checkpoint path.")
     p_tr.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
     p_tr.add_argument("--pool-size", type=int, default=12)
     p_tr.add_argument("--pool-seed", type=int, default=0)
@@ -772,7 +787,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--exit-temp", type=float, default=1.10)
     p_tr.add_argument("--rest-rounds", type=int, default=0, help=">0 runs AlphaZero-style ReST-EM 3★ distillation rounds (before optional PPO polish).")
     p_tr.add_argument("--rest-m-steps", type=int, default=140, help="Gradient steps per ReST-EM M-step round.")
-    p_tr.add_argument("--rest-rank-mode", choices=("balanced", "safety", "reward"), default="balanced", help="EliteStar3Buffer 3★ tie-breaking rule.")
+    p_tr.add_argument("--rest-rank-mode", choices=("balanced", "safety", "reward", "clicks"), default="balanced", help="EliteStar3Buffer 3★ tie-breaking rule.")
     p_tr.add_argument("--rest-repair-budget", type=int, default=0, help=">0 runs snapshot-rollback repair search on missed canonical stages per ReST round.")
     p_tr.add_argument("--rest-buffer", default=None, help="Optional persisted .elite_buf.pt path to warm-load into ReST-EM.")
     p_tr.add_argument("--save-buffer", action="store_true", help="Save <name>.elite_buf.pt after each ReST-EM round.")
@@ -824,6 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--stage-pool", action="store_true", help="Select a deterministic stage-aware 12-op squad (extra DP batteries on tight/zero-DP stages, anti-air on drone maps, Arts on armor).")
     p_ev.add_argument("--p1-squad", action="store_true", help="Select a deterministic stage-adaptive P1 squad (DP battery, AoE guard, Cuora/Dur-nar, AoE medic, AoE/Arts/AA ranged).")
     p_ev.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
+    p_ev.add_argument("--squad-model", default=None, help="Optional SquadSelectorTransformer checkpoint path.")
     p_ev.add_argument(
         "--level-offset",
         type=int,

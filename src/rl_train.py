@@ -188,22 +188,41 @@ _RawTrans = tuple[
 ]
 
 
-def _compute_elite_rank_score(reward: float, min_hp: float, rank_mode: str) -> float:
-    """Rank score within equal-star clears (`safety`, `balanced`, or `reward`)."""
+def _compute_elite_rank_score(
+    reward: float,
+    min_hp: float,
+    rank_mode: str,
+    total_clicks: int = 0,
+) -> float:
+    """Rank score within equal-star clears (`safety`, `balanced`, `reward`, or `clicks`)."""
     hp = float(np.clip(min_hp, 0.0, 1.0))
+    if rank_mode == "clicks":
+        return -float(max(0, int(total_clicks))) + 0.05 * hp + 0.005 * float(reward)
     if rank_mode == "safety":
         return 2.5 * hp + 0.15 * float(reward)
     if rank_mode == "balanced":
         return float(reward) + 1.25 * hp
     if rank_mode == "reward":
         return float(reward)
-    raise ValueError(f"Unknown rank_mode '{rank_mode}' (expected 'safety', 'balanced', or 'reward').")
+    raise ValueError(f"Unknown rank_mode '{rank_mode}' (expected 'safety', 'balanced', 'reward', or 'clicks').")
 
 
 class _CompactEpisode:
     """Memory-frugal (`float16` features) stored 3★ trajectory for Self-Imitation Learning."""
 
-    __slots__ = ("stage_idx", "pool_sig", "stars", "reward", "min_hp", "rank_score", "length", "tensors", "adj_up", "adj_dn")
+    __slots__ = (
+        "stage_idx",
+        "pool_sig",
+        "stars",
+        "reward",
+        "min_hp",
+        "total_clicks",
+        "rank_score",
+        "length",
+        "tensors",
+        "adj_up",
+        "adj_dn",
+    )
 
     def __init__(
         self,
@@ -215,6 +234,7 @@ class _CompactEpisode:
         gamma: float,
         *,
         min_hp: float = 0.0,
+        total_clicks: int = 0,
         rank_score: float | None = None,
     ) -> None:
         self.stage_idx = int(stage_idx)
@@ -222,6 +242,7 @@ class _CompactEpisode:
         self.stars = int(stars)
         self.reward = float(reward)
         self.min_hp = float(np.clip(min_hp, 0.0, 1.0))
+        self.total_clicks = max(0, int(total_clicks))
         self.rank_score = float(reward) if rank_score is None else float(rank_score)
         self.length = len(transitions)
 
@@ -268,6 +289,7 @@ class _CompactEpisode:
         min_hp: float,
         rank_score: float,
         tensors: dict[str, torch.Tensor],
+        total_clicks: int = 0,
     ) -> "_CompactEpisode":
         obj = cls.__new__(cls)
         obj.stage_idx = int(stage_idx)
@@ -275,6 +297,7 @@ class _CompactEpisode:
         obj.stars = int(stars)
         obj.reward = float(reward)
         obj.min_hp = float(np.clip(min_hp, 0.0, 1.0))
+        obj.total_clicks = max(0, int(total_clicks))
         obj.rank_score = float(rank_score)
         obj.length = int(tensors["act_id"].shape[0])
         obj.adj_up = None
@@ -350,7 +373,10 @@ class EliteStar3Buffer:
         if not transitions or not outcome.cleared or outcome.stars < min_stars:
             return False
         sig = tuple(sorted(int(x) for x in pool_indices))
-        r_sc = _compute_elite_rank_score(outcome.reward, outcome.min_ally_hp_ratio, self.rank_mode)
+        clicks = int(outcome.total_deploys + outcome.manual_skill_casts + outcome.retreat_count)
+        r_sc = _compute_elite_rank_score(
+            outcome.reward, outcome.min_ally_hp_ratio, self.rank_mode, total_clicks=clicks
+        )
         ep = _CompactEpisode(
             stage_idx,
             sig,
@@ -359,6 +385,7 @@ class EliteStar3Buffer:
             transitions,
             self.gamma,
             min_hp=outcome.min_ally_hp_ratio,
+            total_clicks=clicks,
             rank_score=r_sc,
         )
         return self._insert_episode(ep)
@@ -378,6 +405,7 @@ class EliteStar3Buffer:
                     "stars": ep.stars,
                     "reward": ep.reward,
                     "min_hp": ep.min_hp,
+                    "total_clicks": ep.total_clicks,
                     "tensors": ep.tensors,
                 })
         tmp = path.with_suffix(path.suffix + ".tmp")
@@ -494,13 +522,15 @@ class EliteStar3Buffer:
                 )
             rew = float(item["reward"])
             mhp = float(item.get("min_hp", 0.0))
+            t_clk = int(item.get("total_clicks", 0))
             ep = _CompactEpisode.from_tensors(
                 stage_idx=si,
                 pool_sig=tuple(int(x) for x in item["pool_sig"]),
                 stars=int(item["stars"]),
                 reward=rew,
                 min_hp=mhp,
-                rank_score=_compute_elite_rank_score(rew, mhp, self.rank_mode),
+                total_clicks=t_clk,
+                rank_score=_compute_elite_rank_score(rew, mhp, self.rank_mode, total_clicks=t_clk),
                 tensors=tens,
             )
             if self._insert_episode(ep):
@@ -1775,10 +1805,12 @@ def _safety_candidate_key(out: EpisodeOutcome) -> tuple[int, float, int, float, 
     )
 
 
-def _py_outcome_key(out: EpisodeOutcome) -> tuple[int, int, float, float]:
+def _py_outcome_key(out: EpisodeOutcome) -> tuple[int, int, int, float, float]:
+    clicks = int(out.total_deploys + out.manual_skill_casts + out.retreat_count)
     return (
         out.stars,
         -(out.leaked_count + out.ally_deaths),
+        -clicks if out.stars == 3 else 0,
         out.enemies_killed / max(1, out.total_enemies),
         out.reward,
     )
@@ -2056,8 +2088,9 @@ def _run_batched_eval_tasks(
 
 
 def _selection_score(ev: EvalSummary) -> float:
-    """Strongly 3★-dominant model selection score (`3★ >> clear`, tie-broken by low-complexity reward)."""
-    return 20.0 * ev.star3_rate + 2.0 * ev.clear_rate + ev.mean_reward
+    """Strongly 3★-dominant model selection score (`3★ >> clear`, tie-broken by fewer clicks)."""
+    mean_total_clicks = ev.mean_units + ev.mean_redeploys + ev.mean_clicks + ev.mean_retreats
+    return 20.0 * ev.star3_rate + 2.0 * ev.clear_rate + ev.mean_reward - 0.02 * mean_total_clicks
 
 
 def format_eval_report(

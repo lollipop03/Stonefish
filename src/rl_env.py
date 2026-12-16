@@ -1747,6 +1747,7 @@ class TacticalDeploymentEnv:
         use_stage_pool: bool = False,
         use_p1_squad: bool = False,
         p1_archetype: str = "auto",
+        squad_selector: Any | None = None,
         max_tiles: int | None = None,
         max_enemies: int | None = None,
         level_ladder: Sequence[tuple[int, int]] | None = None,
@@ -1786,6 +1787,7 @@ class TacticalDeploymentEnv:
         self.use_stage_pool = bool(use_stage_pool)
         self.use_p1_squad = bool(use_p1_squad)
         self.p1_archetype = str(p1_archetype or "auto")
+        self.squad_selector = squad_selector
         self._stage_pools: dict[int, list[int]] = {}
 
         self.max_tiles = max(max(s.num_tiles for s in self.stages), int(max_tiles or 1))
@@ -1867,6 +1869,7 @@ class TacticalDeploymentEnv:
             use_stage_pool=self.use_stage_pool,
             use_p1_squad=self.use_p1_squad,
             p1_archetype=self.p1_archetype,
+            squad_selector=self.squad_selector,
             max_tiles=self.max_tiles,
             max_enemies=self.max_enemies,
             level_ladder=self.level_ladder,
@@ -1876,17 +1879,29 @@ class TacticalDeploymentEnv:
         return cloned
 
     def default_pool_for_stage(self, stage_idx: int) -> list[int]:
-        if not self.use_stage_pool and not self.use_p1_squad:
+        if self.squad_selector is None and not self.use_stage_pool and not self.use_p1_squad:
             return list(self.default_pool)
         si = int(stage_idx) % len(self.stages)
         cached = self._stage_pools.get(si)
         if cached is None:
-            if self.use_p1_squad:
+            st = self.stages[si].stage
+            if self.squad_selector is not None:
+                rung = self.stage_levels.get(str(st.code)) if self.stage_levels else None
+                cur_cat = self._base_catalog
+                if rung is not None:
+                    cur_cat = self._ladder_cache.get(rung) or catalog_with_levels(
+                        self._base_catalog, rung[0], rung[1]
+                    )
+                    self._ladder_cache[rung] = cur_cat
+                cached = self.squad_selector.select_squad(
+                    st, cur_cat, danger_level=rung, pool_size=self.pool_size, deterministic=True
+                )
+            elif self.use_p1_squad:
                 cached = self._base_catalog.select_p1_squad(
-                    self.stages[si].stage, pool_size=self.pool_size, archetype=self.p1_archetype
+                    st, pool_size=self.pool_size, archetype=self.p1_archetype
                 )
             else:
-                cached = self._base_catalog.sample_stage_pool(self.stages[si].stage, pool_size=self.pool_size)
+                cached = self._base_catalog.sample_stage_pool(st, pool_size=self.pool_size)
             self._stage_pools[si] = cached
         return list(cached)
 
