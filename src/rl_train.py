@@ -1472,14 +1472,24 @@ def evaluate_policy(
     model.eval()
     tasks: list[tuple[int, list[int] | None]] = []
     if pool_seeds:
-        for s in pool_seeds:
-            if s == 0:
-                for si in range(len(env.stages)):
-                    tasks.append((si, env.default_pool_for_stage(si)))
-            else:
-                pool = env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(s))
+        if getattr(env, "use_p2_template", False):
+            from src.p2_sampler import sample_p2_template_pool
+
+            for s in pool_seeds:
+                pool = sample_p2_template_pool(
+                    env._base_catalog, np.random.default_rng(int(s)), pool_size=env.pool_size
+                )
                 for si in range(len(env.stages)):
                     tasks.append((si, pool))
+        else:
+            for s in pool_seeds:
+                if s == 0:
+                    for si in range(len(env.stages)):
+                        tasks.append((si, env.default_pool_for_stage(si)))
+                else:
+                    pool = env.catalog.sample_pool(env.pool_size, rng=np.random.default_rng(s))
+                    for si in range(len(env.stages)):
+                        tasks.append((si, pool))
     else:
         for si in range(len(env.stages)):
             tasks.append((si, None))

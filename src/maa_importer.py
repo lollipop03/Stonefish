@@ -503,6 +503,8 @@ def build_verified_maa_buffer(
     report_path: Path | None = None,
     max_guides_per_stage: int = 3,
     max_total_eps: int = 160,
+    max_steps_admit: int = 32,
+    max_wait_frac: float = 0.50,
     zoot_root: Path = DEFAULT_ZOOT_ROOT,
     cn_map_path: Path = DEFAULT_CN_MAP_PATH,
 ) -> tuple[EliteStar3Buffer, dict[str, Any]]:
@@ -531,6 +533,7 @@ def build_verified_maa_buffer(
     )
     per_stage_report: list[dict[str, Any]] = []
     stage_codes_in_buf: list[str] = list(codes)
+    rejected_hygiene = 0
 
     for si, code in enumerate(codes):
         glist = guides_by_code.get(code, [])
@@ -572,6 +575,15 @@ def build_verified_maa_buffer(
                     break
 
             if best_py is not None and best_trs is not None:
+                n_steps = len(best_trs)
+                wait_cnt = sum(1 for tr in best_trs if int(tr[4]) == 3 * len(pool_indices))
+                if n_steps == 0 or n_steps > int(max_steps_admit) or (wait_cnt / n_steps) > float(max_wait_frac):
+                    rejected_hygiene += 1
+                    print(
+                        f"[MAA import] {code:<7} REJECTED_HYGIENE (steps={n_steps}, wait={wait_cnt}/{n_steps}) <- {g['file']}",
+                        flush=True,
+                    )
+                    continue
                 inserted = buf.add(si, pool_indices, best_py, best_trs, min_stars=3)
                 clicks = int(best_py.total_deploys + best_py.manual_skill_casts + best_py.retreat_count)
                 admitted_for_stage.append({
@@ -604,6 +616,9 @@ def build_verified_maa_buffer(
         "stages_with_guides": len(guides_by_code),
         "admitted_stages": buf.num_stages_covered,
         "admitted_episodes": buf.num_episodes,
+        "rejected_hygiene": rejected_hygiene,
+        "max_steps_admit": int(max_steps_admit),
+        "max_wait_frac": float(max_wait_frac),
         "out_path": str(out_path),
         "per_stage": per_stage_report,
     }
@@ -622,6 +637,8 @@ def main() -> int:
     ap.add_argument("--stages", default="real:lowstar-train,real:easy-ch56")
     ap.add_argument("--max-per-stage", type=int, default=3)
     ap.add_argument("--max-total-eps", type=int, default=160)
+    ap.add_argument("--max-steps-admit", type=int, default=32)
+    ap.add_argument("--max-wait-frac", type=float, default=0.50)
     ap.add_argument("--out", default="checkpoints/zoot_easy_train_verified.elite_buf.pt")
     ap.add_argument("--report", default=None)
     args = ap.parse_args()
@@ -632,6 +649,8 @@ def main() -> int:
         report_path=Path(args.report) if args.report else None,
         max_guides_per_stage=args.max_per_stage,
         max_total_eps=args.max_total_eps,
+        max_steps_admit=args.max_steps_admit,
+        max_wait_frac=args.max_wait_frac,
     )
     return 0
 

@@ -86,7 +86,11 @@ def main() -> int:
     policy_mode = (
         "squad-model"
         if "--squad-model" in extra_toks
-        else ("p1-squad" if "--p1-squad" in extra_toks else "fixed-pool")
+        else (
+            "p2-template"
+            if "--p2-template" in extra_toks
+            else ("p1-squad" if "--p1-squad" in extra_toks else "fixed-pool")
+        )
     )
     guard_hold = "--guard-hold" in extra_toks
 

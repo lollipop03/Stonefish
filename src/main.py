@@ -532,12 +532,20 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         warm_ranges=False,
     )
     gc.collect()
-    eval_pool = (
-        catalog.sample_pool(args.pool_size, canonical=True)
-        if args.pool_seed == 0
-        else catalog.sample_pool(args.pool_size, rng=np.random.default_rng(args.pool_seed))
-    )
-    squad_sel = _load_optional_squad_selector(getattr(args, "squad_model", None))
+    use_p2 = bool(getattr(args, "p2_template", False))
+    if use_p2:
+        from src.p2_sampler import sample_p2_template_pool
+
+        eval_pool = sample_p2_template_pool(
+            catalog, np.random.default_rng(int(args.pool_seed)), pool_size=args.pool_size
+        )
+    else:
+        eval_pool = (
+            catalog.sample_pool(args.pool_size, canonical=True)
+            if args.pool_seed == 0
+            else catalog.sample_pool(args.pool_size, rng=np.random.default_rng(args.pool_seed))
+        )
+    squad_sel = None if use_p2 else _load_optional_squad_selector(getattr(args, "squad_model", None))
     env = TacticalDeploymentEnv(
         prepared,
         catalog,
@@ -548,8 +556,9 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         max_steps=args.max_steps,
         complexity_weight=args.complexity_weight,
         guard_premature_hold=bool(args.guard_hold),
-        use_stage_pool=bool(args.stage_pool),
-        use_p1_squad=bool(getattr(args, "p1_squad", False)),
+        use_stage_pool=False if use_p2 else bool(args.stage_pool),
+        use_p1_squad=False if use_p2 else bool(getattr(args, "p1_squad", False)),
+        use_p2_template=use_p2,
         p1_archetype=str(getattr(args, "p1_archetype", "auto") or "auto"),
         squad_selector=squad_sel,
         stage_levels=(
@@ -747,6 +756,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma list of phase:level rungs rotated per episode so training spans the eval investment axis (e.g. 0:1,0:10,0:20,0:30,1:20,1:40).",
     )
     p_tr.add_argument("--p1-squad", action="store_true", help="Use deterministic stage-adaptive P1 squad selection.")
+    p_tr.add_argument("--p2-template", action="store_true", help="Sample P2 random role-template 12-op squads.")
     p_tr.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
     p_tr.add_argument("--squad-model", default=None, help="Optional SquadSelectorTransformer checkpoint path.")
     p_tr.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
@@ -838,6 +848,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--guard-hold", action="store_true", help="Prevent premature HOLD while slots are free and interactive actions/high-ATK waves remain.")
     p_ev.add_argument("--stage-pool", action="store_true", help="Select a deterministic stage-aware 12-op squad (extra DP batteries on tight/zero-DP stages, anti-air on drone maps, Arts on armor).")
     p_ev.add_argument("--p1-squad", action="store_true", help="Select a deterministic stage-adaptive P1 squad (DP battery, AoE guard, Cuora/Dur-nar, AoE medic, AoE/Arts/AA ranged).")
+    p_ev.add_argument("--p2-template", action="store_true", help="Sample P2 random role-template 12-op squads (2 VG + 2 G + 1 pure D + 1 heal D + 2 S + 2 C + 2 M with 0-4 Sup/Spec swaps).")
     p_ev.add_argument("--p1-archetype", choices=("auto", "aoe_phys", "arts_heavy", "anti_air"), default="auto")
     p_ev.add_argument("--squad-model", default=None, help="Optional SquadSelectorTransformer checkpoint path.")
     p_ev.add_argument(

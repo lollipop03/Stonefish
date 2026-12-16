@@ -1746,6 +1746,7 @@ class TacticalDeploymentEnv:
         guard_premature_hold: bool = False,
         use_stage_pool: bool = False,
         use_p1_squad: bool = False,
+        use_p2_template: bool = False,
         p1_archetype: str = "auto",
         squad_selector: Any | None = None,
         max_tiles: int | None = None,
@@ -1786,6 +1787,7 @@ class TacticalDeploymentEnv:
         self.guard_premature_hold = bool(guard_premature_hold)
         self.use_stage_pool = bool(use_stage_pool)
         self.use_p1_squad = bool(use_p1_squad)
+        self.use_p2_template = bool(use_p2_template)
         self.p1_archetype = str(p1_archetype or "auto")
         self.squad_selector = squad_selector
         self._stage_pools: dict[int, list[int]] = {}
@@ -1868,6 +1870,7 @@ class TacticalDeploymentEnv:
             guard_premature_hold=self.guard_premature_hold,
             use_stage_pool=self.use_stage_pool,
             use_p1_squad=self.use_p1_squad,
+            use_p2_template=self.use_p2_template,
             p1_archetype=self.p1_archetype,
             squad_selector=self.squad_selector,
             max_tiles=self.max_tiles,
