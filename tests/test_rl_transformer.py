@@ -878,15 +878,15 @@ def test_v33_features_hold_guard_stage_pool_and_cpp_death_split(lowstar_catalog:
     from src.main import build_parser
     from src.rl_model import META_DIM, TILE_DIM
 
-    assert META_DIM == 30 and TILE_DIM == 26
+    assert META_DIM == 32 and TILE_DIM == 26
     # 1) Lossless zero-padded load from legacy meta_dim=28, tile_dim=24 checkpoint
     legacy_cfg = TransformerConfig.from_preset("nano", meta_dim=28, tile_dim=24)
     m_old = TacticalTransformer(legacy_cfg)
     ck = tmp_path / "legacy_v32.pt"
     m_old.save_checkpoint(ck)
     m_new, _ = TacticalTransformer.load_checkpoint(ck)
-    assert m_new.cfg.meta_dim == 30 and m_new.cfg.tile_dim == 26
-    assert torch.all(m_new.meta_proj.weight[:, 28:30] == 0.0)
+    assert m_new.cfg.meta_dim == 32 and m_new.cfg.tile_dim == 26
+    assert torch.all(m_new.meta_proj.weight[:, 28:32] == 0.0)
     assert torch.all(m_new.tile_proj.weight[:, 24:26] == 0.0)
 
     # 2) No-DP-regen meta[28] flag, early-arrival tile[24:26], premature HOLD guard, and core-preserving stage pool

@@ -5,8 +5,8 @@ Owner decision (2026-12): grant exactly the promotion/level the map itself choos
 at the map's recommended promotion/level, capped by each operator's own phase table
 (`UserRoster.effective_phase_level` already clamps safely).
 
-Investment profile (owner decision E):
-    skill_level = 7, no modules (equip_level = 0), favor = 100.
+Investment profile (owner decision E, updated 2026-12-17):
+    skill_level = 7 (or 10 / M3 when dangerLevel >= E2), no modules (equip_level = 0), favor = 100.
 
 `dangerLevel` is a localized string in the KR bundle:
     "LV.20"               -> (phase 0, level 20)
@@ -25,10 +25,16 @@ from pathlib import Path
 from src.roster import RosterEntry, UserRoster
 
 SKILL_LEVEL = 7
+SKILL_LEVEL_E2 = 10
 EQUIP_ID = ""
 EQUIP_LEVEL = 0
 FAVOR_PERCENT = 100
 POTENTIAL_RANK = 0
+
+
+def effective_skill_level(phase: int) -> int:
+    """Return skill level for recommended promotion (`M3=10` when `phase >= E2`, else `SL7=7`)."""
+    return SKILL_LEVEL_E2 if int(phase) >= 2 else SKILL_LEVEL
 
 E0_PATTERN = re.compile(r"^LV\.(\d+)$")
 E1_PATTERN = re.compile(r"^1차\s*정예화\s*Lv\.(\d+)$")
@@ -192,7 +198,7 @@ def roster_for_level(
             phase=int(phase),
             level=int(level),
             favor_percent=FAVOR_PERCENT,
-            skill_level=SKILL_LEVEL,
+            skill_level=effective_skill_level(int(phase)),
             potential_rank=POTENTIAL_RANK,
             equip_id=EQUIP_ID,
             equip_level=EQUIP_LEVEL,

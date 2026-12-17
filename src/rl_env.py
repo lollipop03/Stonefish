@@ -2192,6 +2192,10 @@ class TacticalDeploymentEnv:
             if bool(self.catalog.is_dp_gen[ci]) and self._unit_dyn[u_i, 1] > 0.5
         )
         meta[29] = min(1.0, float(dp_gen_active) / 2.0)
+        rung = self.stage_levels.get(str(cur.stage.code)) if self.stage_levels else None
+        eff_phase, eff_level = rung if rung is not None else (2, 80)
+        meta[30] = float(eff_phase) / 2.0
+        meta[31] = float(eff_level) / 90.0
 
         mt = self.max_tiles
         au = cur.tile_adj_up_t

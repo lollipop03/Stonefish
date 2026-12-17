@@ -11,7 +11,7 @@
 - **Rarity:** `1..4★` (`<=4★` inclusive).
 - **Levels (`--stage-levels`):** Exact `stage_table.json` `dangerLevel` string per map (`LV.N` -> E0 LvN, `1차 정예화 Lv.N` -> E1 LvN, `2차 정예화 Lv.N` -> E2 LvN), clamped per operator phase cap (`3★` E1 <= 55, `4★` E1 <= 60).
 - **Missing Recommendation Fallback:** `(a)` another stage sharing the same code -> `(b)` chapter/series median -> global median (provenance tracked in `artifacts/ref/map_manifest.tsv`; gate summaries must flag median-filled guesses).
-- **Fixed Investment:** `skill_level = 7`, `equip_level = 0` (no modules), `favor_percent = 100`.
+- **Fixed Investment:** `skill_level = 7` for `E0`/`E1` (`skill_level = 10` / M3 unlocked when map `dangerLevel >= E2` per owner decision 2026-12-17), `equip_level = 0` (no modules), `favor_percent = 100`.
 
 ## 3. Splits & Targets
 - **Official Split Partition (`295` non-overlapping stage codes in `artifacts/ref/map_manifest.tsv`):**
@@ -26,6 +26,7 @@
 
 ## 4. Measurement & Contamination Discipline
 - Evaluate strictly via standalone `scripts/gate_eval.py` (which enforces `--stage-levels`, post-`d2b8ca3`).
+- `real:lowstar-val` (`val-12`) is frozen as a **selection/sanity set only**; headline uncontaminated `real:easy-holdout` (`44`) and `real:hard-val` (`20`) with the `2×2` human-intersection partition (`|Solved ∩ Human| / |Human|` + `|Solved \ Human|`).
 - Never compare `fixed-pool` draws (`--extra=""`) against `--p1-squad` rows as if they were the same policy; check `policy_mode` in each `gate_*.json`.
 - Never quote in-training `val 3★=` lines as authoritative gate metrics.
 - Held-out `zoot-plus-store` guides matching `lowstar-val` (`9/12`), `easy-holdout` (`13/44`), or `hard-val` (`4/20`) are **frozen** against training/tuning to avoid gate contamination.

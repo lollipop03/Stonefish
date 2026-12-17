@@ -247,6 +247,21 @@ def current_git_head() -> str:
         return ""
 
 
+def _file_sha256_short(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except Exception:
+        return ""
+
+
+def _gamedata_commit(root: Path = Path(".")) -> str:
+    try:
+        lock = json.loads((root / "gamedata.lock.json").read_text(encoding="utf-8"))
+        return str(lock.get("commit_sha") or "")[:12]
+    except Exception:
+        return ""
+
+
 def write_verified_certificate(
     out_path: Path,
     *,
@@ -305,6 +320,11 @@ def write_verified_certificate(
         else None,
         "danger_level_provenance": str(provenance),
         "git_head": str(git_head or current_git_head()),
+        "backend_identity": {
+            "battle_sim_sha256": _file_sha256_short(Path("src/battle_sim.py")),
+            "fast_sim_cpp_sha256": _file_sha256_short(Path("src/fast_sim.cpp")),
+            "gamedata_commit": _gamedata_commit(Path(".")),
+        },
         "policy_checkpoint": str(policy_checkpoint),
         "squad_arm": str(squad_arm),
         "squad_char_ids": [str(c) for c in squad_char_ids],

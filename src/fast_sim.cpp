@@ -62,6 +62,15 @@ struct CSpawnSpec {
     int32_t death_spawn_count;
     float death_boom_atk_scale;
     float death_boom_radius;
+    int32_t wave_idx;
+    float rel_spawn_time;
+    float wave_pre_delay;
+    float wave_post_delay;
+    float wave_max_wait;
+    int32_t multi_target_count;
+    int32_t hit_count;
+    float def_ignore_pct;
+    float res_ignore_flat;
 };
 
 struct CAllySpec {
@@ -112,6 +121,13 @@ struct CAllySpec {
     int32_t base_range_len;
     int32_t skill_range_offset;
     int32_t skill_range_len;
+    int32_t taunt_level;
+    float dmg_reduction;
+    float skill_dmg_reduction;
+    float dodge_prob;
+    int32_t innate_stealth;
+    int32_t skill_stealth;
+    float global_regen_hps;
 };
 
 struct CStageConfig {
@@ -218,6 +234,7 @@ struct EnemyState {
     int32_t route_idx;
     int32_t step_idx;
     int32_t block_cost;
+    int32_t wave_idx;
     float col;
     float row;
     float hp;
@@ -279,6 +296,18 @@ struct SimSnapshot {
     float t = 0.0f;
     bool done = false;
     bool any_reveal_ally = false;
+    int32_t active_wave_idx = 0;
+    float wave_start_t = 0.0f;
+    bool wave_spawns_done = false;
+    float wave_done_at_t = 0.0f;
+    float max_t = 90.0f;
+};
+
+struct WaveMeta {
+    float pre_delay = 0.0f;
+    float post_delay = 0.0f;
+    float max_wait = -1.0f;
+    bool valid = false;
 };
 
 struct SimSession {
@@ -291,6 +320,7 @@ struct SimSession {
     int32_t num_enemy_types = 1;
     float dt = 0.25f;
     float last_spawn_t = 0.0f;
+    float base_max_t = 90.0f;
     float max_t = 90.0f;
     float total_enemy_hp = 1.0f;
 
@@ -298,6 +328,8 @@ struct SimSession {
     std::vector<CRouteStep> route_steps;
     std::vector<CRouteMeta> routes;
     std::vector<CSpawnSpec> spawns;
+    std::vector<WaveMeta> wave_metas;
+    bool use_dynamic_waves = false;
     std::vector<int32_t> type_total_counts;
     std::vector<float> tile_def_mult;
     std::vector<float> tile_regen_hps;
@@ -349,6 +381,10 @@ struct SimSession {
     bool done = false;
     bool any_reveal_ally = false;
     bool auto_fire_manual_skills = false;  // false in interactive v3; true in legacy open-loop simulate_battle
+    int32_t active_wave_idx = 0;
+    float wave_start_t = 0.0f;
+    bool wave_spawns_done = false;
+    float wave_done_at_t = 0.0f;
     std::vector<uint8_t> was_affordable;
 
     // Reusable zero-malloc scratch buffers for rt_fill_obs
@@ -590,7 +626,23 @@ struct SimSession {
         }
     }
 
-    int32_t deal_ally_dmg(int32_t u, float raw_atk, int32_t dmg_type, bool is_hazard = false) {
+    bool is_ally_untargetable_ranged(int32_t u) const {
+        const PoolSlotState& s = slots[u];
+        const CAllySpec& as = specs[u];
+        if (s.tile_camo && s.used_block == 0) return true;
+        if (as.innate_stealth != 0) return true;
+        if (as.skill_stealth != 0 && (s.skill_left > 0.0f || s.inf_active)) return true;
+        return false;
+    }
+
+    int32_t deal_ally_dmg(
+        int32_t u,
+        float raw_atk,
+        int32_t dmg_type,
+        bool is_hazard = false,
+        float def_ignore_pct = 0.0f,
+        float res_ignore_flat = 0.0f
+    ) {
         PoolSlotState& s = slots[u];
         if (s.state != 1) return 0;
         const CAllySpec& as = specs[u];
@@ -599,9 +651,15 @@ struct SimSession {
         if (is_hazard) {
             d = raw_atk;
         } else {
-            float eff_def = (sk_on ? as.skill_defense : as.defense) * s.tile_def_mult;
-            float eff_res = sk_on ? as.skill_res : as.res;
+            float raw_def = (sk_on ? as.skill_defense : as.defense) * s.tile_def_mult;
+            float eff_def = (dmg_type == 1) ? 0.0f : raw_def * std::max(0.0f, 1.0f - def_ignore_pct);
+            float eff_res = std::max(0.0f, (sk_on ? as.skill_res : as.res) - res_ignore_flat);
             d = calc_hit_damage(raw_atk, 1, dmg_type, eff_def, eff_res);
+            if (dmg_type != 2) {
+                if (as.dmg_reduction > 0.0f) d *= std::max(0.20f, 1.0f - as.dmg_reduction);
+                if (sk_on && as.skill_dmg_reduction > 0.0f) d *= std::max(0.20f, 1.0f - as.skill_dmg_reduction);
+                if (as.dodge_prob > 0.0f) d *= std::max(0.25f, 1.0f - as.dodge_prob);
+            }
         }
         if (d <= 0.0f) return 0;
         s.hp -= d;
@@ -666,14 +724,15 @@ struct SimSession {
             }
         }
 
-        // Spawn enemies due at time t
-        while (next_spawn < static_cast<int32_t>(spawns.size()) && spawns[next_spawn].spawn_time <= t + 1e-5f) {
-            const CSpawnSpec& sp = spawns[next_spawn];
+        // Spawn enemies due at time t (dynamic multi-wave gating when stage has >= 2 waves)
+        auto spawn_from_spec = [&](int32_t spec_i) {
+            const CSpawnSpec& sp = spawns[spec_i];
             EnemyState e{};
-            e.spec_idx = next_spawn;
+            e.spec_idx = spec_i;
             e.route_idx = sp.route_idx;
             e.step_idx = 0;
             e.block_cost = sp.block_cost;
+            e.wave_idx = sp.wave_idx;
             if (sp.route_idx >= 0 && sp.route_idx < static_cast<int32_t>(routes.size()) && routes[sp.route_idx].length > 0) {
                 const CRouteStep& s0 = route_steps[routes[sp.route_idx].offset];
                 e.col = s0.col;
@@ -689,7 +748,57 @@ struct SimSession {
             e.stealth = (sp.is_stealth != 0);
             e.is_spawned_child = false;
             enemies.push_back(e);
-            next_spawn++;
+        };
+
+        if (use_dynamic_waves) {
+            if (!wave_spawns_done) {
+                if (next_spawn >= static_cast<int32_t>(spawns.size()) || spawns[next_spawn].wave_idx > active_wave_idx) {
+                    wave_spawns_done = true;
+                    wave_done_at_t = t;
+                }
+            }
+            if (wave_spawns_done && next_spawn < static_cast<int32_t>(spawns.size())) {
+                WaveMeta cur_ws{};
+                if (active_wave_idx >= 0 && active_wave_idx < static_cast<int32_t>(wave_metas.size()) && wave_metas[active_wave_idx].valid) {
+                    cur_ws = wave_metas[active_wave_idx];
+                }
+                bool wave_alive = false;
+                for (const auto& en : enemies) {
+                    if (en.alive && !en.is_spawned_child && en.wave_idx <= active_wave_idx) {
+                        wave_alive = true;
+                        break;
+                    }
+                }
+                bool wait_expired = (cur_ws.max_wait >= 0.0f) && ((t - wave_done_at_t) >= cur_ws.max_wait - 1e-5f);
+                if (!wave_alive || wait_expired) {
+                    int32_t next_w = spawns[next_spawn].wave_idx;
+                    WaveMeta nxt_ws{};
+                    if (next_w >= 0 && next_w < static_cast<int32_t>(wave_metas.size()) && wave_metas[next_w].valid) {
+                        nxt_ws = wave_metas[next_w];
+                    }
+                    active_wave_idx = next_w;
+                    wave_start_t = t + cur_ws.post_delay + nxt_ws.pre_delay;
+                    wave_spawns_done = false;
+                    float rem_rel = 0.0f;
+                    for (int32_t k = next_spawn; k < static_cast<int32_t>(spawns.size()); ++k) {
+                        if (spawns[k].wave_idx == active_wave_idx) {
+                            rem_rel = std::max(rem_rel, spawns[k].rel_spawn_time);
+                        }
+                    }
+                    max_t = std::max(max_t, std::min(900.0f, wave_start_t + rem_rel + 120.0f));
+                }
+            }
+            while (next_spawn < static_cast<int32_t>(spawns.size()) && spawns[next_spawn].wave_idx <= active_wave_idx) {
+                const CSpawnSpec& sp = spawns[next_spawn];
+                if (wave_start_t + sp.rel_spawn_time > t + 1e-5f) break;
+                spawn_from_spec(next_spawn);
+                next_spawn++;
+            }
+        } else {
+            while (next_spawn < static_cast<int32_t>(spawns.size()) && spawns[next_spawn].spawn_time <= t + 1e-5f) {
+                spawn_from_spec(next_spawn);
+                next_spawn++;
+            }
         }
 
         // Stealth reveal grid
@@ -814,13 +923,20 @@ struct SimSession {
         }
 
         // Ally regen, tile hazard, SP, auto-skills, manual-skill wakeup, and attack/heal
+        float total_global_regen = 0.0f;
+        for (int32_t v = 0; v < num_pool; ++v) {
+            if (slots[v].state == 1 && specs[v].global_regen_hps > 0.0f) {
+                total_global_regen += specs[v].global_regen_hps;
+            }
+        }
         for (int32_t u = 0; u < num_pool; ++u) {
             PoolSlotState& s = slots[u];
             if (s.state != 1) continue;
             const CAllySpec& as = specs[u];
 
             const bool sk_timed = (s.skill_left > 0.0f || s.inf_active);
-            float hps = (sk_timed ? as.skill_hp_regen : as.hp_regen) + s.tile_regen_hps;
+            float g_hps = (as.cannot_be_healed != 0) ? 0.0f : total_global_regen;
+            float hps = (sk_timed ? as.skill_hp_regen : as.hp_regen) + s.tile_regen_hps + g_hps;
             if (hps > 0.0f && s.hp < as.max_hp) {
                 s.hp = std::min(as.max_hp, s.hp + hps * dt);
             }
@@ -934,42 +1050,60 @@ struct SimSession {
                         score += static_cast<float>(std::max(0, rlen - 1 - e.step_idx));
                         return score;
                     };
-                    if (static_cast<int32_t>(target_buf.size()) > max_tgt) {
-                        std::partial_sort(
+                    if (splash > 0.05f) {
+                        auto best_it = std::min_element(
                             target_buf.begin(),
-                            target_buf.begin() + max_tgt,
                             target_buf.end(),
                             [&](int32_t i, int32_t j) { return prio(i) < prio(j); }
                         );
-                    }
-                    int32_t cnt = std::min(max_tgt, static_cast<int32_t>(target_buf.size()));
-                    for (int32_t k = 0; k < cnt; ++k) {
-                        int32_t ti = target_buf[k];
+                        int32_t ti = *best_it;
                         EnemyState& te = enemies[ti];
-                        if (!te.alive) continue;
-                        const CSpawnSpec& tsp = spawns[te.spec_idx];
-                        float atk_eff = tsp.is_aerial ? (atk * s.tile_air_mult) : atk;
-                        float d = calc_hit_damage(atk_eff, hits, dmg_type, tsp.defense, tsp.res);
-                        float tc = te.col;
-                        float tr = te.row;
-                        deal_enemy_dmg(te, d, u);
-                        if (as.dp_on_hit > 0.0f) {
-                            dp = std::min(cfg.max_dp, dp + as.dp_on_hit);
-                        }
-                        if (splash > 0.05f) {
-                            float s2 = splash * splash;
+                        if (te.alive) {
+                            const CSpawnSpec& tsp = spawns[te.spec_idx];
+                            float atk_eff = tsp.is_aerial ? (atk * s.tile_air_mult) : atk;
+                            float tc = te.col;
+                            float tr = te.row;
+                            deal_enemy_dmg(te, calc_hit_damage(atk_eff, hits, dmg_type, tsp.defense, tsp.res), u);
+                            if (as.dp_on_hit > 0.0f) {
+                                dp = std::min(cfg.max_dp, dp + as.dp_on_hit);
+                            }
+                            float sp_r = splash + 0.10f;
+                            float s2 = sp_r * sp_r;
                             for (int32_t oi = 0; oi < static_cast<int32_t>(enemies.size()); ++oi) {
                                 if (oi == ti) continue;
                                 EnemyState& oe = enemies[oi];
                                 if (!oe.alive || oe.revive_invuln > 0.0f) continue;
                                 const CSpawnSpec& osp = spawns[oe.spec_idx];
                                 if (osp.is_aerial && !as.can_hit_air) continue;
+                                if (oe.stealth && oe.blocked_by < 0) continue;
                                 float dc = oe.col - tc;
                                 float dr = oe.row - tr;
                                 if (dc * dc + dr * dr <= s2) {
                                     float oa = osp.is_aerial ? (atk * s.tile_air_mult) : atk;
                                     deal_enemy_dmg(oe, calc_hit_damage(oa, hits, dmg_type, osp.defense, osp.res), u);
                                 }
+                            }
+                        }
+                    } else {
+                        if (static_cast<int32_t>(target_buf.size()) > max_tgt) {
+                            std::partial_sort(
+                                target_buf.begin(),
+                                target_buf.begin() + max_tgt,
+                                target_buf.end(),
+                                [&](int32_t i, int32_t j) { return prio(i) < prio(j); }
+                            );
+                        }
+                        int32_t cnt = std::min(max_tgt, static_cast<int32_t>(target_buf.size()));
+                        for (int32_t k = 0; k < cnt; ++k) {
+                            int32_t ti = target_buf[k];
+                            EnemyState& te = enemies[ti];
+                            if (!te.alive) continue;
+                            const CSpawnSpec& tsp = spawns[te.spec_idx];
+                            float atk_eff = tsp.is_aerial ? (atk * s.tile_air_mult) : atk;
+                            float d = calc_hit_damage(atk_eff, hits, dmg_type, tsp.defense, tsp.res);
+                            deal_enemy_dmg(te, d, u);
+                            if (as.dp_on_hit > 0.0f) {
+                                dp = std::min(cfg.max_dp, dp + as.dp_on_hit);
                             }
                         }
                     }
@@ -1015,37 +1149,60 @@ struct SimSession {
             e.atk_cd -= dt;
             if (e.atk_cd > 0.0f) continue;
 
-            int32_t tgt_u = -1;
+            target_buf.clear();
+            bool is_ranged_shot = false;
             if (e.blocked_by >= 0 && slots[e.blocked_by].state == 1) {
-                tgt_u = e.blocked_by;
-            } else if (sp.is_ranged && sp.range_radius > 0.05f) {
-                float r2 = sp.range_radius * sp.range_radius;
-                int32_t best_seq = -1;
+                target_buf.push_back(e.blocked_by);
+            } else if (sp.is_ranged && sp.range_radius > 0.5f) {
+                float r_rad = sp.range_radius + 0.35f;
+                float r2 = r_rad * r_rad;
                 for (int32_t u = 0; u < num_pool; ++u) {
                     const PoolSlotState& s = slots[u];
                     if (s.state != 1) continue;
-                    if (s.tile_camo && s.used_block == 0) continue;  // Authentic Arknights bush camouflage
+                    if (is_ally_untargetable_ranged(u)) continue;
                     float dc = static_cast<float>(s.col) - e.col;
                     float dr = static_cast<float>(s.row) - e.row;
-                    if (dc * dc + dr * dr <= r2 && s.deploy_seq > best_seq) {
-                        best_seq = s.deploy_seq;
-                        tgt_u = u;
+                    if (dc * dc + dr * dr <= r2) {
+                        target_buf.push_back(u);
                     }
+                }
+                if (!target_buf.empty()) {
+                    std::sort(target_buf.begin(), target_buf.end(), [&](int32_t a, int32_t b) {
+                        if (specs[a].taunt_level != specs[b].taunt_level) {
+                            return specs[a].taunt_level > specs[b].taunt_level;
+                        }
+                        return slots[a].deploy_seq > slots[b].deploy_seq;
+                    });
+                    int32_t mcnt = std::max(1, sp.multi_target_count);
+                    if (static_cast<int32_t>(target_buf.size()) > mcnt) {
+                        target_buf.resize(static_cast<size_t>(mcnt));
+                    }
+                    is_ranged_shot = true;
                 }
             }
 
-            if (tgt_u >= 0) {
-                float tc = static_cast<float>(slots[tgt_u].col);
-                float tr = static_cast<float>(slots[tgt_u].row);
-                ev |= deal_ally_dmg(tgt_u, e.atk, sp.dmg_type, false);
-                if (sp.splash_radius > 0.05f) {
-                    float s2 = sp.splash_radius * sp.splash_radius;
+            if (!target_buf.empty()) {
+                int32_t e_hits = std::max(1, sp.hit_count);
+                if (is_ranged_shot && sp.splash_radius > 0.05f) {
+                    int32_t pri_u = target_buf[0];
+                    float tc = static_cast<float>(slots[pri_u].col);
+                    float tr = static_cast<float>(slots[pri_u].row);
+                    float sp_r = sp.splash_radius + 0.08f;
+                    float s2 = sp_r * sp_r;
                     for (int32_t u = 0; u < num_pool; ++u) {
-                        if (u == tgt_u || slots[u].state != 1) continue;
+                        if (slots[u].state != 1) continue;
                         float dc = static_cast<float>(slots[u].col) - tc;
                         float dr = static_cast<float>(slots[u].row) - tr;
-                        if (dc * dc + dr * dr <= s2) {
-                            ev |= deal_ally_dmg(u, e.atk, sp.dmg_type, false);
+                        if (u == pri_u || dc * dc + dr * dr <= s2) {
+                            for (int32_t eh = 0; eh < e_hits; ++eh) {
+                                ev |= deal_ally_dmg(u, e.atk, sp.dmg_type, false, sp.def_ignore_pct, sp.res_ignore_flat);
+                            }
+                        }
+                    }
+                } else {
+                    for (int32_t tu : target_buf) {
+                        for (int32_t eh = 0; eh < e_hits; ++eh) {
+                            ev |= deal_ally_dmg(tu, e.atk, sp.dmg_type, false, sp.def_ignore_pct, sp.res_ignore_flat);
                         }
                     }
                 }
@@ -1181,6 +1338,13 @@ void rt_reset(SimSession* ss, const CAllySpec* pool_specs, int32_t num_pool) {
     ss->done = false;
     ss->any_reveal_ally = false;
     ss->auto_fire_manual_skills = false;
+    ss->max_t = ss->base_max_t;
+    ss->active_wave_idx = 0;
+    ss->wave_start_t = (ss->use_dynamic_waves && !ss->wave_metas.empty() && ss->wave_metas[0].valid)
+                             ? ss->wave_metas[0].pre_delay
+                             : 0.0f;
+    ss->wave_spawns_done = false;
+    ss->wave_done_at_t = 0.0f;
     ss->was_affordable.assign(static_cast<size_t>(ss->num_pool), 0);
     for (int32_t u = 0; u < ss->num_pool; ++u) {
         ss->was_affordable[u] = (ss->dp + 1e-4f >= ss->specs[u].cost) ? 1 : 0;
@@ -1236,7 +1400,27 @@ SimSession* rt_create(
 
     ss->last_spawn_t = ss->spawns.empty() ? 0.0f : ss->spawns.back().spawn_time;
     float default_max_t = std::min(780.0f, std::max(120.0f, ss->last_spawn_t + 200.0f));
-    ss->max_t = std::max(cfg->max_time, default_max_t);
+    ss->base_max_t = std::max(cfg->max_time, default_max_t);
+    ss->max_t = ss->base_max_t;
+
+    int32_t max_w = 0;
+    for (const auto& sp : ss->spawns) {
+        if (sp.wave_idx > max_w) max_w = sp.wave_idx;
+    }
+    ss->wave_metas.assign(static_cast<size_t>(max_w + 1), WaveMeta{});
+    int32_t distinct_waves = 0;
+    for (const auto& sp : ss->spawns) {
+        if (sp.wave_idx >= 0 && sp.wave_idx <= max_w && !ss->wave_metas[sp.wave_idx].valid) {
+            WaveMeta wm{};
+            wm.pre_delay = sp.wave_pre_delay;
+            wm.post_delay = sp.wave_post_delay;
+            wm.max_wait = sp.wave_max_wait;
+            wm.valid = true;
+            ss->wave_metas[sp.wave_idx] = wm;
+            distinct_waves++;
+        }
+    }
+    ss->use_dynamic_waves = (distinct_waves >= 2);
 
     const size_t gs = static_cast<size_t>(ss->grid_size);
     ss->tile_def_mult.assign(gs, 1.0f);
@@ -1532,6 +1716,11 @@ void rt_snapshot_save(const SimSession* ss, SimSnapshot* snap) {
     snap->t = ss->t;
     snap->done = ss->done;
     snap->any_reveal_ally = ss->any_reveal_ally;
+    snap->active_wave_idx = ss->active_wave_idx;
+    snap->wave_start_t = ss->wave_start_t;
+    snap->wave_spawns_done = ss->wave_spawns_done;
+    snap->wave_done_at_t = ss->wave_done_at_t;
+    snap->max_t = ss->max_t;
 }
 
 int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
@@ -1572,6 +1761,11 @@ int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
     ss->t = snap->t;
     ss->done = snap->done;
     ss->any_reveal_ally = snap->any_reveal_ally;
+    ss->active_wave_idx = snap->active_wave_idx;
+    ss->wave_start_t = snap->wave_start_t;
+    ss->wave_spawns_done = snap->wave_spawns_done;
+    ss->wave_done_at_t = snap->wave_done_at_t;
+    ss->max_t = snap->max_t;
     return 1;
 }
 
@@ -1872,8 +2066,7 @@ void simulate_battle(
     ss->auto_fire_manual_skills = true;
 
     int32_t next_dep = 0;
-    const int32_t max_steps = static_cast<int32_t>(std::ceil(ss->max_t / ss->dt)) + 2;
-    for (int32_t step = 0; step < max_steps && !ss->done; ++step) {
+    for (int32_t step = 0; step < 4000 && !ss->done; ++step) {
         bool deployed_any = false;
         while (next_dep < num_allies) {
             const CAllySpec& a = allies[next_dep];

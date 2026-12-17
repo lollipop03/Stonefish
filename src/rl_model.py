@@ -32,7 +32,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-META_DIM = 30             # 12 static + 12 live C++ meta_dyn + 4 coverage/progress + 2 DP-regen flags
+META_DIM = 32             # 12 static + 12 live C++ meta_dyn + 4 coverage/progress + 2 DP-regen flags + 2 stage (phase, level)
 TILE_DIM = 26             # 13 static + 11 live C++ tile_dyn + 2 early-arrival / early-30s rush urgency
 UNIT_STATIC_DIM = 24
 UNIT_DYN_DIM = 20

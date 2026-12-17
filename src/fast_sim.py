@@ -99,6 +99,15 @@ class CSpawnSpec(ctypes.Structure):
         ("death_spawn_count", ctypes.c_int32),
         ("death_boom_atk_scale", ctypes.c_float),
         ("death_boom_radius", ctypes.c_float),
+        ("wave_idx", ctypes.c_int32),
+        ("rel_spawn_time", ctypes.c_float),
+        ("wave_pre_delay", ctypes.c_float),
+        ("wave_post_delay", ctypes.c_float),
+        ("wave_max_wait", ctypes.c_float),
+        ("multi_target_count", ctypes.c_int32),
+        ("hit_count", ctypes.c_int32),
+        ("def_ignore_pct", ctypes.c_float),
+        ("res_ignore_flat", ctypes.c_float),
     ]
 
 
@@ -151,6 +160,13 @@ class CAllySpec(ctypes.Structure):
         ("base_range_len", ctypes.c_int32),
         ("skill_range_offset", ctypes.c_int32),
         ("skill_range_len", ctypes.c_int32),
+        ("taunt_level", ctypes.c_int32),
+        ("dmg_reduction", ctypes.c_float),
+        ("skill_dmg_reduction", ctypes.c_float),
+        ("dodge_prob", ctypes.c_float),
+        ("innate_stealth", ctypes.c_int32),
+        ("skill_stealth", ctypes.c_int32),
+        ("global_regen_hps", ctypes.c_float),
     ]
 
 
@@ -517,6 +533,13 @@ class PackedAllyTemplate:
     cannot_be_healed: int
     no_redeploy_cost_inc: int
     uses_deploy_limit: int
+    taunt_level: int = 0
+    dmg_reduction: float = 0.0
+    skill_dmg_reduction: float = 0.0
+    dodge_prob: float = 0.0
+    innate_stealth: int = 0
+    skill_stealth: int = 0
+    global_regen_hps: float = 0.0
 
     def to_c_spec(
         self,
@@ -576,6 +599,13 @@ class PackedAllyTemplate:
             base_range_len=int(base_len),
             skill_range_offset=int(skill_off),
             skill_range_len=int(skill_len),
+            taunt_level=int(self.taunt_level),
+            dmg_reduction=float(self.dmg_reduction),
+            skill_dmg_reduction=float(self.skill_dmg_reduction),
+            dodge_prob=float(self.dodge_prob),
+            innate_stealth=int(self.innate_stealth),
+            skill_stealth=int(self.skill_stealth),
+            global_regen_hps=float(self.global_regen_hps),
         )
 
 
@@ -620,8 +650,8 @@ def pack_loadout_template(
     dp_on_kill = 1.0 if sub == "charger" else 0.0
     dp_on_hit = 1.0 if sub == "agent" else 0.0
 
-    base_splash = 1.0 if sub in ("splashcaster", "aoesniper", "fortress", "bombarder") else 0.0
-    skill_splash = max(base_splash, 1.1 if f.get("cap_aoe", 0.0) >= 0.5 and act.max_targets >= 3 else 0.0)
+    base_splash = 1.25 if sub in ("aoesniper", "bombarder") else (1.15 if sub in ("splashcaster", "fortress") else 0.0)
+    skill_splash = base_splash
     base_blk = max(0, int(inact.inactive_block))
     sk_blk = max(0, int(act.active_block))
 
@@ -668,6 +698,55 @@ def pack_loadout_template(
     inact_int = max(0.20, float(inact.inactive_interval or op.base_attack_time or 1.0))
     act_int = max(0.20, float(act.active_interval or inact_int))
 
+    # Enemy-targeting & damage-mitigation fidelity fields (mirroring battle_sim.py)
+    from src.battle_sim import _resolve_phase_talents
+
+    if spec is not None:
+        active_talents = _resolve_phase_talents(op, spec.phase, spec.level, spec.potential_rank)
+    else:
+        active_talents = list(op.talents)
+
+    eff_taunt = int(getattr(op, "taunt_level", 0) or 0)
+    dodge_prob = 0.50 if sub == "stalker" else 0.0
+    if sub == "stalker" and eff_taunt >= 0:
+        eff_taunt = -1
+    dmg_red = 0.0
+    global_regen = 0.0
+    innate_stealth = 0
+    for tal in active_talents:
+        td = tal.description or ""
+        tbb = tal.blackboard or {}
+        if float(tbb.get("damage_resistance", 0.0)) > 0.0 and "살카즈" not in td:
+            if "받는 대미지" in td or "피해" in td or "피격 대미지" in td:
+                dmg_red = max(dmg_red, min(0.75, float(tbb["damage_resistance"])))
+        if ("회피" in td or "저항" in td) and ("물리" in td or "마법" in td) and 0.0 < float(tbb.get("prob", 0.0)) <= 0.75:
+            dodge_prob = max(dodge_prob, float(tbb["prob"]))
+        if float(tbb.get("taunt_level", 0.0)) != 0.0:
+            eff_taunt += int(round(float(tbb["taunt_level"])))
+        if "배치 후" in td and ("위장" in td or "은신" in td) and ("지속" not in td):
+            innate_stealth = 1
+        hp_rec_ratio = 0.0
+        hp_rec_flat = 0.0
+        for bk, bv in tbb.items():
+            bkl = bk.lower()
+            if bkl.endswith("hp_recovery_per_sec_by_max_hp_ratio") and float(bv) > 0.0:
+                hp_rec_ratio = max(hp_rec_ratio, float(bv))
+            elif bkl.endswith("hp_recovery_per_sec") and float(bv) > 0.0:
+                hp_rec_flat = max(hp_rec_flat, float(bv))
+        atk_rec_ratio = float(tbb.get("atk_to_hp_recovery_ratio", 0.0) or 0.0)
+        if ("모든 아군" in td or "전장" in td) and (hp_rec_flat > 0.0 or hp_rec_ratio > 0.0 or atk_rec_ratio > 0.0):
+            global_regen += hp_rec_flat + max_hp * hp_rec_ratio + inact_atk * atk_rec_ratio
+
+    sk_dmg_red = 0.0
+    sk_stealth = 0
+    if sk is not None:
+        sdesc = sk.description or ""
+        sbb = sk.blackboard or {}
+        if float(sbb.get("damage_resistance", 0.0)) > 0.0:
+            sk_dmg_red = min(0.75, float(sbb["damage_resistance"]))
+        if ("은신 효과 획득" in sdesc or "위장 효과 획득" in sdesc) and "무효화" not in sdesc:
+            sk_stealth = 1
+
     return PackedAllyTemplate(
         cost=max(1.0, float(op.cost)),
         rarity=int(op.rarity),
@@ -711,6 +790,13 @@ def pack_loadout_template(
         cannot_be_healed=cannot_be_healed,
         no_redeploy_cost_inc=0,
         uses_deploy_limit=1,  # matches battle_sim.py line 1120 for exact parity
+        taunt_level=eff_taunt,
+        dmg_reduction=dmg_red,
+        skill_dmg_reduction=sk_dmg_red,
+        dodge_prob=dodge_prob,
+        innate_stealth=innate_stealth,
+        skill_stealth=sk_stealth,
+        global_regen_hps=global_regen,
     )
 
 
@@ -836,10 +922,24 @@ class PackedStageSim:
                 CRouteMeta(offset=off, length=len(rt.steps), is_fly=1 if rt.motion_mode == "FLY" else 0)
             )
 
-        sorted_spawns = sorted(self.schedule.spawns, key=lambda s: s.spawn_time)
+        wave_specs = getattr(self.schedule, "waves", ()) or ()
+        wave_spec_by_idx = {int(ws.wave_idx): ws for ws in wave_specs}
+        use_dyn_waves = len(wave_specs) >= 2
+        if use_dyn_waves:
+            sorted_spawns = sorted(
+                self.schedule.spawns,
+                key=lambda s: (int(getattr(s, "wave_idx", 0)), float(getattr(s, "rel_spawn_time", 0.0)), float(s.spawn_time)),
+            )
+        else:
+            sorted_spawns = sorted(self.schedule.spawns, key=lambda s: s.spawn_time)
         spawn_list: list[CSpawnSpec] = []
         for sp in sorted_spawns:
             en = sp.enemy
+            w_idx = int(getattr(sp, "wave_idx", 0))
+            ws = wave_spec_by_idx.get(w_idx)
+            w_pre = float(ws.pre_delay) if ws is not None else 0.0
+            w_post = float(ws.post_delay) if ws is not None else 0.0
+            w_wait = float(ws.max_wait_sec) if ws is not None else -1.0
             dmg_t = 2 if en.deals_true_damage else (1 if en.deals_arts else 0)
             is_air = 1 if (
                 en.motion == "FLY"
@@ -876,6 +976,15 @@ class PackedStageSim:
                     death_spawn_count=max(0, int(getattr(en, "death_spawn_count", 0) or 0)),
                     death_boom_atk_scale=max(0.0, boom_sc),
                     death_boom_radius=float(getattr(en, "death_boom_radius", 0.0) or 0.0),
+                    wave_idx=w_idx,
+                    rel_spawn_time=float(getattr(sp, "rel_spawn_time", sp.spawn_time)),
+                    wave_pre_delay=w_pre,
+                    wave_post_delay=w_post,
+                    wave_max_wait=w_wait,
+                    multi_target_count=max(1, int(getattr(en, "multi_target_count", 1) or 1)),
+                    hit_count=max(1, int(getattr(en, "hit_count", 1) or 1)),
+                    def_ignore_pct=float(getattr(en, "def_ignore_pct", 0.0) or 0.0),
+                    res_ignore_flat=float(getattr(en, "res_ignore_flat", 0.0) or 0.0),
                 )
             )
 
