@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "GT-2",
+  "danger_level": {
+    "phase": 0,
+    "level": 30
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "5ea0f04",
+  "policy_checkpoint": "checkpoints/v4_p1_4star_s1.best.pt",
+  "squad_arm": "squad_xfmr_greedy",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_260_durnar",
+    "char_150_snakek",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_4051_akkord",
+    "char_190_clour",
+    "char_4100_caper",
+    "char_181_flower"
+  ],
+  "clicks_before": 16,
+  "clicks_after": 6,
+  "clicks_breakdown": {
+    "initial_deploys": 5,
+    "redeploys": 0,
+    "skills": 1,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 10,
+    "max_life_points": 10,
+    "enemies_killed": 50,
+    "total_enemies": 50,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 160.5
+  },
+  "timeline": [
+    {
+      "time_sec": 11.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S2/MANU)",
+      "row": 5,
+      "col": 4,
+      "direction": 3
+    },
+    {
+      "time_sec": 14.75,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": 3,
+      "col": 5,
+      "direction": 0
+    },
+    {
+      "time_sec": 24.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 3,
+      "col": 8,
+      "direction": 3
+    },
+    {
+      "time_sec": 26.75,
+      "kind": "SKILL",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 54.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 6,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 5,
+      "col": 7,
+      "direction": 0
+    },
+    {
+      "time_sec": 65.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": 3,
+      "col": 6,
+      "direction": 2
+    }
+  ],
+  "cert_sha256": "b48938e8edd6c83f03949407623921dab396cb830fe3afbc64702d680fe13625"
+}

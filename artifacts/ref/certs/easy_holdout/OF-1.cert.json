@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "OF-1",
+  "danger_level": {
+    "phase": 0,
+    "level": 15
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "5ea0f04",
+  "policy_checkpoint": "checkpoints/v4_p1_4star_s1.best.pt",
+  "squad_arm": "p1_arts_heavy",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_328_cammou",
+    "char_4051_akkord",
+    "char_4100_caper"
+  ],
+  "clicks_before": 18,
+  "clicks_after": 3,
+  "clicks_breakdown": {
+    "initial_deploys": 3,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 10,
+    "max_life_points": 10,
+    "enemies_killed": 43,
+    "total_enemies": 43,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 194.2
+  },
+  "timeline": [
+    {
+      "time_sec": 16.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 2,
+      "col": 6,
+      "direction": 0
+    },
+    {
+      "time_sec": 41.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_181_flower",
+      "label": "Perfumer (4★ S2/MANU)",
+      "row": 4,
+      "col": 9,
+      "direction": 3
+    },
+    {
+      "time_sec": 102.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_4063_quartz",
+      "label": "Quartz (4★ S2/MANU)",
+      "row": 5,
+      "col": 9,
+      "direction": 2
+    }
+  ],
+  "cert_sha256": "4bde454c15f4ee88723bb254fa56e7a60cb5b537d627c10ee654250cd40d692e"
+}
