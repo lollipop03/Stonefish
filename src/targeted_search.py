@@ -527,7 +527,7 @@ def search_stage_targeted(
     *,
     budget: int = 48,
     base_temp: float = 0.85,
-    frontier_size: int = 3,
+    frontier_size: int = 4,
     collect_outcomes: list[EpisodeOutcome] | None = None,
     stop_on_star3: bool = True,
     star3_target: int = 1,
@@ -587,7 +587,7 @@ def search_stage_targeted(
     if _register(acts0, out0, diag0) or used >= max_b:
         return confirmed_py_3star or best_out  # type: ignore[return-value]
 
-    open_target = min(max_b, min(8, max(3, max_b // 6)))
+    open_target = min(max_b, max(6, min(14, int(round(max_b * 0.35)))))
 
     # A1: If greedy leaked early (t <= 40s), force targeted counter openings right at t=0!
     if diag0.kind == 1 and 0.0 <= diag0.fail_time <= 42.0 and used < open_target:
