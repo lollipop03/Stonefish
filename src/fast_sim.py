@@ -222,6 +222,39 @@ class CStepDelta(ctypes.Structure):
     ]
 
 
+class CFailDiag(ctypes.Structure):
+    _fields_ = [
+        ("kind", ctypes.c_int32),
+        ("route_idx", ctypes.c_int32),
+        ("ally_u", ctypes.c_int32),
+        ("row", ctypes.c_int32),
+        ("col", ctypes.c_int32),
+        ("enemy_fly", ctypes.c_int32),
+        ("enemy_stealth", ctypes.c_int32),
+        ("fail_time", ctypes.c_float),
+        ("enemy_def", ctypes.c_float),
+        ("enemy_res", ctypes.c_float),
+        ("enemy_hp_rem", ctypes.c_float),
+        ("enemy_max_hp", ctypes.c_float),
+    ]
+
+
+@dataclass(frozen=True)
+class FailDiag:
+    kind: int = 0              # 0=none, 1=first leak, 2=first ally death
+    route_idx: int = -1        # packed C++ route index (map via packed_sim.packed_route_keys)
+    ally_u: int = -1
+    row: int = -1
+    col: int = -1
+    enemy_fly: bool = False
+    enemy_stealth: bool = False
+    fail_time: float = -1.0
+    enemy_def: float = 0.0
+    enemy_res: float = 0.0
+    enemy_hp_rem: float = 0.0
+    enemy_max_hp: float = 0.0
+
+
 @dataclass(frozen=True)
 class FastSimOutcome:
     cleared: bool
@@ -411,6 +444,9 @@ def load_fast_sim_lib(auto_build: bool = False) -> ctypes.CDLL | None:
 
     lib.rt_get_result.argtypes = [c_vp, ctypes.POINTER(CSimResult)]
     lib.rt_get_result.restype = None
+
+    lib.rt_get_fail_diag.argtypes = [c_vp, ctypes.POINTER(CFailDiag)]
+    lib.rt_get_fail_diag.restype = None
 
     lib.rt_snapshot_create.argtypes = []
     lib.rt_snapshot_create.restype = c_vp
@@ -905,7 +941,8 @@ class PackedStageSim:
         route_steps_list: list[CRouteStep] = []
         route_meta_list: list[CRouteMeta] = []
         ridx_map: dict[int, int] = {}
-        for orig_idx in sorted(self.schedule.routes.keys()):
+        self.packed_route_keys: tuple[int, ...] = tuple(sorted(self.schedule.routes.keys()))
+        for orig_idx in self.packed_route_keys:
             rt = self.schedule.routes[orig_idx]
             ridx_map[orig_idx] = len(route_meta_list)
             off = len(route_steps_list)
@@ -1147,6 +1184,7 @@ class InteractiveSimSession:
         )
         self._delta = CStepDelta()
         self._res = CSimResult()
+        self._fail_diag = CFailDiag()
         self.num_pool = 0
         self._obs_num_pool = 0
         self._scratch_ud: np.ndarray | None = None
@@ -1322,6 +1360,25 @@ class InteractiveSimSession:
         assert self._ptr is not None
         self._lib.rt_get_result(self._ptr, ctypes.byref(self._res))
         return _result_to_outcome(self._res)
+
+    def get_fail_diag(self) -> FailDiag:
+        assert self._ptr is not None
+        self._lib.rt_get_fail_diag(self._ptr, ctypes.byref(self._fail_diag))
+        fd = self._fail_diag
+        return FailDiag(
+            kind=int(fd.kind),
+            route_idx=int(fd.route_idx),
+            ally_u=int(fd.ally_u),
+            row=int(fd.row),
+            col=int(fd.col),
+            enemy_fly=bool(fd.enemy_fly),
+            enemy_stealth=bool(fd.enemy_stealth),
+            fail_time=float(fd.fail_time),
+            enemy_def=float(fd.enemy_def),
+            enemy_res=float(fd.enemy_res),
+            enemy_hp_rem=float(fd.enemy_hp_rem),
+            enemy_max_hp=float(fd.enemy_max_hp),
+        )
 
     def create_snapshot(self) -> "SimSnapshotHandle":
         return SimSnapshotHandle(self._lib)

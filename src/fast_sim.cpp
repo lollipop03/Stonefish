@@ -176,6 +176,21 @@ struct CStepDelta {
     float cur_dp;
 };
 
+struct CFailDiag {
+    int32_t kind = 0;            // 0 = none, 1 = first leak, 2 = first ally death
+    int32_t route_idx = -1;      // packed route index (for leak) or -1
+    int32_t ally_u = -1;         // dying ally pool slot u (for ally death) or -1
+    int32_t row = -1;            // leaking enemy row or dying ally row
+    int32_t col = -1;            // leaking enemy col or dying ally col
+    int32_t enemy_fly = 0;       // 1 if leaking enemy is aerial
+    int32_t enemy_stealth = 0;   // 1 if leaking enemy is stealth
+    float fail_time = -1.0f;     // simulation time t of first failure
+    float enemy_def = 0.0f;
+    float enemy_res = 0.0f;
+    float enemy_hp_rem = 0.0f;
+    float enemy_max_hp = 0.0f;
+};
+
 static inline float calc_hit_damage(float atk_per_hit, int32_t hits, int32_t dmg_type, float target_def, float target_res) {
     if (atk_per_hit <= 0.0f || hits <= 0) return 0.0f;
     float one = 0.0f;
@@ -301,6 +316,7 @@ struct SimSnapshot {
     bool wave_spawns_done = false;
     float wave_done_at_t = 0.0f;
     float max_t = 90.0f;
+    CFailDiag first_fail{};
 };
 
 struct WaveMeta {
@@ -385,6 +401,7 @@ struct SimSession {
     float wave_start_t = 0.0f;
     bool wave_spawns_done = false;
     float wave_done_at_t = 0.0f;
+    CFailDiag first_fail{};
     std::vector<uint8_t> was_affordable;
 
     // Reusable zero-malloc scratch buffers for rt_fill_obs
@@ -673,9 +690,27 @@ struct SimSession {
             s.sp = std::min(as.sp_cost, s.sp + 1.0f);
         }
         if (s.hp <= 0.0f) {
+            int32_t d_row = s.row;
+            int32_t d_col = s.col;
             bool dummy = false;
             remove_slot_from_field(u, false, dummy);
-            if (!is_helper) ev |= EV_ALLY_DEATH;
+            if (!is_helper) {
+                if (first_fail.kind == 0) {
+                    first_fail.kind = 2;
+                    first_fail.route_idx = -1;
+                    first_fail.ally_u = u;
+                    first_fail.row = d_row;
+                    first_fail.col = d_col;
+                    first_fail.enemy_fly = 0;
+                    first_fail.enemy_stealth = 0;
+                    first_fail.fail_time = t;
+                    first_fail.enemy_def = 0.0f;
+                    first_fail.enemy_res = 0.0f;
+                    first_fail.enemy_hp_rem = 0.0f;
+                    first_fail.enemy_max_hp = 0.0f;
+                }
+                ev |= EV_ALLY_DEATH;
+            }
         } else if (!is_helper && ratio < 0.38f && !s.low_hp_notified) {
             s.low_hp_notified = true;
             ev |= EV_LOW_HP;
@@ -894,6 +929,20 @@ struct SimSession {
                         e.alive = false;
                         e.leaked = true;
                         leaked++;
+                        if (first_fail.kind == 0) {
+                            first_fail.kind = 1;
+                            first_fail.route_idx = e.route_idx;
+                            first_fail.ally_u = -1;
+                            first_fail.row = std::clamp(static_cast<int32_t>(std::lround(e.row)), 0, rows - 1);
+                            first_fail.col = std::clamp(static_cast<int32_t>(std::lround(e.col)), 0, cols - 1);
+                            first_fail.enemy_fly = (sp.is_aerial != 0 || rm.is_fly != 0) ? 1 : 0;
+                            first_fail.enemy_stealth = e.stealth ? 1 : 0;
+                            first_fail.fail_time = t;
+                            first_fail.enemy_def = sp.defense;
+                            first_fail.enemy_res = sp.res;
+                            first_fail.enemy_hp_rem = std::max(0.0f, e.hp);
+                            first_fail.enemy_max_hp = std::max(1.0f, e.max_hp);
+                        }
                         lp -= std::max(1, sp.lp_reduce);
                         ev |= EV_LEAK;
                         continue;
@@ -1345,6 +1394,7 @@ void rt_reset(SimSession* ss, const CAllySpec* pool_specs, int32_t num_pool) {
                              : 0.0f;
     ss->wave_spawns_done = false;
     ss->wave_done_at_t = 0.0f;
+    ss->first_fail = CFailDiag{};
     ss->was_affordable.assign(static_cast<size_t>(ss->num_pool), 0);
     for (int32_t u = 0; u < ss->num_pool; ++u) {
         ss->was_affordable[u] = (ss->dp + 1e-4f >= ss->specs[u].cost) ? 1 : 0;
@@ -1670,6 +1720,15 @@ void rt_get_result(const SimSession* ss, CSimResult* out) {
     ss->fill_result(out);
 }
 
+void rt_get_fail_diag(const SimSession* ss, CFailDiag* out) {
+    if (!out) return;
+    if (!ss) {
+        *out = CFailDiag{};
+        return;
+    }
+    *out = ss->first_fail;
+}
+
 // Fast mutable-only battle snapshots (< 2 us reuse, zero stage-data copy) for rollback/beam search.
 SimSnapshot* rt_snapshot_create() {
     return new SimSnapshot();
@@ -1721,6 +1780,7 @@ void rt_snapshot_save(const SimSession* ss, SimSnapshot* snap) {
     snap->wave_spawns_done = ss->wave_spawns_done;
     snap->wave_done_at_t = ss->wave_done_at_t;
     snap->max_t = ss->max_t;
+    snap->first_fail = ss->first_fail;
 }
 
 int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
@@ -1766,6 +1826,7 @@ int32_t rt_snapshot_restore(SimSession* ss, const SimSnapshot* snap) {
     ss->wave_spawns_done = snap->wave_spawns_done;
     ss->wave_done_at_t = snap->wave_done_at_t;
     ss->max_t = snap->max_t;
+    ss->first_fail = snap->first_fail;
     return 1;
 }
 

@@ -1963,6 +1963,14 @@ class TacticalDeploymentEnv:
         self._sessions.clear()
         self._sess = None
 
+    def get_fail_diag(self) -> Any:
+        """Return C++ first-failure diagnostic (`FailDiag`: first leak or first ally death)."""
+        from src.fast_sim import FailDiag
+
+        if self._sess is None:
+            return FailDiag()
+        return self._sess.get_fail_diag()
+
     @property
     def current_stage(self) -> PreparedStage:
         return self._cur

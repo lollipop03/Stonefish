@@ -1462,7 +1462,7 @@ def evaluate_policy(
     batch_size: int = 12,
     search_k: int = 1,
     search_temp: float = 0.85,
-    search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid" | "puct"
+    search_mode: str = "sample",  # "sample" | "portfolio" | "repair" | "beam" | "hybrid" | "puct" | "targeted"
     search_seed: int = 0,
     stop_on_star3: bool = False,
     verify_top_m: int = 1,
@@ -1496,8 +1496,10 @@ def evaluate_policy(
 
     k_runs = max(1, int(search_k))
     mode = str(search_mode).lower().strip()
-    if mode not in ("sample", "portfolio", "repair", "beam", "hybrid", "puct"):
-        raise ValueError(f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid|puct.")
+    if mode not in ("sample", "portfolio", "repair", "beam", "hybrid", "puct", "targeted"):
+        raise ValueError(
+            f"Unknown search_mode '{search_mode}'. Use sample|portfolio|repair|beam|hybrid|puct|targeted."
+        )
     do_py_verify = verify_backend is not None and verify_backend != env.backend
     top_m = max(1, int(verify_top_m))
     rerank = do_py_verify and top_m > 1
@@ -1521,6 +1523,61 @@ def evaluate_policy(
                     bo = search_stage_beam(model, w_env, si, pool, width=width, branches_per_beam=2, temp=search_temp)
                     if do_py_verify:
                         bo = _replay_outcome_in_python(env, si, pool, bo)
+                    best_outs.append(bo)
+                return _summarize(label, best_outs)
+            finally:
+                w_env.close()
+
+        if mode == "targeted":
+            from src.targeted_search import search_stage_targeted
+
+            w_env = env.clone_shared()
+            try:
+                best_outs = []
+                for si, pool in tasks:
+                    cands_t: list[EpisodeOutcome] = []
+                    seen_s: set[tuple] = set()
+                    py_u = 0
+                    cur_py: EpisodeOutcome | None = None
+
+                    def _py_verify_inline(cand: EpisodeOutcome) -> EpisodeOutcome:
+                        nonlocal py_u, cur_py
+                        if py_u >= top_m:
+                            return cur_py if cur_py is not None else cand
+                        po, n_used = _rerank_candidates_in_python(
+                            env, si, pool, [cand], top_m=1,
+                            already_checked=seen_s, best_py=cur_py,
+                            candidate_scorer=candidate_scorer,
+                        )
+                        py_u += n_used
+                        cur_py = po
+                        return po
+
+                    bo = search_stage_targeted(
+                        model,
+                        w_env,
+                        si,
+                        pool,
+                        budget=k_runs,
+                        base_temp=search_temp,
+                        collect_outcomes=cands_t if do_py_verify else None,
+                        stop_on_star3=True,
+                        star3_target=top_m if rerank else 1,
+                        python_verify_fn=_py_verify_inline if do_py_verify else None,
+                    )
+                    if do_py_verify:
+                        if cur_py is not None and cur_py.stars == 3:
+                            bo = cur_py
+                        elif py_u < top_m and cands_t:
+                            bo, _ = _rerank_candidates_in_python(
+                                env, si, pool, cands_t, top_m=max(1, top_m - py_u),
+                                already_checked=seen_s, best_py=cur_py,
+                                candidate_scorer=candidate_scorer,
+                            )
+                        elif cur_py is not None:
+                            bo = cur_py
+                        else:
+                            bo = _replay_outcome_in_python(env, si, pool, bo)
                     best_outs.append(bo)
                 return _summarize(label, best_outs)
             finally:

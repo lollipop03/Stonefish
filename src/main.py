@@ -832,7 +832,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--complexity-weight", type=float, default=1.0)
     p_ev.add_argument("--search-k", type=int, default=1)
     p_ev.add_argument("--search-temp", type=float, default=0.85)
-    p_ev.add_argument("--search-mode", choices=("sample", "portfolio", "repair", "beam", "hybrid", "puct"), default="sample")
+    p_ev.add_argument(
+        "--search-mode",
+        choices=("sample", "portfolio", "repair", "beam", "hybrid", "puct", "targeted"),
+        default="sample",
+    )
     p_ev.add_argument("--dt", type=float, default=0.25)
     p_ev.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto")
     p_ev.add_argument("--threads", type=int, default=1)
