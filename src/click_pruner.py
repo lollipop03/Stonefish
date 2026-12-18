@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from src.battle_sim import BattleSimResult, simulate_stage_battle
+from src.level_policy import effective_skill_level
 from src.rl_env import PreparedStage, TimelineEvent
 from src.roster import UserRoster
 
@@ -313,7 +314,12 @@ def write_verified_certificate(
         "schema_version": 1,
         "sim_backend": "python:battle_sim",
         "dt": float(dt),
-        "spec": {"max_rarity": 4, "skill_level": 7, "equip_level": 0, "favor_percent": 100},
+        "spec": {
+            "max_rarity": 4,
+            "skill_level": int(effective_skill_level(int(danger_level[0]))) if danger_level is not None else 7,
+            "equip_level": 0,
+            "favor_percent": 100,
+        },
         "stage_code": str(stage_code),
         "danger_level": {"phase": int(danger_level[0]), "level": int(danger_level[1])}
         if danger_level is not None

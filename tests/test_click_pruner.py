@@ -96,3 +96,23 @@ def test_click_pruner_and_certificate_on_0_5(tmp_path: Path) -> None:
     assert len(loaded["cert_sha256"]) == 64
     assert loaded["outcome"]["stars"] == 3
     assert loaded["clicks_after"] == cert["clicks_after"]
+    assert loaded["spec"]["skill_level"] == 7
+
+    # E2 stage metadata must record M3 (skill_level=10) per SPEC.md
+    e2_cert_path = tmp_path / "R8-4.cert.json"
+    e2_cert = write_verified_certificate(
+        e2_cert_path,
+        stage_code="R8-4",
+        danger_level=(2, 15),
+        provenance="direct",
+        policy_checkpoint="checkpoints/v4_p1_4star_s1.best.pt",
+        squad_arm="squad_xfmr_greedy",
+        squad_char_ids=[cat4.char_ids[ci] for ci in pool_idx],
+        timeline=pruned.timeline,
+        py_res=pruned.outcome_py,
+        clicks_before=pruned.clicks_before,
+        clicks_after=pruned.clicks_after,
+        clicks_breakdown=pruned.breakdown_after,
+    )
+    assert e2_cert["spec"]["skill_level"] == 10
+    assert json.loads(e2_cert_path.read_text(encoding="utf-8"))["spec"]["skill_level"] == 10
