@@ -345,6 +345,41 @@ class SquadSelectorTransformer(nn.Module):
             return (total_nll * w).sum() / w.sum().clamp_min(1e-6)
         return total_nll.mean()
 
+    def sequence_log_prob_and_entropy(
+        self,
+        stage_feat: torch.Tensor,      # (B, 19)
+        enemy_feats: torch.Tensor,     # (B, E, 14)
+        enemy_valid: torch.Tensor,     # (B, E)
+        unit_feats: torch.Tensor,      # (B, N, 26)
+        char_id_codes: torch.Tensor,   # (N,) int64
+        chosen_seqs: torch.Tensor,     # (B, K) int64
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute exact differentiable sequence log-prob and mean step entropy for REINFORCE."""
+        B, N, _ = unit_feats.shape
+        K = int(chosen_seqs.shape[1])
+        s_summary, cand_emb = self.encode_stage_and_candidates(stage_feat, enemy_feats, enemy_valid, unit_feats)
+        avail = torch.ones((B, N), dtype=torch.bool, device=unit_feats.device)
+        chosen_sum = torch.zeros_like(s_summary)
+        total_lp = torch.zeros((B,), dtype=torch.float32, device=unit_feats.device)
+        total_ent = torch.zeros((B,), dtype=torch.float32, device=unit_feats.device)
+        b_idx = torch.arange(B, device=unit_feats.device)
+
+        for t in range(K):
+            logits = self.step_logits(t, s_summary, chosen_sum, float(t), cand_emb, avail)
+            log_probs_t = F.log_softmax(logits, dim=-1)
+            safe_lp = log_probs_t.masked_fill(~avail, 0.0)
+            probs_t = torch.exp(safe_lp) * avail.to(logits.dtype)
+            step_ent = -(probs_t * safe_lp).sum(dim=-1)
+
+            pick = chosen_seqs[:, t]
+            total_lp = total_lp + log_probs_t[b_idx, pick]
+            total_ent = total_ent + step_ent
+            chosen_sum = chosen_sum + cand_emb[b_idx, pick]
+            pick_cids = char_id_codes[pick].unsqueeze(1)
+            avail = avail & (char_id_codes.unsqueeze(0) != pick_cids)
+
+        return total_lp, total_ent / float(max(1, K))
+
     @torch.inference_mode()
     def select_squad(
         self,
@@ -760,6 +795,263 @@ def train_squad_selector(
     )
     print(f"Saved SquadSelectorTransformer -> {out_path} ({out_path.stat().st_size/1024:.1f} KB)", flush=True)
     return model
+
+
+def train_squad_selector_rl(
+    *,
+    init_squad_ckpt: Path = Path("checkpoints/v4_squad_xfmr.best.pt"),
+    policy_ckpt: Path = Path("checkpoints/v4_p1_4star_s1.best.pt"),
+    out_path: Path = Path("checkpoints/v5_squad_xfmr_rl.best.pt"),
+    train_specs: Sequence[str] = ("real:lowstar-train", "real:easy-ch56"),
+    hard_train_cap: int = 16,
+    rl_rounds: int = 3,
+    samples_per_stage: int = 4,
+    pg_epochs: int = 4,
+    lr: float = 6.0e-4,
+    ent_coef: float = 0.015,
+    anchor_coef: float = 0.30,
+    batch_size: int = 16,
+    seed: int = 44,
+) -> tuple[SquadSelectorTransformer, dict[str, Any]]:
+    """Train `SquadSelectorTransformer` directly with baseline-normalized policy-gradient RL."""
+    torch.set_num_threads(1)
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+
+    repo = StageRepository()
+    core_codes = [c for c in expand_stage_specs(train_specs, repo=repo) if c not in FROZEN_HOLDOUT_CODES]
+    hard_extra: list[str] = []
+    if int(hard_train_cap) > 0:
+        hard_extra = [
+            c for c in expand_stage_specs(["real:hard-train"], repo=repo) if c not in FROZEN_HOLDOUT_CODES
+        ][: int(hard_train_cap)]
+    all_codes = list(dict.fromkeys(core_codes + hard_extra))
+    validate_no_frozen_holdout_codes(all_codes)
+
+    cat4 = UnitCatalog.from_artifacts(min_rarity=1, max_rarity=4, auto_only=False)
+    recs = {c: v for c, v in stage_recommendations().items() if v is not None}
+    cid_codes = catalog_char_id_codes(cat4)
+
+    model, _ = SquadSelectorTransformer.load_checkpoint(init_squad_ckpt)
+    tac_model, _ = TacticalTransformer.load_checkpoint(policy_ckpt)
+    tac_model.eval()
+
+    tr_stages, _ = load_prepared_stages(all_codes, catalog=cat4, dt=0.25, max_tiles=40, warm_ranges=False)
+    env = TacticalDeploymentEnv(
+        tr_stages,
+        cat4,
+        pool_size=12,
+        backend="cpp",
+        max_tiles=40,
+        max_steps=36,
+        guard_premature_hold=True,
+        use_p1_squad=False,
+        stage_levels=recs,
+    )
+
+    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    best_metric = (-1, -1, -1e9)
+    round_logs: list[dict[str, Any]] = []
+
+    def _reward_fn(o: Any) -> float:
+        clk = float(o.total_deploys + o.manual_skill_casts + o.retreat_count)
+        kr = float(o.enemies_killed / max(1, o.total_enemies))
+        return (
+            4.0 * float(o.stars == 3)
+            + 1.5 * float(o.stars == 2)
+            + 0.6 * float(o.cleared)
+            + 0.5 * kr
+            - 0.04 * clk * float(o.stars == 3)
+            - 0.15 * float(o.leaked_count + o.ally_deaths)
+        )
+
+    try:
+        scaled_cache: dict[tuple[int, int], UnitCatalog] = {}
+        feat_cache: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+        def _cat_for(code: str) -> tuple[UnitCatalog, tuple[int, int] | None]:
+            dl = recs.get(code)
+            if dl is None:
+                return cat4, None
+            if dl not in scaled_cache:
+                scaled_cache[dl] = catalog_with_levels(cat4, dl[0], dl[1])
+            return scaled_cache[dl], dl
+
+        for si, ps in enumerate(tr_stages):
+            sc_cat, dl = _cat_for(ps.stage.code)
+            sf, ef, ev = extract_stage_squad_features(ps.stage, dl)
+            uf = extract_catalog_unit_features(sc_cat)
+            feat_cache[si] = (sf, ef, ev, uf)
+
+        elite_by_si: dict[int, tuple[float, list[int]]] = {}
+        # Initialize elites with deterministic p1_auto seeds
+        seed_tasks = [
+            (si, cat4.select_p1_squad(ps.stage, pool_size=12, archetype="auto"))
+            for si, ps in enumerate(tr_stages)
+        ]
+        seed_outs = _run_batched_eval_tasks(
+            tac_model, env, seed_tasks, deterministic=True, temperature=1.0, verify_backend=None, batch_size=12
+        )
+        for (si, pool), oc in zip(seed_tasks, seed_outs):
+            elite_by_si[si] = (_reward_fn(oc), list(pool))
+
+        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=5e-4)
+
+        for r_idx in range(1, max(1, int(rl_rounds)) + 1):
+            model.eval()
+            batch_tasks: list[tuple[int, list[int]]] = []
+            task_is_greedy: list[bool] = []
+            for si, ps in enumerate(tr_stages):
+                sc_cat, dl = _cat_for(ps.stage.code)
+                g_pool = model.select_squad(ps.stage, sc_cat, danger_level=dl, pool_size=12, deterministic=True)
+                cands: list[tuple[list[int], bool]] = [(g_pool, True)]
+                seen = {tuple(sorted(g_pool))}
+                for _ in range(samples_per_stage * 2):
+                    if len(cands) >= 1 + samples_per_stage:
+                        break
+                    s_pool = model.select_squad(
+                        ps.stage, sc_cat, danger_level=dl, pool_size=12, deterministic=False, temperature=0.85, rng=rng
+                    )
+                    sg = tuple(sorted(s_pool))
+                    if sg not in seen:
+                        seen.add(sg)
+                        cands.append((s_pool, False))
+                for p, is_g in cands:
+                    batch_tasks.append((si, p))
+                    task_is_greedy.append(is_g)
+
+            outs = _run_batched_eval_tasks(
+                tac_model, env, batch_tasks, deterministic=True, temperature=1.0, verify_backend=None, batch_size=12
+            )
+
+            by_si_rollouts: dict[int, list[tuple[list[int], float]]] = {si: [] for si in range(len(tr_stages))}
+            greedy_s3 = 0
+            greedy_clr = 0
+            greedy_rews: list[float] = []
+            for (si, pool), is_g, oc in zip(batch_tasks, task_is_greedy, outs):
+                rew = _reward_fn(oc)
+                by_si_rollouts[si].append((pool, rew))
+                if rew > elite_by_si[si][0]:
+                    elite_by_si[si] = (rew, list(pool))
+                if is_g:
+                    greedy_s3 += int(oc.stars == 3)
+                    greedy_clr += int(oc.cleared)
+                    greedy_rews.append(rew)
+
+            mean_g_rew = float(np.mean(greedy_rews)) if greedy_rews else 0.0
+            cur_metric = (greedy_s3, greedy_clr, round(mean_g_rew, 4))
+            if cur_metric >= best_metric:
+                best_metric = cur_metric
+                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+            pg_records: list[tuple[int, list[int], float]] = []
+            for si, items in by_si_rollouts.items():
+                if not items:
+                    continue
+                rews = np.array([rw for _, rw in items], dtype=np.float32)
+                mu = float(rews.mean())
+                sig = max(0.25, float(rews.std()))
+                for pool, rw in items:
+                    if len(pool) == 12:
+                        adv = float(np.clip((rw - mu) / sig, -3.0, 3.0))
+                        pg_records.append((si, pool, adv))
+
+            elite_records = [
+                (si, pool) for si, (erw, pool) in elite_by_si.items() if len(pool) == 12 and erw > 0.5
+            ]
+
+            model.train()
+            last_loss = 0.0
+            last_ent = 0.0
+            for _ in range(max(1, int(pg_epochs))):
+                perm = rng.permutation(len(pg_records))
+                for s in range(0, len(perm), batch_size):
+                    idx = perm[s : s + batch_size]
+                    sf = torch.stack([feat_cache[pg_records[i][0]][0] for i in idx])
+                    ef = torch.stack([feat_cache[pg_records[i][0]][1] for i in idx])
+                    ev = torch.stack([feat_cache[pg_records[i][0]][2] for i in idx])
+                    uf = torch.stack([feat_cache[pg_records[i][0]][3] for i in idx])
+                    tg = torch.tensor([pg_records[i][1] for i in idx], dtype=torch.long)
+                    adv_t = torch.tensor([pg_records[i][2] for i in idx], dtype=torch.float32)
+
+                    seq_lp, seq_ent = model.sequence_log_prob_and_entropy(sf, ef, ev, uf, cid_codes, tg)
+                    pg_loss = -(adv_t * seq_lp).mean() - float(ent_coef) * seq_ent.mean()
+
+                    if elite_records and float(anchor_coef) > 0.0:
+                        e_idx = rng.choice(len(elite_records), size=min(len(elite_records), batch_size), replace=False)
+                        esf = torch.stack([feat_cache[elite_records[i][0]][0] for i in e_idx])
+                        eef = torch.stack([feat_cache[elite_records[i][0]][1] for i in e_idx])
+                        eev = torch.stack([feat_cache[elite_records[i][0]][2] for i in e_idx])
+                        euf = torch.stack([feat_cache[elite_records[i][0]][3] for i in e_idx])
+                        etg = torch.tensor([elite_records[i][1] for i in e_idx], dtype=torch.long)
+                        anc_loss = model.set_log_likelihood_loss(esf, eef, eev, euf, cid_codes, etg)
+                        loss = pg_loss + float(anchor_coef) * anc_loss
+                    else:
+                        loss = pg_loss
+
+                    opt.zero_grad(set_to_none=True)
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    opt.step()
+                    last_loss = float(loss.item())
+                    last_ent = float(seq_ent.mean().item())
+
+            rec = {
+                "round": r_idx,
+                "n_stages": len(tr_stages),
+                "greedy_3star": greedy_s3,
+                "greedy_clear": greedy_clr,
+                "mean_greedy_reward": round(mean_g_rew, 3),
+                "loss": round(last_loss, 4),
+                "entropy": round(last_ent, 3),
+            }
+            round_logs.append(rec)
+            print(
+                f"[Squad RL R{r_idx}/{rl_rounds}] greedy 3★={greedy_s3}/{len(tr_stages)} "
+                f"clr={greedy_clr}/{len(tr_stages)} rew={mean_g_rew:.3f} ent={last_ent:.3f} loss={last_loss:.4f}",
+                flush=True,
+            )
+
+        # Final greedy evaluation after last PG update
+        model.eval()
+        fin_tasks = [
+            (
+                si,
+                model.select_squad(ps.stage, _cat_for(ps.stage.code)[0], danger_level=_cat_for(ps.stage.code)[1], pool_size=12, deterministic=True),
+            )
+            for si, ps in enumerate(tr_stages)
+        ]
+        fin_outs = _run_batched_eval_tasks(
+            tac_model, env, fin_tasks, deterministic=True, temperature=1.0, verify_backend=None, batch_size=12
+        )
+        fin_s3 = sum(1 for o in fin_outs if o.stars == 3)
+        fin_clr = sum(1 for o in fin_outs if o.cleared)
+        fin_rew = float(np.mean([_reward_fn(o) for o in fin_outs])) if fin_outs else 0.0
+        if (fin_s3, fin_clr, round(fin_rew, 4)) >= best_metric:
+            best_metric = (fin_s3, fin_clr, round(fin_rew, 4))
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        print(
+            f"[Squad RL Final] greedy 3★={fin_s3}/{len(tr_stages)} clr={fin_clr}/{len(tr_stages)} "
+            f"rew={fin_rew:.3f} (best={best_metric})",
+            flush=True,
+        )
+    finally:
+        env.close()
+
+    model.load_state_dict(best_state)
+    model.eval()
+    info = {
+        "train_specs": list(train_specs),
+        "hard_train_cap": int(hard_train_cap),
+        "init_squad_ckpt": str(init_squad_ckpt),
+        "policy_ckpt": str(policy_ckpt),
+        "best_metric": list(best_metric),
+        "rounds": round_logs,
+        "seed": int(seed),
+    }
+    model.save_checkpoint(out_path, extra=info)
+    print(f"Saved RL SquadSelectorTransformer -> {out_path} ({out_path.stat().st_size/1024:.1f} KB)", flush=True)
+    return model, info
 
 
 def main() -> int:

@@ -3160,7 +3160,12 @@ def train_rest_em(
                     for k in range(nc):
                         jobs.append((si, env.default_pool_for_stage(si), float(temps[k % len(temps)])))
                     for k in range(nr):
-                        pool = env.catalog.sample_pool(env.pool_size, rng=rng)
+                        if getattr(env, "use_p2_template", False):
+                            from src.p2_sampler import sample_p2_template_pool
+
+                            pool = sample_p2_template_pool(env._base_catalog, rng, pool_size=env.pool_size)
+                        else:
+                            pool = env.catalog.sample_pool(env.pool_size, rng=rng)
                         jobs.append((si, pool, float(temps[k % len(temps)])))
                 rng.shuffle(jobs)
 
