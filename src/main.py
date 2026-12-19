@@ -733,7 +733,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--val-pool-seeds", default="0", help="CSV of pool seeds for checkpoint selection (e.g. `0,101,202`).")
     p_tr.add_argument("--preset", choices=("nano", "micro", "tiny", "small", "medium", "large"), default="tiny")
     p_tr.add_argument("--ffn-type", choices=("gelu", "swiglu"), default="gelu")
-    p_tr.add_argument("--arch", choices=("transformer", "mlp_fast", "deepsets", "gnn", "gnn_spatial", "hybrid_gnn_attn"), default="transformer")
+    p_tr.add_argument(
+        "--arch",
+        choices=("transformer", "mlp_fast", "deepsets", "gnn", "gnn_spatial", "hybrid_gnn_attn", "spatial_joint"),
+        default="transformer",
+    )
     p_tr.add_argument("--temporal-wave", action="store_true")
     p_tr.add_argument("--d-model", type=int, default=None)
     p_tr.add_argument("--heads", type=int, default=None)

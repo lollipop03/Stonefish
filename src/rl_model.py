@@ -40,6 +40,15 @@ UNIT_DIM = UNIT_STATIC_DIM + UNIT_DYN_DIM  # 44
 ENEMY_DIM = 22            # 12 static + 4 live C++ enemy_dyn + 4 wave timing/lane + 2 live ETA/surge
 PAIR_TILE_FEAT_DIM = 12   # +4 hard-map role-match: (dmg_match, anti_air_match, elite_cov, sustain_tile)
 DIR_FEAT_DIM = 9          # +3 hard-map role-match: (dmg_match, anti_air_match, elite_cov)
+GRID_H = 12               # Fixed 2D map height (covers 100% of real stages: max rows=11)
+GRID_W = 16               # Fixed 2D map width  (covers 100% of real stages: max cols=15)
+GRID_STATIC_C = 9         # valid, walkable, melee, ranged, spawn, goal, sustain/hazard, threat, early30
+GRID_DYN_C = 5            # live_enemy, upcoming_enemy, ally_cells, dmg_cov, heal_cov
+GRID_C = GRID_STATIC_C + GRID_DYN_C  # 14
+MAX_LANES = 8             # Physical route/lane clusters per stage
+LANE_STATIC_DIM = 10      # centroid(2), spawn(2), goal(2), is_fly, threat_share, armor_share, first_arr
+LANE_DYN_DIM = 6          # live_sum, up_sum, dmg_cov, blocker_sum, uncovered_alarm, early_pressure
+LANE_DIM = LANE_STATIC_DIM + LANE_DYN_DIM  # 16
 
 # Canonical column indices inside UNIT token (avoid magic numbers across env/model)
 UNIT_COL_DP_GEN = 15
@@ -83,6 +92,7 @@ VALID_ARCHS: tuple[str, ...] = (
     "gnn",
     "gnn_spatial",
     "hybrid_gnn_attn",
+    "spatial_joint",
 )
 
 
@@ -101,8 +111,11 @@ class TransformerConfig:
     spatial_bias: bool = True
     enemy_spatial_bias: bool = False  # If True, assign enemy tokens their spawn (row, col) in 2D ALiBi
     ffn_type: str = "gelu"  # "gelu" | "swiglu"
-    arch: str = "transformer"  # transformer | mlp_fast | deepsets | gnn | gnn_spatial | hybrid_gnn_attn
+    arch: str = "transformer"  # transformer | mlp_fast | deepsets | gnn | gnn_spatial | hybrid_gnn_attn | spatial_joint
     temporal_wave: bool = False  # If True, run sorted-by-arrival GRU over enemy wave tokens
+    use_grid_cnn: bool = False   # If True (or arch=='spatial_joint'), fuse 2D full-map GridConvEncoder
+    use_lanes: bool = False      # If True (or arch=='spatial_joint'), append physical Lane/Route tokens + tile-lane bias
+    joint_unit_tile: bool = False  # If True (or arch=='spatial_joint'), joint (Unit x Tile) scoring + LogSumExp into DEPLOY(u)
 
     @classmethod
     def from_preset(cls, preset: str = "tiny", **overrides: Any) -> "TransformerConfig":
@@ -138,6 +151,7 @@ class SpatialEncoderBlock(nn.Module):
         dim_ff: int,
         *,
         use_spatial_bias: bool = True,
+        use_lane_bias: bool = False,
         ffn_type: str = "gelu",
     ) -> None:
         super().__init__()
@@ -146,6 +160,7 @@ class SpatialEncoderBlock(nn.Module):
         self.n_heads = n_heads
         self.head_dim = d_model // n_heads
         self.use_spatial_bias = use_spatial_bias
+        self.use_lane_bias = use_lane_bias
         self.ffn_type = ffn_type
 
         self.norm1 = RMSNorm(d_model)
@@ -156,6 +171,10 @@ class SpatialEncoderBlock(nn.Module):
             self.raw_slopes = nn.Parameter(torch.linspace(-1.5, 1.0, n_heads))
         else:
             self.register_parameter("raw_slopes", None)
+        if use_lane_bias:
+            self.raw_lane_slopes = nn.Parameter(torch.linspace(-0.5, 0.8, n_heads))
+        else:
+            self.register_parameter("raw_lane_slopes", None)
 
         self.norm2 = RMSNorm(d_model)
         if ffn_type == "swiglu":
@@ -172,6 +191,7 @@ class SpatialEncoderBlock(nn.Module):
         x: torch.Tensor,
         valid_mask: torch.Tensor,                 # (B, L) bool
         dist_matrix: torch.Tensor | None = None,  # (B, L, L) float >= 0
+        lane_inc_matrix: torch.Tensor | None = None,  # (B, L, L) float >= 0 (tile <-> lane incidence)
     ) -> torch.Tensor:
         bsz, seq_len, dim = x.shape
         h = self.norm1(x)
@@ -181,9 +201,16 @@ class SpatialEncoderBlock(nn.Module):
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
 
+        attn_bias: torch.Tensor | None = None
         if self.use_spatial_bias and self.raw_slopes is not None and dist_matrix is not None:
             slopes = F.softplus(self.raw_slopes).view(1, self.n_heads, 1, 1)
             attn_bias = (-slopes) * dist_matrix.unsqueeze(1)
+        if self.use_lane_bias and self.raw_lane_slopes is not None and lane_inc_matrix is not None:
+            l_slopes = F.softplus(self.raw_lane_slopes).view(1, self.n_heads, 1, 1)
+            l_term = l_slopes * lane_inc_matrix.unsqueeze(1)
+            attn_bias = l_term if attn_bias is None else (attn_bias + l_term)
+
+        if attn_bias is not None:
             attn_bias = attn_bias.masked_fill(~valid_mask[:, None, None, :], -1e9)
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, dropout_p=0.0)
         else:
@@ -457,6 +484,68 @@ class WaveTimelineGRU(nn.Module):
         return h_enemy + self.gate * out
 
 
+class GridConvEncoder(nn.Module):
+    """Lightweight residual 2D CNN over full `(12, 16)` Arknights map (static terrain + live C++ grids)."""
+
+    def __init__(self, in_ch: int, d_model: int) -> None:
+        super().__init__()
+        c_mid = max(24, min(48, int(d_model)))
+        gn_g = 8 if (c_mid % 8 == 0) else (4 if (c_mid % 4 == 0) else 2)
+        self.stem = nn.Conv2d(in_ch, c_mid, kernel_size=3, padding=1, bias=False)
+        self.gn0 = nn.GroupNorm(gn_g, c_mid)
+        self.dw1 = nn.Conv2d(c_mid, c_mid, kernel_size=3, padding=1, groups=c_mid, bias=False)
+        self.pw1 = nn.Conv2d(c_mid, c_mid, kernel_size=1, bias=False)
+        self.gn1 = nn.GroupNorm(gn_g, c_mid)
+        # Dilated 3x3 (dilation=2 -> 7x7 effective RF spanning spawn -> choke -> high-ground -> goal)
+        self.dw2 = nn.Conv2d(c_mid, c_mid, kernel_size=3, padding=2, dilation=2, groups=c_mid, bias=False)
+        self.pw2 = nn.Conv2d(c_mid, c_mid, kernel_size=1, bias=False)
+        self.gn2 = nn.GroupNorm(gn_g, c_mid)
+        self.out_proj = nn.Conv2d(c_mid, d_model, kernel_size=1, bias=False)
+        self.cls_proj = nn.Linear(d_model * 2, d_model, bias=False)
+        self.gate_tile = nn.Parameter(torch.tensor(0.35))
+        self.gate_unit = nn.Parameter(torch.tensor(0.30))
+        self.gate_cls = nn.Parameter(torch.tensor(0.30))
+
+    def forward(
+        self,
+        grid_static: torch.Tensor,  # (B, 9, 12, 16)
+        grid_dyn: torch.Tensor,     # (B, 5, 12, 16)
+        tile_rc: torch.Tensor,      # (B, Nt, 2) int
+        tile_valid: torch.Tensor,   # (B, Nt) bool
+        units: torch.Tensor,        # (B, Nu, UNIT_DIM)
+        unit_valid: torch.Tensor,   # (B, Nu) bool
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        bsz = grid_static.size(0)
+        x = torch.cat([grid_static, grid_dyn], dim=1)
+        h = F.silu(self.gn0(self.stem(x)))
+        h = h + F.silu(self.gn1(self.pw1(self.dw1(h))))
+        h = h + F.silu(self.gn2(self.pw2(self.dw2(h))))
+        gf = self.out_proj(h)  # (B, d, H, W)
+
+        vm = grid_static[:, 0:1, :, :] > 0.5  # (B, 1, H, W)
+        vf = vm.float()
+        denom = vf.sum(dim=(2, 3)).clamp(min=1.0)
+        g_mean = (gf * vf).sum(dim=(2, 3)) / denom
+        any_v = vm.any(dim=3).any(dim=2)  # (B, 1)
+        g_max_raw = gf.masked_fill(~vm, -1e4).amax(dim=(2, 3))
+        g_max = torch.where(any_v, g_max_raw, torch.zeros_like(g_max_raw))
+        cls_delta = self.gate_cls * self.cls_proj(torch.cat([g_mean, g_max], dim=-1)).unsqueeze(1)
+
+        gf_hw = gf.permute(0, 2, 3, 1)  # (B, H, W, d)
+        b_idx = torch.arange(bsz, device=gf.device).unsqueeze(1)
+        tr = tile_rc[:, :, 0].long().clamp(0, GRID_H - 1)
+        tc = tile_rc[:, :, 1].long().clamp(0, GRID_W - 1)
+        tile_delta = self.gate_tile * gf_hw[b_idx, tr, tc] * tile_valid.float().unsqueeze(-1)
+
+        rows_b = (grid_static[:, 0, :, 0] > 0.5).float().sum(dim=-1).clamp(min=1.0)
+        cols_b = (grid_static[:, 0, 0, :] > 0.5).float().sum(dim=-1).clamp(min=1.0)
+        dep_mask = unit_valid & (units[:, :, UNIT_COL_IS_DEPLOYED] > 0.5)
+        ur = (units[:, :, UNIT_COL_DEP_ROW] * (rows_b.unsqueeze(1) - 1.0)).round().long().clamp(0, GRID_H - 1)
+        uc = (units[:, :, UNIT_COL_DEP_COL] * (cols_b.unsqueeze(1) - 1.0)).round().long().clamp(0, GRID_W - 1)
+        unit_delta = self.gate_unit * gf_hw[b_idx, ur, uc] * dep_mask.float().unsqueeze(-1)
+        return cls_delta, tile_delta, unit_delta
+
+
 def _build_spatial_distances(
     tiles: torch.Tensor,       # (B, Nt, TILE_DIM) — cols 0,1 are (row_norm, col_norm)
     tile_valid: torch.Tensor,  # (B, Nt) bool
@@ -467,11 +556,14 @@ def _build_spatial_distances(
     enemies: torch.Tensor | None = None,
     enemy_valid: torch.Tensor | None = None,
     enemy_spatial_bias: bool = False,
+    lanes: torch.Tensor | None = None,
+    lane_valid: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Compute pairwise normalized Euclidean distance `(B, L, L)` for spatial tokens only."""
     bsz, nt, _ = tiles.shape
     nu = units.shape[1]
-    seq_len = 1 + nt + nu + num_enemies
+    nl = lanes.shape[1] if (lanes is not None and lane_valid is not None) else 0
+    seq_len = 1 + nt + nu + num_enemies + nl
     device = tiles.device
     dtype = tiles.dtype
 
@@ -486,14 +578,40 @@ def _build_spatial_distances(
     coords[:, 1 + nt : 1 + nt + nu, 1] = units[:, :, UNIT_COL_DEP_COL]
     has_pos[:, 1 + nt : 1 + nt + nu] = dep_mask
 
+    e_off = 1 + nt + nu
     if enemy_spatial_bias and enemies is not None and enemy_valid is not None and enemies.size(-1) >= 20:
-        coords[:, 1 + nt + nu :, 0] = enemies[:, :, 18]
-        coords[:, 1 + nt + nu :, 1] = enemies[:, :, 19]
-        has_pos[:, 1 + nt + nu :] = enemy_valid
+        coords[:, e_off : e_off + num_enemies, 0] = enemies[:, :, 18]
+        coords[:, e_off : e_off + num_enemies, 1] = enemies[:, :, 19]
+        has_pos[:, e_off : e_off + num_enemies] = enemy_valid
+
+    if nl > 0 and lanes is not None and lane_valid is not None:
+        l_off = e_off + num_enemies
+        coords[:, l_off : l_off + nl, :] = lanes[:, :, :2]
+        has_pos[:, l_off : l_off + nl] = lane_valid
 
     dist = torch.cdist(coords, coords, p=2.0)
     pair_spatial = has_pos.unsqueeze(2) & has_pos.unsqueeze(1)
     return dist.masked_fill(~pair_spatial, 0.0)
+
+
+def _build_lane_incidence_matrix(
+    nt: int,
+    nu: int,
+    ne: int,
+    tile_valid: torch.Tensor,      # (B, Nt)
+    lane_valid: torch.Tensor,      # (B, Nl)
+    tile_lane_inc: torch.Tensor,   # (B, Nt, Nl)
+) -> torch.Tensor:
+    """Embed `(B, Nt, Nl)` tile-to-lane incidence symmetrically into `(B, L, L)` attention bias."""
+    bsz = tile_valid.size(0)
+    nl = lane_valid.size(1)
+    seq_len = 1 + nt + nu + ne + nl
+    mat = tile_lane_inc.new_zeros((bsz, seq_len, seq_len))
+    inc = tile_lane_inc[:, :nt, :nl] * (tile_valid.unsqueeze(2) & lane_valid.unsqueeze(1)).float()
+    l_off = 1 + nt + nu + ne
+    mat[:, 1 : 1 + nt, l_off : l_off + nl] = inc
+    mat[:, l_off : l_off + nl, 1 : 1 + nt] = inc.transpose(1, 2)
+    return mat
 
 
 class TacticalTransformer(nn.Module):
@@ -505,29 +623,38 @@ class TacticalTransformer(nn.Module):
         d = self.cfg.d_model
         self.scale = 1.0 / math.sqrt(d)
 
+        self.arch = str(self.cfg.arch or "transformer")
+        if self.arch not in VALID_ARCHS:
+            raise ValueError(f"Unknown arch '{self.arch}'. Choose from {VALID_ARCHS}.")
+        is_sj = self.arch == "spatial_joint"
+        self.use_grid_cnn: bool = bool(self.cfg.use_grid_cnn or is_sj)
+        self.use_lanes: bool = bool(self.cfg.use_lanes or is_sj)
+        self.joint_unit_tile: bool = bool(self.cfg.joint_unit_tile or is_sj)
+
         # Role-specific projections + segment embedding
         self.meta_proj = nn.Linear(self.cfg.meta_dim, d)
         self.tile_proj = nn.Linear(self.cfg.tile_dim, d)
         self.unit_proj = nn.Linear(self.cfg.unit_dim, d)
         self.enemy_proj = nn.Linear(self.cfg.enemy_dim, d)
-        self.segment_emb = nn.Embedding(NUM_SEGMENTS, d)
+        self.lane_proj: nn.Linear | None = nn.Linear(LANE_DIM, d) if self.use_lanes else None
+        self.lane_ctx_gate: nn.Parameter | None = nn.Parameter(torch.tensor(0.5)) if self.use_lanes else None
+        self.grid_cnn: GridConvEncoder | None = GridConvEncoder(GRID_C, d) if self.use_grid_cnn else None
+        self.segment_emb = nn.Embedding(NUM_SEGMENTS + (1 if self.use_lanes else 0), d)
         self.in_norm = RMSNorm(d)
 
-        self.arch = str(self.cfg.arch or "transformer")
-        if self.arch not in VALID_ARCHS:
-            raise ValueError(f"Unknown arch '{self.arch}'. Choose from {VALID_ARCHS}.")
         self.wave_gru: WaveTimelineGRU | None = WaveTimelineGRU(d) if self.cfg.temporal_wave else None
 
         # Role-specific backbone blocks sharing identical input projections & actor-critic heads
         blocks: list[nn.Module] = []
         for li in range(self.cfg.n_layers):
-            if self.arch == "transformer":
+            if self.arch in ("transformer", "spatial_joint"):
                 blocks.append(
                     SpatialEncoderBlock(
                         d,
                         self.cfg.n_heads,
                         self.cfg.dim_ff,
                         use_spatial_bias=self.cfg.spatial_bias,
+                        use_lane_bias=self.use_lanes,
                         ffn_type=self.cfg.ffn_type,
                     )
                 )
@@ -580,6 +707,15 @@ class TacticalTransformer(nn.Module):
         self.tile_q = nn.Linear(d * 2, d, bias=False)
         self.tile_k = nn.Linear(d, d, bias=False)
         self.pair_gate = nn.Linear(d, self.cfg.pair_tile_dim)
+        if self.joint_unit_tile:
+            # Context FiLM gate + role-geometry residual + LogSumExp coupling into DEPLOY(u)
+            self.joint_ctx_gate: nn.Linear | None = nn.Linear(d * 2, d)
+            self.joint_role_w: nn.Linear | None = nn.Linear(7, 8, bias=False)
+            self.joint_lse_scale: nn.Parameter | None = nn.Parameter(torch.tensor(0.85))
+        else:
+            self.joint_ctx_gate = None
+            self.joint_role_w = None
+            self.register_parameter("joint_lse_scale", None)
 
         # 3) Facing direction head (4 dirs) conditioned on [h_cls, h_unit, h_tile] + exact 6-dim dir coverage
         self.dir_ctx = nn.Linear(d * 3, d)
@@ -638,6 +774,11 @@ class TacticalTransformer(nn.Module):
         nn.init.zeros_(self.star3_out.bias)
         nn.init.orthogonal_(self.dir_score.weight, gain=0.2)
         nn.init.zeros_(self.dir_score.bias)
+        if self.joint_ctx_gate is not None:
+            nn.init.zeros_(self.joint_ctx_gate.weight)
+            nn.init.zeros_(self.joint_ctx_gate.bias)
+        if self.joint_role_w is not None:
+            nn.init.orthogonal_(self.joint_role_w.weight, gain=0.25)
 
     @property
     def num_parameters(self) -> int:
@@ -655,6 +796,12 @@ class TacticalTransformer(nn.Module):
         *,
         tile_adj_up: torch.Tensor | None = None,
         tile_adj_dn: torch.Tensor | None = None,
+        grid_static: torch.Tensor | None = None,
+        grid_dyn: torch.Tensor | None = None,
+        tile_rc: torch.Tensor | None = None,
+        lanes: torch.Tensor | None = None,
+        lane_valid: torch.Tensor | None = None,
+        tile_lane_inc: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return `(h_cls, h_tile, h_unit, h_ctx, value, star3_logit)`."""
         bsz = meta.size(0)
@@ -667,13 +814,46 @@ class TacticalTransformer(nn.Module):
         h_tile = self.in_norm(self.tile_proj(tiles) + seg[1])
         h_unit = self.in_norm(self.unit_proj(units) + seg[2])
         h_enemy = self.in_norm(self.enemy_proj(enemies) + seg[3])
+
+        if (
+            self.grid_cnn is not None
+            and grid_static is not None
+            and grid_dyn is not None
+            and tile_rc is not None
+        ):
+            c_d, t_d, u_d = self.grid_cnn(grid_static, grid_dyn, tile_rc, tile_valid, units, unit_valid)
+            h_cls = h_cls + c_d
+            h_tile = h_tile + t_d
+            h_unit = h_unit + u_d
+
         if self.wave_gru is not None:
             h_enemy = self.wave_gru(h_enemy, enemies, enemy_valid)
 
-        if self.arch == "transformer":
-            seq = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+        has_lanes = bool(
+            self.use_lanes
+            and self.lane_proj is not None
+            and lanes is not None
+            and lane_valid is not None
+        )
+        out_lane: torch.Tensor | None = None
+
+        if self.arch in ("transformer", "spatial_joint"):
             cls_valid = torch.ones((bsz, 1), dtype=torch.bool, device=meta.device)
-            full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
+            if has_lanes and self.lane_proj is not None and lanes is not None and lane_valid is not None:
+                nl = lanes.size(1)
+                h_lane = self.in_norm(self.lane_proj(lanes) + seg[4])
+                seq = torch.cat([h_cls, h_tile, h_unit, h_enemy, h_lane], dim=1)
+                full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid, lane_valid], dim=1)
+                lane_inc_mat = (
+                    _build_lane_incidence_matrix(nt, nu, ne, tile_valid, lane_valid, tile_lane_inc)
+                    if tile_lane_inc is not None
+                    else None
+                )
+            else:
+                nl = 0
+                seq = torch.cat([h_cls, h_tile, h_unit, h_enemy], dim=1)
+                full_valid = torch.cat([cls_valid, tile_valid, unit_valid, enemy_valid], dim=1)
+                lane_inc_mat = None
             dist = (
                 _build_spatial_distances(
                     tiles,
@@ -684,17 +864,21 @@ class TacticalTransformer(nn.Module):
                     enemies=enemies,
                     enemy_valid=enemy_valid,
                     enemy_spatial_bias=self.cfg.enemy_spatial_bias,
+                    lanes=(lanes if has_lanes else None),
+                    lane_valid=(lane_valid if has_lanes else None),
                 )
                 if self.cfg.spatial_bias
                 else None
             )
             for blk in self.blocks:
-                seq = blk(seq, full_valid, dist)
+                seq = blk(seq, full_valid, dist, lane_inc_mat)
             seq = self.out_norm(seq)
             out_cls = seq[:, 0, :]
             out_tile = seq[:, 1 : 1 + nt, :]
             out_unit = seq[:, 1 + nt : 1 + nt + nu, :]
-            out_enemy = seq[:, 1 + nt + nu :, :]
+            out_enemy = seq[:, 1 + nt + nu : 1 + nt + nu + ne, :]
+            if nl > 0:
+                out_lane = seq[:, 1 + nt + nu + ne :, :]
         else:
             needs_pos = self.arch in ("gnn", "gnn_spatial", "hybrid_gnn_attn")
             tile_pos = tiles[:, :, :2] if needs_pos else None
@@ -752,12 +936,59 @@ class TacticalTransformer(nn.Module):
         pool_tile = _masked_mean(out_tile, tile_valid)
         pool_unit = _masked_mean(out_unit, unit_valid)
         pool_enemy = _masked_mean(out_enemy, enemy_valid)
+        if out_lane is not None and lane_valid is not None and self.lane_ctx_gate is not None:
+            pool_lane = _masked_mean(out_lane, lane_valid)
+            threat_pool = pool_enemy + self.lane_ctx_gate * pool_lane
+        else:
+            threat_pool = pool_enemy
 
-        h_ctx = torch.cat([out_cls, pool_enemy], dim=-1)
-        vh = self.val_trunk(torch.cat([out_cls, pool_tile, pool_unit, pool_enemy], dim=-1))
+        h_ctx = torch.cat([out_cls, threat_pool], dim=-1)
+        vh = self.val_trunk(torch.cat([out_cls, pool_tile, pool_unit, threat_pool], dim=-1))
         value = self.value_out(vh).squeeze(-1)
         star3_logit = self.star3_out(vh).squeeze(-1)
         return out_cls, out_tile, out_unit, h_ctx, value, star3_logit
+
+    def compute_joint_ut(
+        self,
+        h_cls: torch.Tensor,   # (B, d)
+        h_ctx: torch.Tensor,   # (B, 2d)
+        h_tile: torch.Tensor,  # (B, Nt, d)
+        h_unit: torch.Tensor,  # (B, Nu, d)
+        tiles: torch.Tensor,   # (B, Nt, TILE_DIM)
+        units: torch.Tensor,   # (B, Nu, UNIT_DIM)
+    ) -> torch.Tensor:
+        """Compute all-pairs `(B, Nu, Nt)` joint `(Unit x Tile)` deployment compatibility scores."""
+        nu = h_unit.size(1)
+        u_in = torch.cat([h_cls.unsqueeze(1).expand(-1, nu, -1), h_unit], dim=-1)
+        q = self.tile_q(u_in)  # (B, Nu, d)
+        if self.joint_ctx_gate is not None:
+            q = q * (1.0 + 0.5 * torch.tanh(self.joint_ctx_gate(h_ctx)).unsqueeze(1))
+        k = self.tile_k(h_tile)  # (B, Nt, d)
+        s_ut = torch.einsum("bud,btd->but", q, k) * self.scale
+        if self.joint_role_w is not None and tiles.size(-1) >= 26 and units.size(-1) >= 16:
+            u_role = units[:, :, [6, 8, 9, 10, 11, 12, 15]]
+            t_role = tiles[:, :, [2, 3, 5, 6, 7, 12, 24, 25]]
+            s_ut = s_ut + torch.einsum("buk,btk->but", self.joint_role_w(u_role), t_role) * 0.25
+        return s_ut
+
+    @staticmethod
+    def _infer_tile_mask_all(
+        tiles: torch.Tensor,
+        tile_valid: torch.Tensor,
+        units: torch.Tensor,
+        action_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Fallback `(B, Nu, Nt)` legal tile mask when `tile_mask_all` is absent from legacy batches."""
+        free = tile_valid & (tiles[:, :, 13] < 0.5)
+        is_ranged_u = units[:, :, 8] > 0.5  # (B, Nu)
+        t_melee = tiles[:, :, 2] > 0.5      # (B, Nt)
+        t_ranged = tiles[:, :, 3] > 0.5     # (B, Nt)
+        compat = torch.where(is_ranged_u.unsqueeze(-1), t_ranged.unsqueeze(1), t_melee.unsqueeze(1))
+        mask = compat & free.unsqueeze(1)
+        if action_mask is not None:
+            nu = units.size(1)
+            mask = mask & action_mask[:, :nu].unsqueeze(-1)
+        return mask
 
     def primary_logits(
         self,
@@ -765,10 +996,21 @@ class TacticalTransformer(nn.Module):
         h_unit: torch.Tensor,  # (B, Nu, d)
         meta: torch.Tensor,    # (B, META_DIM)
         units: torch.Tensor,   # (B, Nu, UNIT_DIM)
+        *,
+        tile_mask_all: torch.Tensor | None = None,
+        joint_ut: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Return `(B, 3*Nu + 2)` logits: `[DEPLOY(0..Nu), SKILL(0..Nu), RETREAT(0..Nu), WAIT, HOLD]`."""
         dep_sc = torch.einsum("bd,bnd->bn", self.deploy_q(h_ctx), self.deploy_k(h_unit)) * self.scale
         dep_sc = dep_sc + self.deploy_bias
+        if self.joint_unit_tile and joint_ut is not None and self.joint_lse_scale is not None:
+            if tile_mask_all is not None:
+                has_t = tile_mask_all.any(dim=-1)
+                s_masked = joint_ut.masked_fill(~tile_mask_all, -1e9)
+                lse_u = torch.where(has_t, torch.logsumexp(s_masked, dim=-1), torch.zeros_like(dep_sc))
+            else:
+                lse_u = torch.logsumexp(joint_ut, dim=-1)
+            dep_sc = dep_sc + self.joint_lse_scale * lse_u
 
         sk_f = torch.stack(
             [
@@ -816,10 +1058,15 @@ class TacticalTransformer(nn.Module):
         h_unit_sel: torch.Tensor,       # (B, d)
         h_tile: torch.Tensor,           # (B, Nt, d)
         tile_pair_feats: torch.Tensor,  # (B, Nt, PAIR_TILE_FEAT_DIM)
+        *,
+        joint_scores_sel: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        q = self.tile_q(torch.cat([h_cls, h_unit_sel], dim=-1))
-        k = self.tile_k(h_tile)
-        ptr = torch.einsum("bd,btd->bt", q, k) * self.scale
+        if joint_scores_sel is not None:
+            ptr = joint_scores_sel
+        else:
+            q = self.tile_q(torch.cat([h_cls, h_unit_sel], dim=-1))
+            k = self.tile_k(h_tile)
+            ptr = torch.einsum("bd,btd->bt", q, k) * self.scale
         pair_w = self.pair_gate(h_unit_sel)
         return ptr + torch.einsum("bf,btf->bt", pair_w, tile_pair_feats)
 
@@ -865,15 +1112,34 @@ class TacticalTransformer(nn.Module):
 
         nt = tiles.size(1)
         nu = units.size(1)
-        need_adj = self.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in obs_list[0])
+        o0 = obs_list[0]
+        need_adj = self.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in o0)
         adj_up = torch.stack([o["tile_adj_up"] for o in obs_list]) if need_adj else None
         adj_dn = torch.stack([o["tile_adj_dn"] for o in obs_list]) if need_adj else None
+        need_grid = self.use_grid_cnn and ("grid_static" in o0) and ("grid_dyn" in o0) and ("tile_rc" in o0)
+        g_static = torch.stack([o["grid_static"] for o in obs_list]) if need_grid else None
+        g_dyn = torch.stack([o["grid_dyn"] for o in obs_list]) if need_grid else None
+        t_rc = torch.stack([o["tile_rc"] for o in obs_list]) if need_grid else None
+        need_lanes = self.use_lanes and ("lanes" in o0) and ("lane_valid" in o0)
+        lanes = torch.stack([o["lanes"] for o in obs_list]) if need_lanes else None
+        lane_valid = torch.stack([o["lane_valid"] for o in obs_list]) if need_lanes else None
+        t_lane_inc = torch.stack([o["tile_lane_inc"] for o in obs_list]) if (need_lanes and "tile_lane_inc" in o0) else None
         h_cls, h_tile, h_unit, h_ctx, values, _ = self.encode(
             meta, tiles, tile_valid, units, unit_valid, enemies, enemy_valid,
             tile_adj_up=adj_up, tile_adj_dn=adj_dn,
+            grid_static=g_static, grid_dyn=g_dyn, tile_rc=t_rc,
+            lanes=lanes, lane_valid=lane_valid, tile_lane_inc=t_lane_inc,
         )
 
-        p_logits = self.primary_logits(h_ctx, h_unit, meta, units)
+        tile_mask_all = torch.stack([o["tile_action_mask"] for o in obs_list]) if self.joint_unit_tile else None
+        joint_ut = (
+            self.compute_joint_ut(h_cls, h_ctx, h_tile, h_unit, tiles, units)
+            if self.joint_unit_tile
+            else None
+        )
+        p_logits = self.primary_logits(
+            h_ctx, h_unit, meta, units, tile_mask_all=tile_mask_all, joint_ut=joint_ut
+        )
         p_dist_eval = _safe_categorical(p_logits, act_mask, temperature=1.0)
         if deterministic:
             a_t = _masked_logits(p_logits, act_mask).argmax(dim=-1)
@@ -906,8 +1172,9 @@ class TacticalTransformer(nn.Module):
         t_mask_d = torch.stack([obs_list[i]["tile_action_mask"][a_list[i]] for i in dep_indices])
         pf_list = [pair_feat_fns[i](a_list[i]) for i in dep_indices]
         pf_d = torch.stack(pf_list)
+        js_d = joint_ut[dep_t, sel_u] if joint_ut is not None else None
 
-        t_logits = self.tile_logits(h_cls_d, h_u_d, h_tile_d, pf_d)
+        t_logits = self.tile_logits(h_cls_d, h_u_d, h_tile_d, pf_d, joint_scores_sel=js_d)
         t_dist_eval = _safe_categorical(t_logits, t_mask_d, temperature=1.0)
         if deterministic:
             t_t = _masked_logits(t_logits, t_mask_d).argmax(dim=-1)
@@ -975,6 +1242,12 @@ class TacticalTransformer(nn.Module):
             batch["enemy_valid"],
             tile_adj_up=batch.get("tile_adj_up"),
             tile_adj_dn=batch.get("tile_adj_dn"),
+            grid_static=batch.get("grid_static"),
+            grid_dyn=batch.get("grid_dyn"),
+            tile_rc=batch.get("tile_rc"),
+            lanes=batch.get("lanes"),
+            lane_valid=batch.get("lane_valid"),
+            tile_lane_inc=batch.get("tile_lane_inc"),
         )
         bsz = h_cls.size(0)
         nu = h_unit.size(1)
@@ -985,7 +1258,22 @@ class TacticalTransformer(nn.Module):
         d_act = batch["d_act"]
         is_deploy = act_id < nu
 
-        p_logits = self.primary_logits(h_ctx, h_unit, batch["meta"], batch["units"])
+        if self.joint_unit_tile:
+            joint_ut: torch.Tensor | None = self.compute_joint_ut(
+                h_cls, h_ctx, h_tile, h_unit, batch["tiles"], batch["units"]
+            )
+            t_mask_all = batch.get("tile_mask_all")
+            if t_mask_all is None:
+                t_mask_all = self._infer_tile_mask_all(
+                    batch["tiles"], batch["tile_valid"], batch["units"], batch["action_mask"]
+                )
+        else:
+            joint_ut = None
+            t_mask_all = None
+
+        p_logits = self.primary_logits(
+            h_ctx, h_unit, batch["meta"], batch["units"], tile_mask_all=t_mask_all, joint_ut=joint_ut
+        )
         p_dist = _safe_categorical(p_logits, batch["action_mask"])
         log_prob = p_dist.log_prob(act_id)
         entropy = p_dist.entropy()
@@ -997,8 +1285,11 @@ class TacticalTransformer(nn.Module):
             fallback = torch.zeros_like(t_mask)
             fallback[:, 0] = True
             safe_t_mask = torch.where(is_deploy.unsqueeze(-1), t_mask, fallback)
+            js_sel = joint_ut[b_idx, safe_u] if joint_ut is not None else None
 
-            t_logits = self.tile_logits(h_cls, h_u, h_tile, batch["tile_pair_feats"])
+            t_logits = self.tile_logits(
+                h_cls, h_u, h_tile, batch["tile_pair_feats"], joint_scores_sel=js_sel
+            )
             t_dist = _safe_categorical(t_logits, safe_t_mask)
             h_t = h_tile[b_idx, t_act]
             d_logits = self.dir_logits(h_cls, h_u, h_t, batch["dir_feats"])
@@ -1073,6 +1364,9 @@ class TacticalTransformer(nn.Module):
                 raw_cfg["dir_feat_dim"] = DIR_FEAT_DIM
         raw_cfg.setdefault("arch", "transformer")
         raw_cfg.setdefault("temporal_wave", False)
+        raw_cfg.setdefault("use_grid_cnn", False)
+        raw_cfg.setdefault("use_lanes", False)
+        raw_cfg.setdefault("joint_unit_tile", False)
         cfg = TransformerConfig(**raw_cfg)
         model = cls(cfg)
         model.load_state_dict(state)

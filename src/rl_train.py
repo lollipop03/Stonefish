@@ -222,6 +222,10 @@ class _CompactEpisode:
         "tensors",
         "adj_up",
         "adj_dn",
+        "grid_static",
+        "tile_rc",
+        "lane_valid",
+        "tile_lane_inc",
     )
 
     def __init__(
@@ -253,11 +257,14 @@ class _CompactEpisode:
             g = float(transitions[t][9]) + gamma * g
             rets[t] = g
 
-        self.adj_up: torch.Tensor | None = (
-            transitions[0][0]["tile_adj_up"].to(torch.float16) if ("tile_adj_up" in transitions[0][0]) else None
-        )
-        self.adj_dn: torch.Tensor | None = (
-            transitions[0][0]["tile_adj_dn"].to(torch.float16) if ("tile_adj_dn" in transitions[0][0]) else None
+        o0 = transitions[0][0]
+        self.adj_up: torch.Tensor | None = o0["tile_adj_up"].to(torch.float16) if ("tile_adj_up" in o0) else None
+        self.adj_dn: torch.Tensor | None = o0["tile_adj_dn"].to(torch.float16) if ("tile_adj_dn" in o0) else None
+        self.grid_static: torch.Tensor | None = o0["grid_static"].to(torch.float16) if ("grid_static" in o0) else None
+        self.tile_rc: torch.Tensor | None = o0["tile_rc"].to(torch.int16) if ("tile_rc" in o0) else None
+        self.lane_valid: torch.Tensor | None = o0["lane_valid"] if ("lane_valid" in o0) else None
+        self.tile_lane_inc: torch.Tensor | None = (
+            o0["tile_lane_inc"].to(torch.float16) if ("tile_lane_inc" in o0) else None
         )
         self.tensors: dict[str, torch.Tensor] = {
             "meta": torch.stack([tr[0]["meta"] for tr in transitions]).to(torch.float16),
@@ -269,6 +276,7 @@ class _CompactEpisode:
             "enemy_valid": torch.stack([tr[0]["enemy_valid"] for tr in transitions]),
             "action_mask": torch.stack([tr[0]["action_mask"] for tr in transitions]),
             "tile_action_mask": torch.stack([tr[1] for tr in transitions]),
+            "tile_mask_all": torch.stack([tr[0]["tile_action_mask"] for tr in transitions]),
             "tile_pair_feats": torch.stack([tr[2] for tr in transitions]).to(torch.float16),
             "dir_feats": torch.stack([tr[3] for tr in transitions]).to(torch.float16),
             "act_id": torch.tensor([tr[4] for tr in transitions], dtype=torch.int16),
@@ -277,6 +285,10 @@ class _CompactEpisode:
             "ret": torch.from_numpy(rets),
             "is_s3": torch.full((self.length,), 1.0 if stars == 3 else 0.0, dtype=torch.float32),
         }
+        if "grid_dyn" in o0:
+            self.tensors["grid_dyn"] = torch.stack([tr[0]["grid_dyn"] for tr in transitions]).to(torch.float16)
+        if "lanes" in o0:
+            self.tensors["lanes"] = torch.stack([tr[0]["lanes"] for tr in transitions]).to(torch.float16)
 
     @classmethod
     def from_tensors(
@@ -290,6 +302,12 @@ class _CompactEpisode:
         rank_score: float,
         tensors: dict[str, torch.Tensor],
         total_clicks: int = 0,
+        adj_up: torch.Tensor | None = None,
+        adj_dn: torch.Tensor | None = None,
+        grid_static: torch.Tensor | None = None,
+        tile_rc: torch.Tensor | None = None,
+        lane_valid: torch.Tensor | None = None,
+        tile_lane_inc: torch.Tensor | None = None,
     ) -> "_CompactEpisode":
         obj = cls.__new__(cls)
         obj.stage_idx = int(stage_idx)
@@ -300,10 +318,72 @@ class _CompactEpisode:
         obj.total_clicks = max(0, int(total_clicks))
         obj.rank_score = float(rank_score)
         obj.length = int(tensors["act_id"].shape[0])
-        obj.adj_up = None
-        obj.adj_dn = None
+        obj.adj_up = adj_up
+        obj.adj_dn = adj_dn
+        obj.grid_static = grid_static
+        obj.tile_rc = tile_rc
+        obj.lane_valid = lane_valid
+        obj.tile_lane_inc = tile_lane_inc
         obj.tensors = tensors
         return obj
+
+
+def _attach_optional_picks(
+    out_b: dict[str, torch.Tensor], picks: Sequence[tuple[_CompactEpisode, int]]
+) -> None:
+    if not picks:
+        return
+    if all("tile_mask_all" in ep.tensors for ep, _ in picks):
+        out_b["tile_mask_all"] = torch.stack([ep.tensors["tile_mask_all"][ti] for ep, ti in picks])
+    if all(
+        getattr(ep, "grid_static", None) is not None
+        and getattr(ep, "tile_rc", None) is not None
+        and "grid_dyn" in ep.tensors
+        for ep, _ in picks
+    ):
+        out_b["grid_static"] = torch.stack([ep.grid_static for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+        out_b["grid_dyn"] = torch.stack([ep.tensors["grid_dyn"][ti] for ep, ti in picks]).to(torch.float32)
+        out_b["tile_rc"] = torch.stack([ep.tile_rc for ep, _ in picks])  # type: ignore[misc]
+    if all(
+        getattr(ep, "lane_valid", None) is not None
+        and "lanes" in ep.tensors
+        for ep, _ in picks
+    ):
+        out_b["lanes"] = torch.stack([ep.tensors["lanes"][ti] for ep, ti in picks]).to(torch.float32)
+        out_b["lane_valid"] = torch.stack([ep.lane_valid for ep, _ in picks])  # type: ignore[misc]
+        if all(getattr(ep, "tile_lane_inc", None) is not None for ep, _ in picks):
+            out_b["tile_lane_inc"] = torch.stack([ep.tile_lane_inc for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+
+
+def _attach_optional_merged(
+    merged: dict[str, torch.Tensor], episodes: Sequence[_CompactEpisode]
+) -> None:
+    if not episodes:
+        return
+    if all("tile_mask_all" in ep.tensors for ep in episodes):
+        merged["tile_mask_all"] = torch.cat([ep.tensors["tile_mask_all"] for ep in episodes], dim=0)
+    if all(
+        getattr(ep, "grid_static", None) is not None
+        and getattr(ep, "tile_rc", None) is not None
+        and "grid_dyn" in ep.tensors
+        for ep in episodes
+    ):
+        merged["grid_static"] = torch.cat(
+            [ep.grid_static.unsqueeze(0).expand(ep.length, -1, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+        ).to(torch.float32)
+        merged["grid_dyn"] = torch.cat([ep.tensors["grid_dyn"] for ep in episodes], dim=0).to(torch.float32)
+        merged["tile_rc"] = torch.cat(
+            [ep.tile_rc.unsqueeze(0).expand(ep.length, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+        )
+    if all(getattr(ep, "lane_valid", None) is not None and "lanes" in ep.tensors for ep in episodes):
+        merged["lanes"] = torch.cat([ep.tensors["lanes"] for ep in episodes], dim=0).to(torch.float32)
+        merged["lane_valid"] = torch.cat(
+            [ep.lane_valid.unsqueeze(0).expand(ep.length, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+        )
+        if all(getattr(ep, "tile_lane_inc", None) is not None for ep in episodes):
+            merged["tile_lane_inc"] = torch.cat(
+                [ep.tile_lane_inc.unsqueeze(0).expand(ep.length, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
+            ).to(torch.float32)
 
 
 class EliteStar3Buffer:
@@ -399,7 +479,7 @@ class EliteStar3Buffer:
                 continue
             code = str(stage_codes[si])
             for ep in bucket:
-                items.append({
+                rec: dict[str, object] = {
                     "stage_code": code,
                     "pool_sig": list(ep.pool_sig),
                     "stars": ep.stars,
@@ -407,7 +487,16 @@ class EliteStar3Buffer:
                     "min_hp": ep.min_hp,
                     "total_clicks": ep.total_clicks,
                     "tensors": ep.tensors,
-                })
+                }
+                if ep.grid_static is not None:
+                    rec["grid_static"] = ep.grid_static
+                if ep.tile_rc is not None:
+                    rec["tile_rc"] = ep.tile_rc
+                if ep.lane_valid is not None:
+                    rec["lane_valid"] = ep.lane_valid
+                if ep.tile_lane_inc is not None:
+                    rec["tile_lane_inc"] = ep.tile_lane_inc
+                items.append(rec)
         tmp = path.with_suffix(path.suffix + ".tmp")
         torch.save({"format": "stonefish-elite-buf-v1", "rank_mode": self.rank_mode, "episodes": items}, tmp)
         tmp.replace(path)
@@ -487,6 +576,10 @@ class EliteStar3Buffer:
                     tens["dir_feats"] = torch.cat([tens["dir_feats"], pad_d], dim=2)
                 else:
                     continue
+            g_st = item.get("grid_static")
+            t_rc = item.get("tile_rc")
+            l_val = item.get("lane_valid")
+            t_linc = item.get("tile_lane_inc")
             if max_tiles is not None and cur_nt != max_tiles:
                 if cur_nt > max_tiles:
                     continue
@@ -501,6 +594,11 @@ class EliteStar3Buffer:
                 tens["tile_action_mask"] = torch.cat(
                     [tens["tile_action_mask"], torch.zeros((t_len, dp), dtype=tens["tile_action_mask"].dtype)], dim=1
                 )
+                if "tile_mask_all" in tens:
+                    tma = tens["tile_mask_all"]
+                    tens["tile_mask_all"] = torch.cat(
+                        [tma, torch.zeros((t_len, tma.shape[1], dp), dtype=tma.dtype)], dim=2
+                    )
                 tens["tile_pair_feats"] = torch.cat(
                     [
                         tens["tile_pair_feats"],
@@ -508,6 +606,13 @@ class EliteStar3Buffer:
                     ],
                     dim=1,
                 )
+                if t_rc is not None and t_rc.shape[0] < max_tiles:
+                    t_rc = torch.cat([t_rc, torch.zeros((max_tiles - t_rc.shape[0], 2), dtype=t_rc.dtype)], dim=0)
+                if t_linc is not None and t_linc.shape[0] < max_tiles:
+                    t_linc = torch.cat(
+                        [t_linc, torch.zeros((max_tiles - t_linc.shape[0], t_linc.shape[1]), dtype=t_linc.dtype)],
+                        dim=0,
+                    )
             if max_enemies is not None and cur_ne != max_enemies:
                 if cur_ne > max_enemies:
                     continue
@@ -532,6 +637,10 @@ class EliteStar3Buffer:
                 total_clicks=t_clk,
                 rank_score=_compute_elite_rank_score(rew, mhp, self.rank_mode, total_clicks=t_clk),
                 tensors=tens,
+                grid_static=g_st,
+                tile_rc=t_rc,
+                lane_valid=l_val,
+                tile_lane_inc=t_linc,
             )
             if self._insert_episode(ep):
                 added += 1
@@ -597,6 +706,7 @@ class EliteStar3Buffer:
         if all(getattr(ep, "adj_up", None) is not None for ep, _ in picks):
             out_b["tile_adj_up"] = torch.stack([ep.adj_up for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
             out_b["tile_adj_dn"] = torch.stack([ep.adj_dn for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+        _attach_optional_picks(out_b, picks)
         return out_b
 
     def iter_all_minibatches(
@@ -624,6 +734,7 @@ class EliteStar3Buffer:
             merged["tile_adj_dn"] = torch.cat(
                 [ep.adj_dn.unsqueeze(0).expand(ep.length, -1, -1) for ep in all_eps], dim=0  # type: ignore[union-attr]
             ).to(torch.float32)
+        _attach_optional_merged(merged, all_eps)
 
         n = merged["act_id"].size(0)
         perm = torch.from_numpy(rng.permutation(n))
@@ -2285,6 +2396,7 @@ def _merge_compact_batches(
         merged["tile_adj_dn"] = torch.cat(
             [ep.adj_dn.unsqueeze(0).expand(ep.length, -1, -1) for ep in episodes], dim=0  # type: ignore[union-attr]
         ).to(torch.float32)
+    _attach_optional_merged(merged, episodes)
     n = merged["act_id"].size(0)
     perm = torch.from_numpy(rng.permutation(n))
     mb = max(8, int(batch_size))
@@ -2599,6 +2711,7 @@ def train_ppo(
             # Build flattened GAE rollout buffer
             b_meta, b_tiles, b_tv, b_units, b_uv, b_en, b_ev = [], [], [], [], [], [], []
             b_au, b_ad = [], []
+            b_gs, b_gd, b_trc, b_ln, b_lv, b_tli, b_tma = [], [], [], [], [], [], []
             b_am, b_tm, b_pf, b_df = [], [], [], []
             b_aid, b_tact, b_dact, b_old_lp, b_old_val, b_adv, b_ret, b_s3 = [], [], [], [], [], [], [], []
 
@@ -2625,6 +2738,16 @@ def train_ppo(
                     if "tile_adj_up" in o:
                         b_au.append(o["tile_adj_up"])
                         b_ad.append(o["tile_adj_dn"])
+                    if "grid_static" in o and "grid_dyn" in o and "tile_rc" in o:
+                        b_gs.append(o["grid_static"])
+                        b_gd.append(o["grid_dyn"])
+                        b_trc.append(o["tile_rc"])
+                    if "lanes" in o and "lane_valid" in o:
+                        b_ln.append(o["lanes"])
+                        b_lv.append(o["lane_valid"])
+                        if "tile_lane_inc" in o:
+                            b_tli.append(o["tile_lane_inc"])
+                    b_tma.append(o["tile_action_mask"])
                     b_am.append(o["action_mask"])
                     b_tm.append(tr[1])
                     b_pf.append(tr[2])
@@ -2649,6 +2772,7 @@ def train_ppo(
                 "enemy_valid": torch.stack(b_ev),
                 "action_mask": torch.stack(b_am),
                 "tile_action_mask": torch.stack(b_tm),
+                "tile_mask_all": torch.stack(b_tma),
                 "tile_pair_feats": torch.stack(b_pf),
                 "dir_feats": torch.stack(b_df),
                 "act_id": torch.tensor(b_aid, dtype=torch.long),
@@ -2663,6 +2787,15 @@ def train_ppo(
             if len(b_au) == num_steps:
                 buf["tile_adj_up"] = torch.stack(b_au)
                 buf["tile_adj_dn"] = torch.stack(b_ad)
+            if len(b_gs) == num_steps:
+                buf["grid_static"] = torch.stack(b_gs)
+                buf["grid_dyn"] = torch.stack(b_gd)
+                buf["tile_rc"] = torch.stack(b_trc)
+            if len(b_ln) == num_steps:
+                buf["lanes"] = torch.stack(b_ln)
+                buf["lane_valid"] = torch.stack(b_lv)
+                if len(b_tli) == num_steps:
+                    buf["tile_lane_inc"] = torch.stack(b_tli)
             buf["adv"] = (buf["adv"] - buf["adv"].mean()) / buf["adv"].std(unbiased=False).clamp(min=1e-6)
 
             frac = (upd - 1) / max(1, cfg.updates - 1)
@@ -2880,6 +3013,7 @@ class ReSTConfig:
     seed_resume_k1: bool = True        # Preserve resumed model's existing greedy 3★ clears before Round 1
     repair_budget: int = 0             # >0 runs snapshot rollback repair search on missed canonical train stages
     repair_max_stages: int = 16        # Max missed stages per round given retroactive rollback repair
+    repair_mode: str = "legacy"        # "legacy" (search_stage_repair) | "targeted" (Phase 1 failure-driven)
     init_buffer_path: Path | None = None
     save_buffer: bool = False
     randomize_pool: bool = True
@@ -2922,7 +3056,7 @@ class ReSTRoundMetrics:
 
 def _pack_single_step(tr: _RawTrans, ret: float, is_s3: float) -> dict[str, torch.Tensor]:
     o = tr[0]
-    return {
+    pkt: dict[str, torch.Tensor] = {
         "meta": o["meta"].to(torch.float16),
         "tiles": o["tiles"].to(torch.float16),
         "tile_valid": o["tile_valid"],
@@ -2932,6 +3066,7 @@ def _pack_single_step(tr: _RawTrans, ret: float, is_s3: float) -> dict[str, torc
         "enemy_valid": o["enemy_valid"],
         "action_mask": o["action_mask"],
         "tile_action_mask": tr[1],
+        "tile_mask_all": o["tile_action_mask"],
         "tile_pair_feats": tr[2].to(torch.float16),
         "dir_feats": tr[3].to(torch.float16),
         "act_id": torch.tensor(tr[4], dtype=torch.int16),
@@ -2940,6 +3075,16 @@ def _pack_single_step(tr: _RawTrans, ret: float, is_s3: float) -> dict[str, torc
         "ret": torch.tensor(ret, dtype=torch.float32),
         "is_s3": torch.tensor(is_s3, dtype=torch.float32),
     }
+    if "grid_static" in o and "grid_dyn" in o and "tile_rc" in o:
+        pkt["grid_static"] = o["grid_static"].to(torch.float16)
+        pkt["grid_dyn"] = o["grid_dyn"].to(torch.float16)
+        pkt["tile_rc"] = o["tile_rc"].to(torch.int16)
+    if "lanes" in o and "lane_valid" in o:
+        pkt["lanes"] = o["lanes"].to(torch.float16)
+        pkt["lane_valid"] = o["lane_valid"]
+        if "tile_lane_inc" in o:
+            pkt["tile_lane_inc"] = o["tile_lane_inc"].to(torch.float16)
+    return pkt
 
 
 def _stack_step_dicts(items: Sequence[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
@@ -2950,6 +3095,17 @@ def _stack_step_dicts(items: Sequence[dict[str, torch.Tensor]]) -> dict[str, tor
         out[k] = torch.stack([it[k] for it in items]).to(torch.float32)
     for k in bool_keys:
         out[k] = torch.stack([it[k] for it in items])
+    if all("tile_mask_all" in it for it in items):
+        out["tile_mask_all"] = torch.stack([it["tile_mask_all"] for it in items])
+    if all("grid_static" in it and "grid_dyn" in it and "tile_rc" in it for it in items):
+        out["grid_static"] = torch.stack([it["grid_static"] for it in items]).to(torch.float32)
+        out["grid_dyn"] = torch.stack([it["grid_dyn"] for it in items]).to(torch.float32)
+        out["tile_rc"] = torch.stack([it["tile_rc"] for it in items])
+    if all("lanes" in it and "lane_valid" in it for it in items):
+        out["lanes"] = torch.stack([it["lanes"] for it in items]).to(torch.float32)
+        out["lane_valid"] = torch.stack([it["lane_valid"] for it in items])
+        if all("tile_lane_inc" in it for it in items):
+            out["tile_lane_inc"] = torch.stack([it["tile_lane_inc"] for it in items]).to(torch.float32)
     out["act_id"] = torch.stack([it["act_id"] for it in items]).to(torch.long)
     out["t_act"] = torch.stack([it["t_act"] for it in items]).to(torch.long)
     out["d_act"] = torch.stack([it["d_act"] for it in items]).to(torch.long)
@@ -3031,6 +3187,7 @@ def _sample_weighted_elite_batch(
     if all(getattr(ep, "adj_up", None) is not None for ep, _ in picks):
         out_sb["tile_adj_up"] = torch.stack([ep.adj_up for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
         out_sb["tile_adj_dn"] = torch.stack([ep.adj_dn for ep, _ in picks]).to(torch.float32)  # type: ignore[misc]
+    _attach_optional_picks(out_sb, picks)
     return out_sb
 
 
@@ -3119,6 +3276,13 @@ def train_rest_em(
             pick_n = min(4, nep.length)
             for ti in rng.choice(nep.length, size=pick_n, replace=False):
                 pkt = {k: nep.tensors[k][int(ti)] for k in nep.tensors}
+                if nep.grid_static is not None and nep.tile_rc is not None:
+                    pkt["grid_static"] = nep.grid_static
+                    pkt["tile_rc"] = nep.tile_rc
+                if nep.lane_valid is not None:
+                    pkt["lane_valid"] = nep.lane_valid
+                if nep.tile_lane_inc is not None:
+                    pkt["tile_lane_inc"] = nep.tile_lane_inc
                 if len(bad_steps) < cfg.max_neg_steps:
                     bad_steps.append(pkt)
         neg_eps.clear()
@@ -3290,6 +3454,25 @@ def train_rest_em(
                         rep_hits = 0
                         w0 = workers[0]
                         for si in rep_targets:
+                            stage_pool = env.default_pool_for_stage(si)
+                            if cfg.repair_mode == "targeted":
+                                from src.targeted_search import search_stage_targeted_with_transitions
+
+                                ro, rtrs = search_stage_targeted_with_transitions(
+                                    model,
+                                    w0,
+                                    si,
+                                    stage_pool,
+                                    budget=int(cfg.repair_budget),
+                                    base_temp=0.85,
+                                    frontier_size=4,
+                                )
+                                total_episodes += int(cfg.repair_budget)
+                                if ro.stars == 3 and rtrs:
+                                    rep_hits += 1
+                                    if buf.add(si, stage_pool, ro, rtrs, min_stars=3):
+                                        new_elites += 1
+                                continue
                             roots = [tr for _, _, tr in top_nm_canon.get(si, ())]
                             if not roots:
                                 roots = [None]  # type: ignore[list-item]
@@ -3298,7 +3481,6 @@ def train_rest_em(
                                 rb = cfg.repair_budget if (len(roots) == 1) else (
                                     max(4, int(round(cfg.repair_budget * 0.62))) if r_i == 0 else max(3, cfg.repair_budget - int(round(cfg.repair_budget * 0.62)))
                                 )
-                                stage_pool = env.default_pool_for_stage(si)
                                 ro, rtrs = search_stage_repair(
                                     model, w0, si, stage_pool,
                                     budget=rb,

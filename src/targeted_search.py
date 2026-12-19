@@ -148,19 +148,48 @@ def propose_targeted_actions(
     need_adj = model.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in obs)
     au = obs["tile_adj_up"].unsqueeze(0) if need_adj else None
     ad = obs["tile_adj_dn"].unsqueeze(0) if need_adj else None
+    need_grid = model.use_grid_cnn and ("grid_static" in obs) and ("grid_dyn" in obs) and ("tile_rc" in obs)
+    g_st = obs["grid_static"].unsqueeze(0) if need_grid else None
+    g_dy = obs["grid_dyn"].unsqueeze(0) if need_grid else None
+    t_rc = obs["tile_rc"].unsqueeze(0) if need_grid else None
+    need_lanes = model.use_lanes and ("lanes" in obs) and ("lane_valid" in obs)
+    ln_t = obs["lanes"].unsqueeze(0) if need_lanes else None
+    lv_t = obs["lane_valid"].unsqueeze(0) if need_lanes else None
+    tli_t = obs["tile_lane_inc"].unsqueeze(0) if (need_lanes and "tile_lane_inc" in obs) else None
 
+    meta_b = obs["meta"].unsqueeze(0)
+    tiles_b = obs["tiles"].unsqueeze(0)
+    units_b = obs["units"].unsqueeze(0)
     h_cls, h_tile, h_unit, h_ctx, _, _ = model.encode(
-        obs["meta"].unsqueeze(0),
-        obs["tiles"].unsqueeze(0),
+        meta_b,
+        tiles_b,
         obs["tile_valid"].unsqueeze(0),
-        obs["units"].unsqueeze(0),
+        units_b,
         obs["unit_valid"].unsqueeze(0),
         obs["enemies"].unsqueeze(0),
         obs["enemy_valid"].unsqueeze(0),
         tile_adj_up=au,
         tile_adj_dn=ad,
+        grid_static=g_st,
+        grid_dyn=g_dy,
+        tile_rc=t_rc,
+        lanes=ln_t,
+        lane_valid=lv_t,
+        tile_lane_inc=tli_t,
     )
-    p_logits = model.primary_logits(h_ctx, h_unit, obs["meta"].unsqueeze(0), obs["units"].unsqueeze(0))
+    joint_ut = (
+        model.compute_joint_ut(h_cls, h_ctx, h_tile, h_unit, tiles_b, units_b)
+        if model.joint_unit_tile
+        else None
+    )
+    p_logits = model.primary_logits(
+        h_ctx,
+        h_unit,
+        meta_b,
+        units_b,
+        tile_mask_all=(t_mask_all.unsqueeze(0) if model.joint_unit_tile else None),
+        joint_ut=joint_ut,
+    )
     p_lprobs = F.log_softmax(_masked_logits(p_logits, act_mask.unsqueeze(0)), dim=-1)[0]
 
     scored: list[tuple[float, ActionTuple]] = []
@@ -205,7 +234,8 @@ def propose_targeted_actions(
 
         pf = env.tile_pair_features(u).unsqueeze(0)
         t_mask_u = t_mask_all[u]
-        t_logits = model.tile_logits(h_cls, h_unit[:, u, :], h_tile, pf)
+        js_u = joint_ut[:, u, :] if joint_ut is not None else None
+        t_logits = model.tile_logits(h_cls, h_unit[:, u, :], h_tile, pf, joint_scores_sel=js_u)
         t_lprobs = F.log_softmax(_masked_logits(t_logits, t_mask_u.unsqueeze(0)), dim=-1)[0]
         legal_ts = np.flatnonzero(t_mask_u[:nt].numpy())
         if legal_ts.size == 0:
@@ -373,7 +403,8 @@ def propose_targeted_actions(
             continue
         if a_id < nu:
             pf = env.tile_pair_features(a_id).unsqueeze(0)
-            t_logits = model.tile_logits(h_cls, h_unit[:, a_id, :], h_tile, pf)
+            js_a = joint_ut[:, a_id, :] if joint_ut is not None else None
+            t_logits = model.tile_logits(h_cls, h_unit[:, a_id, :], h_tile, pf, joint_scores_sel=js_a)
             t_i = int(_masked_logits(t_logits[0], t_mask_all[a_id]).argmax().item())
             df = env.dir_features(a_id, t_i).unsqueeze(0)
             d_i = int(model.dir_logits(h_cls, h_unit[:, a_id, :], h_tile[:, t_i, :], df)[0].argmax().item())
@@ -532,6 +563,7 @@ def search_stage_targeted(
     stop_on_star3: bool = True,
     star3_target: int = 1,
     python_verify_fn: Callable[[EpisodeOutcome], EpisodeOutcome] | None = None,
+    best_actions_out: list[ActionTuple] | None = None,
 ) -> EpisodeOutcome:
     """Run Failure-Driven Targeted Offline Search + Near-Miss Micro-Repair on a single `(stage, pool)`."""
     model.eval()
@@ -552,14 +584,20 @@ def search_stage_targeted(
         if best_rank is None or rk > best_rank:
             best_rank = rk
             best_out = out
+            if best_actions_out is not None:
+                best_actions_out[:] = list(acts)
         if out.stars == 3:
             s3_cpp_found += 1
             if python_verify_fn is not None:
                 py_o = python_verify_fn(out)
                 if py_o.stars == 3:
                     confirmed_py_3star = py_o
+                    if best_actions_out is not None:
+                        best_actions_out[:] = list(acts)
                     return True
             elif stop_on_star3 and s3_cpp_found >= s3_goal:
+                if best_actions_out is not None:
+                    best_actions_out[:] = list(acts)
                 return True
 
         # Maintain deduplicated top-F frontier for iterative multi-failure repair
@@ -864,3 +902,70 @@ def search_stage_targeted(
 
     assert best_out is not None
     return confirmed_py_3star or best_out
+
+
+@torch.inference_mode()
+def search_stage_targeted_with_transitions(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None = None,
+    *,
+    budget: int = 24,
+    base_temp: float = 0.85,
+    frontier_size: int = 4,
+    python_verify_fn: Callable[[EpisodeOutcome], EpisodeOutcome] | None = None,
+) -> tuple[EpisodeOutcome, list[Any]]:
+    """Run targeted offline search and replay the winning MDP action sequence to record exact `_RawTrans`."""
+    best_acts: list[ActionTuple] = []
+    out = search_stage_targeted(
+        model,
+        env,
+        stage_idx,
+        pool_indices=pool_indices,
+        budget=budget,
+        base_temp=base_temp,
+        frontier_size=frontier_size,
+        python_verify_fn=python_verify_fn,
+        best_actions_out=best_acts,
+    )
+    if not best_acts:
+        return out, []
+    rep_out, trs = replay_actions_to_transitions(env, stage_idx, pool_indices, best_acts)
+    if rep_out is None or not trs or int(rep_out.stars) < int(out.stars):
+        return out, []
+    return out, trs
+
+
+def replay_actions_to_transitions(
+    env: TacticalDeploymentEnv,
+    stage_idx: int,
+    pool_indices: Sequence[int] | None,
+    actions: Sequence[ActionTuple],
+) -> tuple[EpisodeOutcome | None, list[Any]]:
+    """Deterministically replay `actions` on `env` and collect exact `_RawTrans` tuples."""
+    obs = env.reset(stage_idx, pool_indices=pool_indices)
+    nu = env.max_units
+    nt = env.max_tiles
+    trs: list[Any] = []
+    out: EpisodeOutcome | None = None
+    zero_pf = torch.zeros((nt, 12), dtype=torch.float32)
+    zero_df = torch.zeros((NUM_DIRS, 9), dtype=torch.float32)
+    for a_i, t_i, d_i in actions:
+        if not bool(obs["action_mask"][a_i].item()):
+            return None, []
+        if a_i < nu:
+            if not bool(obs["tile_action_mask"][a_i, t_i].item()):
+                return None, []
+            pf = env.tile_pair_features(a_i)
+            df = env.dir_features(a_i, t_i)
+        else:
+            pf = zero_pf
+            df = zero_df
+        n_obs, rw, done, out = env.step(a_i, t_i, d_i)
+        safe_u = min(a_i, nu - 1)
+        trs.append((obs, obs["tile_action_mask"][safe_u], pf, df, int(a_i), int(t_i), int(d_i), 0.0, 0.0, float(rw)))
+        if done:
+            return out, trs
+        obs = n_obs
+    return out, trs

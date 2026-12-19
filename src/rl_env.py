@@ -63,6 +63,13 @@ from src.ranges import get_loadout_range_offsets, project_range_to_grid
 from src.rl_model import (
     DIR_FEAT_DIM,
     ENEMY_DIM,
+    GRID_DYN_C,
+    GRID_H,
+    GRID_STATIC_C,
+    GRID_W,
+    LANE_DIM,
+    LANE_STATIC_DIM,
+    MAX_LANES,
     META_DIM,
     NUM_DIRS,
     PAIR_TILE_FEAT_DIM,
@@ -1638,6 +1645,149 @@ class PreparedStage:
             np.divide(mat, np.maximum(rs, 1e-6), out=mat, where=(rs > 1e-6))
         self.tile_adj_up_t: torch.Tensor = torch.from_numpy(adj_up)
         self.tile_adj_dn_t: torch.Tensor = torch.from_numpy(adj_dn)
+
+        # Full-map 2D static grid `(9, GRID_H=12, GRID_W=16)` + exact integer `tile_rc` `(max_tiles, 2)` for GridConvEncoder
+        grid_st = np.zeros((GRID_STATIC_C, GRID_H, GRID_W), dtype=np.float32)
+        rh = min(self.rows, GRID_H)
+        cw = min(self.cols, GRID_W)
+        max_cell_th = float(max(1e-4, float(self.threat_flat.max()) if self.threat_flat.size else 1.0))
+        for r in range(rh):
+            for c in range(cw):
+                cell = stage.tile_grid[r][c]
+                idx = r * self.cols + c
+                grid_st[0, r, c] = 1.0
+                if walkable[r, c]:
+                    grid_st[1, r, c] = 1.0
+                if cell.buildable_type in ("MELEE", "ALL"):
+                    grid_st[2, r, c] = 1.0
+                if cell.buildable_type in ("RANGED", "ALL"):
+                    grid_st[3, r, c] = 1.0
+                if cell.tile_key == "tile_start":
+                    grid_st[4, r, c] = 1.0
+                if cell.tile_key == "tile_end":
+                    grid_st[5, r, c] = 1.0
+                if cell.tile_key in ("tile_healing", "tile_defup", "tile_grass", "tile_gazebo"):
+                    grid_st[6, r, c] = 1.0
+                elif cell.tile_key in ("tile_volcano", "tile_corrosion", "tile_poison", "tile_infection"):
+                    grid_st[6, r, c] = -0.5
+                grid_st[7, r, c] = float(self.threat_flat[idx]) / max_cell_th
+                grid_st[8, r, c] = float(early30_grid[r, c])
+        self.grid_static_t: torch.Tensor = torch.from_numpy(grid_st)
+
+        tile_rc_arr = np.zeros((max_tiles, 2), dtype=np.int16)
+        if self.num_tiles > 0:
+            tile_rc_arr[: self.num_tiles, 0] = np.clip(self.tile_rows, 0, GRID_H - 1).astype(np.int16)
+            tile_rc_arr[: self.num_tiles, 1] = np.clip(self.tile_cols, 0, GRID_W - 1).astype(np.int16)
+        self.tile_rc_t: torch.Tensor = torch.from_numpy(tile_rc_arr)
+
+        # Physical Lane / Route clusters (`<= MAX_LANES=8`): group routes by `(is_fly, spawn_rc, goal_rc)`
+        lane_buckets: dict[tuple[int, int, int, int, int], dict[str, Any]] = {}
+        for sp in self.schedule.spawns:
+            rt = self.schedule.routes.get(sp.route_index)
+            if rt is None or not rt.steps:
+                continue
+            is_fly_l = 1 if (rt.motion_mode == "FLY" or sp.enemy.motion == "FLY") else 0
+            sr = max(0, min(self.rows - 1, int(round(rt.steps[0].row))))
+            sc = max(0, min(self.cols - 1, int(round(rt.steps[0].col))))
+            gr = max(0, min(self.rows - 1, int(round(rt.steps[-1].row))))
+            gc = max(0, min(self.cols - 1, int(round(rt.steps[-1].col))))
+            key = (is_fly_l, sr, sc, gr, gc)
+            bk = lane_buckets.get(key)
+            if bk is None:
+                bk = {
+                    "key": key,
+                    "threat": 0.0,
+                    "armor": 0.0,
+                    "first_t": 1e9,
+                    "early30": 0.0,
+                    "cells": set(),
+                }
+                lane_buckets[key] = bk
+            en = sp.enemy
+            w = float(self.enemy_threat_cache.get(en.enemy_id, 1.0))
+            bk["threat"] += w
+            if en.defense >= 400.0:
+                bk["armor"] += w
+            if float(sp.spawn_time) < bk["first_t"]:
+                bk["first_t"] = float(sp.spawn_time)
+            if float(sp.spawn_time) <= 30.0:
+                bk["early30"] += w
+            for c_flat in route_cell_cache.get(sp.route_index, ()):
+                bk["cells"].add(int(c_flat))
+
+        lane_list = sorted(lane_buckets.values(), key=lambda d: (-d["threat"], d["first_t"]))
+        if len(lane_list) > MAX_LANES:
+            kept = lane_list[:MAX_LANES]
+            for extra in lane_list[MAX_LANES:]:
+                ef, esr, esc, egr, egc = extra["key"]
+                best_j = 0
+                best_dist = 1e9
+                for j, kd in enumerate(kept):
+                    kf, ksr, ksc, kgr, kgc = kd["key"]
+                    pen = 0.0 if ef == kf else 100.0
+                    dist_k = pen + abs(esr - ksr) + abs(esc - ksc) + abs(egr - kgr) + abs(egc - kgc)
+                    if dist_k < best_dist:
+                        best_dist = dist_k
+                        best_j = j
+                kept[best_j]["threat"] += extra["threat"]
+                kept[best_j]["armor"] += extra["armor"]
+                kept[best_j]["early30"] += extra["early30"]
+                kept[best_j]["first_t"] = min(kept[best_j]["first_t"], extra["first_t"])
+                kept[best_j]["cells"].update(extra["cells"])
+            lane_list = kept
+
+        self.num_lanes: int = len(lane_list)
+        self.lane_static = np.zeros((MAX_LANES, LANE_STATIC_DIM), dtype=np.float32)
+        self.lane_early30 = np.zeros((MAX_LANES,), dtype=np.float32)
+        lane_valid_arr = np.zeros((MAX_LANES,), dtype=bool)
+        lane_cells_list: list[np.ndarray] = []
+        tot_lane_th = max(1e-4, sum(float(d["threat"]) for d in lane_list))
+        tot_early_th = max(1e-4, max((float(d["early30"]) for d in lane_list), default=1.0))
+        tile_lane_inc = np.zeros((max_tiles, MAX_LANES), dtype=np.float32)
+
+        for li, ld in enumerate(lane_list):
+            lane_valid_arr[li] = True
+            l_fly, l_sr, l_sc, l_gr, l_gc = ld["key"]
+            c_sorted = sorted(ld["cells"]) if ld["cells"] else [l_sr * self.cols + l_sc]
+            c_arr = np.ascontiguousarray(c_sorted, dtype=np.int32)
+            lane_cells_list.append(c_arr)
+            c_rows = c_arr // self.cols
+            c_cols = c_arr % self.cols
+            cent_r = float(c_rows.mean()) / r_div
+            cent_c = float(c_cols.mean()) / c_div
+            th_l = float(ld["threat"])
+            self.lane_static[li] = np.array(
+                [
+                    np.clip(cent_r, 0.0, 1.0),
+                    np.clip(cent_c, 0.0, 1.0),
+                    np.clip(l_sr / r_div, 0.0, 1.0),
+                    np.clip(l_sc / c_div, 0.0, 1.0),
+                    np.clip(l_gr / r_div, 0.0, 1.0),
+                    np.clip(l_gc / c_div, 0.0, 1.0),
+                    float(l_fly),
+                    float(th_l / tot_lane_th),
+                    float(ld["armor"] / max(1e-4, th_l)),
+                    float(math.exp(-float(ld["first_t"]) / 25.0)) if math.isfinite(ld["first_t"]) else 0.0,
+                ],
+                dtype=np.float32,
+            )
+            self.lane_early30[li] = float(min(1.0, float(ld["early30"]) / tot_early_th)) if ld["early30"] > 0.0 else 0.0
+            c_set = set(c_sorted)
+            if self.num_tiles > 0:
+                dr_mat = np.abs(self.tile_rows[:, None] - c_rows[None, :])
+                dc_mat = np.abs(self.tile_cols[:, None] - c_cols[None, :])
+                min_cheb = np.maximum(dr_mat, dc_mat).min(axis=1)
+                for ti_idx in range(self.num_tiles):
+                    if int(self.tile_flat_idx[ti_idx]) in c_set:
+                        tile_lane_inc[ti_idx, li] = 1.0
+                    elif int(min_cheb[ti_idx]) == 1:
+                        tile_lane_inc[ti_idx, li] = 0.60
+                    elif int(min_cheb[ti_idx]) == 2:
+                        tile_lane_inc[ti_idx, li] = 0.30
+
+        self.lane_valid_t: torch.Tensor = torch.from_numpy(lane_valid_arr)
+        self.lane_cells: tuple[np.ndarray, ...] = tuple(lane_cells_list)
+        self.tile_lane_inc_t: torch.Tensor = torch.from_numpy(tile_lane_inc)
         es = stage.enemies
         tot_e = max(1.0, float(es.total_enemies))
         self.stage_meta_static = np.array(
@@ -2219,6 +2369,47 @@ class TacticalDeploymentEnv:
             au = au[:mt, :mt]
             ad = ad[:mt, :mt]
 
+        t_rc = cur.tile_rc_t
+        t_linc = cur.tile_lane_inc_t
+        if t_rc.shape[0] != mt:
+            rc_p = torch.zeros((mt, 2), dtype=torch.int16)
+            li_p = torch.zeros((mt, MAX_LANES), dtype=torch.float32)
+            cp = min(mt, t_rc.shape[0])
+            rc_p[:cp] = t_rc[:cp]
+            li_p[:cp] = t_linc[:cp]
+            t_rc, t_linc = rc_p, li_p
+
+        # Live 2D dynamic grid `(5, GRID_H=12, GRID_W=16)` from C++ buffers
+        grid_dyn = np.zeros((GRID_DYN_C, GRID_H, GRID_W), dtype=np.float32)
+        rh = min(cur.rows, GRID_H)
+        cw = min(cur.cols, GRID_W)
+        gs = cur.grid_size
+        if gs > 0:
+            grid_dyn[0, :rh, :cw] = np.minimum(1.0, self._live_enemy_pad[:gs].reshape(cur.rows, cur.cols)[:rh, :cw] * 4.0)
+            grid_dyn[1, :rh, :cw] = np.minimum(1.0, self._upcoming_enemy_pad[:gs].reshape(cur.rows, cur.cols)[:rh, :cw] * 6.0)
+            grid_dyn[2, :rh, :cw] = self._ally_cells_pad[:gs].reshape(cur.rows, cur.cols)[:rh, :cw]
+            grid_dyn[3, :rh, :cw] = np.minimum(1.0, self._dmg_cov_pad[:gs].reshape(cur.rows, cur.cols)[:rh, :cw] * 0.5)
+            grid_dyn[4, :rh, :cw] = np.minimum(1.0, self._heal_cov_pad[:gs].reshape(cur.rows, cur.cols)[:rh, :cw] * 0.5)
+
+        # Live Lane / Route tokens `(MAX_LANES=8, LANE_DIM=16)`
+        lanes = np.zeros((MAX_LANES, LANE_DIM), dtype=np.float32)
+        nl = cur.num_lanes
+        if nl > 0:
+            lanes[:nl, :LANE_STATIC_DIM] = cur.lane_static[:nl]
+            early_decay = max(0.0, 1.0 - cur_t / 40.0)
+            for li in range(nl):
+                c_idx = cur.lane_cells[li]
+                live_s = float(self._live_enemy_pad[c_idx].sum())
+                up_s = float(self._upcoming_enemy_pad[c_idx].sum())
+                dmg_f = float((self._dmg_cov_pad[c_idx] > 0.0).mean())
+                blk_s = float(self._ally_cells_pad[c_idx].sum())
+                lanes[li, 10] = min(1.0, live_s * 2.0)
+                lanes[li, 11] = min(1.0, up_s * 2.0)
+                lanes[li, 12] = dmg_f
+                lanes[li, 13] = min(1.0, blk_s)
+                lanes[li, 14] = min(1.0, live_s * 2.0 * (1.0 - dmg_f))
+                lanes[li, 15] = float(cur.lane_early30[li]) * early_decay
+
         return {
             "meta": torch.from_numpy(meta),
             "tiles": torch.from_numpy(tiles),
@@ -2231,6 +2422,12 @@ class TacticalDeploymentEnv:
             "tile_action_mask": torch.from_numpy(tile_action_mask),
             "tile_adj_up": au,
             "tile_adj_dn": ad,
+            "grid_static": cur.grid_static_t,
+            "grid_dyn": torch.from_numpy(grid_dyn),
+            "tile_rc": t_rc,
+            "lanes": torch.from_numpy(lanes),
+            "lane_valid": cur.lane_valid_t,
+            "tile_lane_inc": t_linc,
         }
 
     def tile_pair_features(self, u_idx: int) -> torch.Tensor:
