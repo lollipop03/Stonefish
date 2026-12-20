@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "OF-1",
+  "danger_level": {
+    "phase": 0,
+    "level": 15
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "486aa92",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v7_sj_small_rest.best.pt",
+  "squad_arm": "squad_xfmr_greedy@v7_sj_small_rest.best",
+  "squad_char_ids": [
+    "char_149_scave",
+    "char_151_myrtle",
+    "char_150_snakek",
+    "char_121_lava",
+    "char_500_noirc",
+    "char_123_fang",
+    "char_122_beagle",
+    "char_120_hibisc",
+    "char_212_ansel",
+    "char_502_nblade",
+    "char_210_stward",
+    "char_209_ardign"
+  ],
+  "clicks_before": 15,
+  "clicks_after": 4,
+  "clicks_breakdown": {
+    "initial_deploys": 4,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 10,
+    "max_life_points": 10,
+    "enemies_killed": 43,
+    "total_enemies": 43,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 200.5
+  },
+  "timeline": [
+    {
+      "time_sec": 2.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_502_nblade",
+      "label": "Yato (2★ S0/S0)",
+      "row": 4,
+      "col": 6,
+      "direction": 3
+    },
+    {
+      "time_sec": 10.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 2,
+      "col": 9,
+      "direction": 3
+    },
+    {
+      "time_sec": 55.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_212_ansel",
+      "label": "Ansel (3★ S1/MANU)",
+      "row": 2,
+      "col": 6,
+      "direction": 0
+    },
+    {
+      "time_sec": 63.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_210_stward",
+      "label": "Steward (3★ S1/AUTO)",
+      "row": 1,
+      "col": 5,
+      "direction": 1
+    }
+  ],
+  "cert_sha256": "b5214161cad5af6514edbff69128083b1a13209ffccdaf1ce9d22083d774fa26"
+}

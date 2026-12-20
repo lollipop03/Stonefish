@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 10,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "12-8",
+  "danger_level": {
+    "phase": 2,
+    "level": 15
+  },
+  "danger_level_provenance": "sibling",
+  "git_head": "486aa92",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v7_xfmr_med_rest.best.pt",
+  "squad_arm": "p1_arts_heavy@v7_xfmr_med_rest.best",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_328_cammou",
+    "char_4051_akkord",
+    "char_4100_caper"
+  ],
+  "clicks_before": 17,
+  "clicks_after": 9,
+  "clicks_breakdown": {
+    "initial_deploys": 7,
+    "redeploys": 0,
+    "skills": 1,
+    "retreats": 1
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 42,
+    "total_enemies": 42,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 245.2
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 6,
+      "col": 5,
+      "direction": 3
+    },
+    {
+      "time_sec": 9.0,
+      "kind": "SKILL",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 15.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 3,
+      "col": 6,
+      "direction": 1
+    },
+    {
+      "time_sec": 26.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_181_flower",
+      "label": "Perfumer (4★ S2/MANU)",
+      "row": 3,
+      "col": 7,
+      "direction": 2
+    },
+    {
+      "time_sec": 36.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_298_susuro",
+      "label": "Sussurro (4★ S2/MANU)",
+      "row": 6,
+      "col": 7,
+      "direction": 2
+    },
+    {
+      "time_sec": 45.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": 1,
+      "col": 7,
+      "direction": 0
+    },
+    {
+      "time_sec": 78.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 5,
+      "col": 7,
+      "direction": 0
+    },
+    {
+      "time_sec": 78.0,
+      "kind": "RETREAT",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 80.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 2,
+      "char_id": "char_150_snakek",
+      "label": "Cuora (4★ S2/MANU)",
+      "row": 5,
+      "col": 5,
+      "direction": 0
+    }
+  ],
+  "cert_sha256": "1a7b15c3b19a4c66c745edd82d48c976160009e0f17c80231ac3e562a3a72b9b"
+}

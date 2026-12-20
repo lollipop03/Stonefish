@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "GT-2",
+  "danger_level": {
+    "phase": 0,
+    "level": 30
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "486aa92",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v7_xfmr_med_rest.best.pt",
+  "squad_arm": "squad_xfmr_greedy@v7_xfmr_med_rest.best",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_260_durnar",
+    "char_150_snakek",
+    "char_301_cutter",
+    "char_190_clour",
+    "char_4051_akkord",
+    "char_4100_caper",
+    "char_127_estell",
+    "char_4063_quartz",
+    "char_181_flower",
+    "char_198_blackd"
+  ],
+  "clicks_before": 17,
+  "clicks_after": 5,
+  "clicks_breakdown": {
+    "initial_deploys": 5,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 10,
+    "max_life_points": 10,
+    "enemies_killed": 50,
+    "total_enemies": 50,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 170.8
+  },
+  "timeline": [
+    {
+      "time_sec": 8.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 3,
+      "col": 5,
+      "direction": 2
+    },
+    {
+      "time_sec": 18.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_198_blackd",
+      "label": "Courier (4★ S1/AUTO)",
+      "row": 3,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 28.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 5,
+      "col": 4,
+      "direction": 3
+    },
+    {
+      "time_sec": 37.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 5,
+      "col": 7,
+      "direction": 3
+    },
+    {
+      "time_sec": 66.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_4063_quartz",
+      "label": "Quartz (4★ S2/MANU)",
+      "row": 1,
+      "col": 7,
+      "direction": 0
+    }
+  ],
+  "cert_sha256": "0b288a5436701b4aca129c257c7029ad772fa03c3030da7a666ff9a2b45663b1"
+}

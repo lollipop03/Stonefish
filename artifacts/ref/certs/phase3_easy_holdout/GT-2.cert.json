@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "GT-2",
+  "danger_level": {
+    "phase": 0,
+    "level": 30
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "486aa92",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v7_sj_small_rest.best.pt",
+  "squad_arm": "p1_aoe_phys",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_190_clour",
+    "char_4100_caper",
+    "char_4051_akkord"
+  ],
+  "clicks_before": 18,
+  "clicks_after": 4,
+  "clicks_breakdown": {
+    "initial_deploys": 4,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 10,
+    "max_life_points": 10,
+    "enemies_killed": 50,
+    "total_enemies": 50,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 161.8
+  },
+  "timeline": [
+    {
+      "time_sec": 18.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S2/MANU)",
+      "row": 3,
+      "col": 2,
+      "direction": 0
+    },
+    {
+      "time_sec": 26.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 3,
+      "col": 8,
+      "direction": 2
+    },
+    {
+      "time_sec": 53.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": 2,
+      "col": 7,
+      "direction": 3
+    },
+    {
+      "time_sec": 87.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_4063_quartz",
+      "label": "Quartz (4★ S2/MANU)",
+      "row": 5,
+      "col": 7,
+      "direction": 0
+    }
+  ],
+  "cert_sha256": "9bc60b5f5c63c8b088188744a6329e837f0ff88f6db8c1eaa3ad139f4a546773"
+}
