@@ -552,6 +552,178 @@ def _advance_exact_sec(env: TacticalDeploymentEnv, dt_sec: float) -> tuple[bool,
     return env._done, env.observe()
 
 
+def _step_and_rollout(
+    model: TacticalTransformer,
+    env: TacticalDeploymentEnv,
+    prefix_before: Sequence[ActionTuple],
+    act: ActionTuple,
+    *,
+    block_hold_until_t: float,
+) -> tuple[list[ActionTuple], EpisodeOutcome, FailDiag]:
+    """Step one candidate action on live `env` and roll out the remaining episode deterministically."""
+    n_obs, _, done_s, o_imm = env.step(*act)
+    prefix_new = list(prefix_before) + [act]
+    if done_s and o_imm is not None:
+        return prefix_new, o_imm, env.get_fail_diag()
+    return _rollout_tail(model, env, n_obs, prefix_new, temp=0.0, block_hold_until_t=block_hold_until_t)
+
+
+def _propose_c5_rescue_acts(
+    env: TacticalDeploymentEnv,
+    obs_c5: dict[str, torch.Tensor],
+    diag: FailDiag,
+) -> list[ActionTuple]:
+    """Propose up to 1 ready healer covering `(diag.row, diag.col)` + 1 nearby melee bait-aggro tank."""
+    cur = env.current_stage
+    rows, cols = cur.rows, cur.cols
+    if diag.kind != 2 or not (0 <= diag.row < rows and 0 <= diag.col < cols):
+        return []
+    nu = env.num_active_units
+    nt = cur.num_tiles
+    if nu <= 0 or nt <= 0:
+        return []
+
+    d_cell = int(diag.row) * cols + int(diag.col)
+    act_mask = obs_c5["action_mask"]
+    t_mask_all = obs_c5["tile_action_mask"]
+    pool_idx = env.active_pool_indices
+    cat = env.catalog
+
+    best_heal: tuple[float, ActionTuple] | None = None
+    best_bait: tuple[float, ActionTuple] | None = None
+
+    for u in range(nu):
+        if not bool(act_mask[u].item()):
+            continue
+        ci = pool_idx[u]
+        tpl = cat.templates[ci]
+        is_heal_op = bool(cat.is_healer[ci]) or bool(cat.is_hybrid_healer[ci])
+        is_melee_blk = (not bool(cat.is_ranged[ci])) and (int(tpl.block_cnt) >= 1)
+        if not (is_heal_op or is_melee_blk):
+            continue
+        legal_ts = np.flatnonzero(t_mask_all[u, :nt].numpy())
+        if legal_ts.size == 0:
+            continue
+        proj = cur.get_range_proj(cat.base_shapes[ci])
+
+        if is_heal_op:
+            heal_hps = max(
+                float(tpl.base_atk) / max(0.25, float(tpl.base_interval)),
+                float(tpl.skill_atk) / max(0.25, float(tpl.skill_interval)),
+            )
+            role_bonus = 200.0 if bool(cat.is_healer[ci]) else 0.0
+            for t_i_np in legal_ts:
+                t_i = int(t_i_np)
+                dist_d = math.hypot(int(cur.tile_rows[t_i]) - diag.row, int(cur.tile_cols[t_i]) - diag.col)
+                for d_i in range(NUM_DIRS):
+                    if d_cell in proj.flat_lists[t_i][d_i]:
+                        sc = role_bonus + heal_hps - 5.0 * dist_d
+                        if best_heal is None or sc > best_heal[0]:
+                            best_heal = (sc, (u, t_i, d_i))
+
+        if is_melee_blk:
+            for t_i_np in legal_ts:
+                t_i = int(t_i_np)
+                dist_d = math.hypot(int(cur.tile_rows[t_i]) - diag.row, int(cur.tile_cols[t_i]) - diag.col)
+                if dist_d > 3.5 + 1e-6:
+                    continue
+                best_d = 0
+                for d_i in range(NUM_DIRS):
+                    if d_cell in proj.flat_lists[t_i][d_i]:
+                        best_d = d_i
+                        break
+                tank_sc = float(tpl.max_hp) + 2.0 * float(tpl.defense) - 300.0 * dist_d
+                if best_bait is None or tank_sc > best_bait[0]:
+                    best_bait = (tank_sc, (u, t_i, best_d))
+
+    out: list[ActionTuple] = []
+    if best_heal is not None:
+        out.append(best_heal[1])
+    if best_bait is not None and (best_heal is None or best_bait[1] != best_heal[1]):
+        out.append(best_bait[1])
+    return out
+
+
+def _find_c6_drop_indices(
+    env: TacticalDeploymentEnv,
+    actions: Sequence[ActionTuple],
+    times_m: Sequence[float],
+    diag: FailDiag,
+    fail_t: float,
+) -> list[int]:
+    """Find up to 2 recent non-DP-gen deploys with zero coverage overlap on the leaking route."""
+    cur = env.current_stage
+    rc_weights = _route_cell_weights(cur, diag.route_idx)
+    if not rc_weights:
+        return []
+    nu = env.num_active_units
+    nt = cur.num_tiles
+    pool_idx = env.active_pool_indices
+    cat = env.catalog
+
+    drops: list[int] = []
+    n_lim = min(len(actions), len(times_m))
+    for idx in range(n_lim - 1, -1, -1):
+        a_i, t_i, d_i = actions[idx]
+        if a_i >= nu or times_m[idx] >= fail_t - 4.0:
+            continue
+        if not (0 <= t_i < nt):
+            continue
+        ci = pool_idx[a_i]
+        if bool(cat.is_dp_gen[ci]):
+            continue
+        cell_flat = int(cur.tile_flat_idx[t_i])
+        if cell_flat in rc_weights:
+            continue
+        proj = cur.get_range_proj(cat.base_shapes[ci])
+        if any(c in rc_weights for c in proj.flat_lists[t_i][d_i]):
+            continue
+        drops.append(idx)
+        if len(drops) >= 2:
+            break
+    return drops
+
+
+def _pick_c7_skill_id(
+    env: TacticalDeploymentEnv,
+    o_c7: dict[str, torch.Tensor],
+    diag: FailDiag,
+) -> int | None:
+    """Pick the best ready defensive/heal or threatened-ally skill right before an ally death."""
+    cur = env.current_stage
+    nu = env.num_active_units
+    pool_idx = env.active_pool_indices
+    cat = env.catalog
+    act_mask = o_c7["action_mask"]
+    d_cell = (
+        int(diag.row) * cur.cols + int(diag.col)
+        if (0 <= diag.row < cur.rows and 0 <= diag.col < cur.cols)
+        else -1
+    )
+    best_sk: tuple[int, int] | None = None
+    for u_i in range(nu):
+        sk_id = env.act_skill_offset + u_i
+        if not bool(act_mask[sk_id].item()):
+            continue
+        ci = pool_idx[u_i]
+        tpl = cat.templates[ci]
+        is_ally = u_i == int(diag.ally_u)
+        is_def_heal = (
+            int(tpl.skill_is_heal) != 0
+            or bool(cat.is_healer[ci])
+            or bool(cat.is_hybrid_healer[ci])
+            or float(tpl.skill_defense) > float(tpl.defense) + 1.0
+            or float(tpl.skill_dmg_reduction) > float(tpl.dmg_reduction) + 1e-4
+        )
+        covers_d = d_cell >= 0 and d_cell in _active_unit_range_cells(env, u_i, use_skill=True)
+        if not (is_ally or (is_def_heal and covers_d)):
+            continue
+        prio = 2 if is_ally else 1
+        if best_sk is None or prio > best_sk[0]:
+            best_sk = (prio, sk_id)
+    return None if best_sk is None else best_sk[1]
+
+
 @torch.inference_mode()
 def search_stage_targeted(
     model: TacticalTransformer,
@@ -705,7 +877,7 @@ def search_stage_targeted(
     # =====================================================================
     # Phase B: Iterative Failure-Driven Frontier Repair (Multi-Fix Chaining)
     # =====================================================================
-    micro_reserve = min(8, max(0, max_b // 5)) if max_b >= 20 else 0
+    micro_reserve = min(12, max(4, max_b // 4)) if max_b >= 14 else 0
     repair_limit = max_b - micro_reserve
 
     while used < repair_limit:
@@ -870,6 +1042,47 @@ def search_stage_targeted(
                             if _register(a_tr, o_tr, d_tr):
                                 return confirmed_py_3star or best_out  # type: ignore[return-value]
 
+                # C5: Healer covering dying ally / nearby melee bait-aggro tank (`fail_t - 7s`, `fail_t - 11s`)
+                cur_c = env.current_stage
+                if (
+                    used < max_b
+                    and top_fe.diag.kind == 2
+                    and snaps_m
+                    and 0 <= top_fe.diag.row < cur_c.rows
+                    and 0 <= top_fe.diag.col < cur_c.cols
+                ):
+                    c5_probes = 0
+                    for lead_sec in (7.0, 11.0):
+                        if used >= max_b or c5_probes >= 2:
+                            break
+                        anchor_c5 = 0
+                        for idx, st_t in enumerate(times_m):
+                            if st_t <= max(0.0, fail_t - lead_sec):
+                                anchor_c5 = idx
+                            else:
+                                break
+                        target_c5_t = max(times_m[anchor_c5], fail_t - lead_sec)
+                        delta_c5 = max(0.0, target_c5_t - times_m[anchor_c5])
+                        env.restore_snapshot(snaps_m[anchor_c5])
+                        done_c5, o_c5 = _advance_exact_sec(env, delta_c5)
+                        if done_c5:
+                            continue
+                        c5_acts = _propose_c5_rescue_acts(env, o_c5, top_fe.diag)
+                        for c5_act in c5_acts:
+                            if used >= max_b or c5_probes >= 2:
+                                break
+                            env.restore_snapshot(snaps_m[anchor_c5])
+                            done_c5b, _ = _advance_exact_sec(env, delta_c5)
+                            if done_c5b:
+                                continue
+                            a_tr, o_tr, d_tr = _step_and_rollout(
+                                model, env, top_fe.actions[:anchor_c5], c5_act, block_hold_until_t=fail_t + 10.0
+                            )
+                            used += 1
+                            c5_probes += 1
+                            if _register(a_tr, o_tr, d_tr):
+                                return confirmed_py_3star or best_out  # type: ignore[return-value]
+
                 # C2: Facing-direction flip of last 2 deployed units before `fail_t`
                 dep_steps = [
                     idx
@@ -969,9 +1182,123 @@ def search_stage_targeted(
                             used += 1
                             if _register(a_tr, o_tr, d_tr):
                                 return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                # C6: DP-swap off-route deploy drop + targeted leak insertion on 1★ 1-2 leak near-misses
+                if used < max_b and top_fe.diag.kind == 1 and int(top_fe.outcome.leaked_count) <= 2 and snaps_m:
+                    drop_indices = _find_c6_drop_indices(env, top_fe.actions, times_m, top_fe.diag, fail_t)
+                    target_c6_t = max(0.0, fail_t - 7.5)
+                    for drop_idx in drop_indices:
+                        if used >= max_b:
+                            break
+                        cur_obs = env.restore_snapshot(snaps_m[drop_idx])
+                        replayed_prefix = list(top_fe.actions[:drop_idx])
+                        cur_done = False
+                        for a_k, t_k, d_k in top_fe.actions[drop_idx + 1 :]:
+                            if env.current_time >= target_c6_t - 1e-4 or cur_done or a_k == env.act_hold_id:
+                                break
+                            if not bool(cur_obs["action_mask"][a_k].item()):
+                                continue
+                            if a_k < nu and not bool(cur_obs["tile_action_mask"][a_k, t_k].item()):
+                                continue
+                            cur_obs, _, cur_done, _ = env.step(a_k, t_k, d_k)
+                            replayed_prefix.append((a_k, t_k, d_k))
+                        if cur_done:
+                            continue
+                        if env.current_time < target_c6_t - 1e-4:
+                            done_c6, o_swap = _advance_exact_sec(env, target_c6_t - env.current_time)
+                        else:
+                            done_c6, o_swap = False, cur_obs
+                        if done_c6:
+                            continue
+                        c6_cands = propose_targeted_actions(
+                            model,
+                            env,
+                            o_swap,
+                            top_fe.diag,
+                            banned={top_fe.actions[drop_idx]},
+                            max_cands=2,
+                            allow_dp_wait=False,
+                        )
+                        if not c6_cands:
+                            continue
+                        a_tr, o_tr, d_tr = _step_and_rollout(
+                            model, env, replayed_prefix, c6_cands[0], block_hold_until_t=fail_t + 12.0
+                        )
+                        used += 1
+                        if _register(a_tr, o_tr, d_tr):
+                            return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                # C7: Sequential defensive/heal skill -> retreat rescue on 2★ ally death (`fail_t - 3.5s`)
+                if (
+                    used < max_b
+                    and top_fe.diag.kind == 2
+                    and int(top_fe.outcome.ally_deaths) >= 1
+                    and 0 <= int(top_fe.diag.ally_u) < nu
+                    and snaps_m
+                ):
+                    anchor_c7 = 0
+                    for idx, st_t in enumerate(times_m):
+                        if st_t <= max(0.0, fail_t - 3.5):
+                            anchor_c7 = idx
+                        else:
+                            break
+                    target_c7_t = max(times_m[anchor_c7], fail_t - 3.5)
+                    delta_c7 = max(0.0, target_c7_t - times_m[anchor_c7])
+                    env.restore_snapshot(snaps_m[anchor_c7])
+                    done_c7, o_c7 = _advance_exact_sec(env, delta_c7)
+                    if not done_c7:
+                        sk_id_c7 = _pick_c7_skill_id(env, o_c7, top_fe.diag)
+                        if sk_id_c7 is not None:
+                            n_obs, _, done_s7, o_imm7 = env.step(sk_id_c7, 0, 0)
+                            prefix_c7 = list(top_fe.actions[:anchor_c7]) + [(sk_id_c7, 0, 0)]
+                            if done_s7 and o_imm7 is not None:
+                                a_tr, o_tr, d_tr = prefix_c7, o_imm7, env.get_fail_diag()
+                            else:
+                                done_w7, o_w7 = _advance_exact_sec(env, 1.5)
+                                if done_w7:
+                                    a_tr = prefix_c7
+                                    o_tr = env.evaluate_current(backend="cpp" if env.backend == "cpp" else "python")
+                                    d_tr = env.get_fail_diag()
+                                else:
+                                    ally_u = int(top_fe.diag.ally_u)
+                                    ret_id = env.act_retreat_offset + ally_u
+                                    is_dep = float(o_w7["units"][ally_u, UNIT_COL_IS_DEPLOYED].item()) > 0.5
+                                    hp_low = float(o_w7["units"][ally_u, UNIT_COL_HP_RATIO].item()) < 0.60
+                                    if is_dep and hp_low and bool(o_w7["action_mask"][ret_id].item()):
+                                        a_tr, o_tr, d_tr = _step_and_rollout(
+                                            model,
+                                            env,
+                                            prefix_c7,
+                                            (ret_id, 0, 0),
+                                            block_hold_until_t=fail_t + 10.0,
+                                        )
+                                    else:
+                                        a_tr, o_tr, d_tr = _rollout_tail(
+                                            model,
+                                            env,
+                                            o_w7,
+                                            prefix_c7,
+                                            temp=0.0,
+                                            block_hold_until_t=fail_t + 10.0,
+                                        )
+                            used += 1
+                            if _register(a_tr, o_tr, d_tr):
+                                return confirmed_py_3star or best_out  # type: ignore[return-value]
             finally:
                 for sp in snaps_m:
                     env.destroy_snapshot(sp)
+
+    # Spend any leftover budget (e.g. when cands_c was empty or exhausted early) on diverse stochastic rollouts
+    et_post_i = 0
+    while used < max_b:
+        obs_e = env.reset(stage_idx, pool_indices=pool_indices)
+        a_tr, o_tr, d_tr = _rollout_tail(
+            model, env, obs_e, [], temp=extra_temps[et_post_i % len(extra_temps)]
+        )
+        et_post_i += 1
+        used += 1
+        if _register(a_tr, o_tr, d_tr):
+            return confirmed_py_3star or best_out  # type: ignore[return-value]
 
     assert best_out is not None
     return confirmed_py_3star or best_out

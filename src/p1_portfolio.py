@@ -26,6 +26,13 @@ PORTFOLIO_ARMS: tuple[str, ...] = (
     "p1_arts_heavy",
     "squad_xfmr_greedy",
 )
+PORTFOLIO_ARMS_M5: tuple[str, ...] = (
+    "p1_auto",
+    "p1_aoe_phys",
+    "p1_arts_heavy",
+    "p1_anti_air",
+    "squad_xfmr_greedy",
+)
 
 
 def _clicks(o: Any) -> int:
@@ -168,7 +175,7 @@ def run_p1_portfolio(
         policy.eval()
         for arm in arms:
             arm_key = f"{arm}@{ckpt_path.stem}" if multi_policy else arm
-            if arm in ("p1_auto", "p1_aoe_phys", "p1_arts_heavy", "anti_air"):
+            if arm in ("p1_auto", "p1_aoe_phys", "p1_arts_heavy", "p1_anti_air", "anti_air"):
                 arch = arm.removeprefix("p1_")
                 kw: dict[str, Any] = {"use_p1_squad": True, "p1_archetype": arch, "squad_selector": None}
             elif arm == "squad_xfmr_greedy":
@@ -373,6 +380,7 @@ def main() -> int:
     ap.add_argument("--policy-ckpt", default="checkpoints/v4_p1_4star_s1.best.pt")
     ap.add_argument("--policy-ckpts", default=None, help="Optional comma-separated multi-policy budget-split checkpoints.")
     ap.add_argument("--squad-ckpt", default="checkpoints/v4_squad_xfmr.best.pt")
+    ap.add_argument("--arms", default=None, help="Optional comma-separated portfolio arms (default M=4).")
     ap.add_argument("--search-k", type=int, default=24)
     ap.add_argument("--search-mode", default="hybrid")
     ap.add_argument("--verify-top-m", type=int, default=6)
@@ -388,11 +396,13 @@ def main() -> int:
         if args.policy_ckpts
         else None
     )
+    arms_list = tuple(a.strip() for a in args.arms.split(",") if a.strip()) if args.arms else PORTFOLIO_ARMS
     run_p1_portfolio(
         stage_specs=specs,
         policy_ckpt=Path(args.policy_ckpt),
         policy_ckpts=multi_ckpts,
         squad_ckpt=Path(args.squad_ckpt),
+        arms=arms_list,
         search_k=args.search_k,
         search_mode=args.search_mode,
         verify_top_m=args.verify_top_m,

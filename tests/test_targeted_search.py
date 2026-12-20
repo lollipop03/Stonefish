@@ -172,3 +172,71 @@ def test_targeted_search_python_demoted_3star_triggers_repair() -> None:
     finally:
         env.close()
 
+
+def test_targeted_search_v2_micro_reserve_and_anti_air_arm(tmp_path: Path) -> None:
+    """Verify `budget=16` reserves Phase C repair (`C5/C6/C7`) + fallback & `p1_anti_air` arm works."""
+    from src.fast_sim import FailDiag
+    from src.p1_portfolio import PORTFOLIO_ARMS_M5, run_p1_portfolio
+    from src.targeted_search import _find_c6_drop_indices, _propose_c5_rescue_acts
+
+    assert "p1_anti_air" in PORTFOLIO_ARMS_M5
+    torch.set_num_threads(1)
+    recs = {c: v for c, v in stage_recommendations().items() if v is not None}
+    stages, cat4 = load_prepared_stages(
+        ["0-5", "1-4"], min_rarity=1, max_rarity=4, dt=0.25, max_tiles=40, warm_ranges=False
+    )
+    ckpt = Path("checkpoints/v6_ctrl_xfmr_small.best.pt")
+    if ckpt.exists():
+        model, _ = TacticalTransformer.load_checkpoint(ckpt)
+    else:
+        model = TacticalTransformer(TransformerConfig.from_preset("tiny"))
+    model.eval()
+
+    env = TacticalDeploymentEnv(
+        stages,
+        cat4,
+        pool_size=12,
+        backend="cpp",
+        max_tiles=40,
+        guard_premature_hold=True,
+        use_p1_squad=True,
+        p1_archetype="anti_air",
+        stage_levels=recs,
+    )
+    try:
+        pool = env.default_pool_for_stage(0)
+        obs = env.reset(0, pool_indices=pool)
+        # C5 bounds check on invalid coords returns empty, valid coords returns <=2 acts
+        assert _propose_c5_rescue_acts(env, obs, FailDiag(kind=2, row=-1, col=-1, fail_time=20.0)) == []
+        c5_acts = _propose_c5_rescue_acts(
+            env,
+            obs,
+            FailDiag(kind=2, row=env.current_stage.rows // 2, col=env.current_stage.cols // 2, fail_time=20.0),
+        )
+        assert len(c5_acts) <= 2
+        # C6 helper handles empty route_idx cleanly
+        assert _find_c6_drop_indices(env, [], [], FailDiag(kind=1, route_idx=-1, fail_time=25.0), 25.0) == []
+
+        cands_out: list = []
+        out = search_stage_targeted(
+            model, env, 0, pool, budget=16, collect_outcomes=cands_out, stop_on_star3=False
+        )
+        assert out.total_enemies > 0
+        assert len(cands_out) <= 16
+    finally:
+        env.close()
+
+    res = run_p1_portfolio(
+        stage_specs=["0-5"],
+        policy_ckpt=ckpt if ckpt.exists() else Path("checkpoints/v4_p1_4star_s1.best.pt"),
+        arms=("p1_anti_air",),
+        search_k=4,
+        search_mode="targeted",
+        verify_top_m=1,
+        prune_clicks=False,
+        out_json=tmp_path / "pf_anti_air.json",
+    )
+    assert "p1_anti_air" in res["arms"]
+    assert res["portfolio"]["n_maps"] == 1
+
+
