@@ -877,7 +877,7 @@ def search_stage_targeted(
     # =====================================================================
     # Phase B: Iterative Failure-Driven Frontier Repair (Multi-Fix Chaining)
     # =====================================================================
-    micro_reserve = min(12, max(4, max_b // 4)) if max_b >= 14 else 0
+    micro_reserve = min(8, max(0, max_b // 5)) if max_b >= 20 else (3 if max_b >= 16 else 0)
     repair_limit = max_b - micro_reserve
 
     while used < repair_limit:
@@ -992,9 +992,10 @@ def search_stage_targeted(
 
                 fail_t = float(top_fe.diag.fail_time)
                 nu = env.num_active_units
+                cur_c = env.current_stage
 
-                # C1: Ally-death micro-repair -> fine-grained timed RETREAT right before death
                 if top_fe.diag.kind == 2 and snaps_m:
+                    # C1: Ally-death micro-repair -> timed RETREAT right before death (<=2 probes)
                     anchor_tb = 0
                     for idx, st_t in enumerate(times_m):
                         if st_t <= fail_t - 0.5:
@@ -1018,11 +1019,12 @@ def search_stage_targeted(
                         scored_ret.sort(reverse=True)
                         retreat_targets = [u_i for _, u_i in scored_ret[:2]]
 
-                    leads = (1.0, 2.5, 4.5, 0.5) if len(retreat_targets) == 1 else (1.0, 2.5)
+                    leads = (1.0, 2.5) if len(retreat_targets) == 1 else (1.0,)
+                    c1_probes = 0
                     for ally_u in retreat_targets:
                         ret_id = env.act_retreat_offset + ally_u
                         for lead_sec in leads:
-                            if used >= max_b:
+                            if used >= max_b or c1_probes >= 2:
                                 break
                             target_ret_t = max(times_m[anchor_tb], fail_t - lead_sec)
                             delta_adv = max(0.0, target_ret_t - times_m[anchor_tb])
@@ -1030,84 +1032,205 @@ def search_stage_targeted(
                             done_a, o_adv = _advance_exact_sec(env, delta_adv)
                             if done_a or not bool(o_adv["action_mask"][ret_id].item()):
                                 continue
-                            n_obs, _, done_r, o_imm = env.step(ret_id, 0, 0)
-                            prefix_r = top_fe.actions[:anchor_tb] + [(ret_id, 0, 0)]
-                            if done_r and o_imm is not None:
-                                a_tr, o_tr, d_tr = prefix_r, o_imm, env.get_fail_diag()
-                            else:
-                                a_tr, o_tr, d_tr = _rollout_tail(
-                                    model, env, n_obs, prefix_r, temp=0.0, block_hold_until_t=fail_t + 10.0
-                                )
-                            used += 1
-                            if _register(a_tr, o_tr, d_tr):
-                                return confirmed_py_3star or best_out  # type: ignore[return-value]
-
-                # C5: Healer covering dying ally / nearby melee bait-aggro tank (`fail_t - 7s`, `fail_t - 11s`)
-                cur_c = env.current_stage
-                if (
-                    used < max_b
-                    and top_fe.diag.kind == 2
-                    and snaps_m
-                    and 0 <= top_fe.diag.row < cur_c.rows
-                    and 0 <= top_fe.diag.col < cur_c.cols
-                ):
-                    c5_probes = 0
-                    for lead_sec in (7.0, 11.0):
-                        if used >= max_b or c5_probes >= 2:
-                            break
-                        anchor_c5 = 0
-                        for idx, st_t in enumerate(times_m):
-                            if st_t <= max(0.0, fail_t - lead_sec):
-                                anchor_c5 = idx
-                            else:
-                                break
-                        target_c5_t = max(times_m[anchor_c5], fail_t - lead_sec)
-                        delta_c5 = max(0.0, target_c5_t - times_m[anchor_c5])
-                        env.restore_snapshot(snaps_m[anchor_c5])
-                        done_c5, o_c5 = _advance_exact_sec(env, delta_c5)
-                        if done_c5:
-                            continue
-                        c5_acts = _propose_c5_rescue_acts(env, o_c5, top_fe.diag)
-                        for c5_act in c5_acts:
-                            if used >= max_b or c5_probes >= 2:
-                                break
-                            env.restore_snapshot(snaps_m[anchor_c5])
-                            done_c5b, _ = _advance_exact_sec(env, delta_c5)
-                            if done_c5b:
-                                continue
                             a_tr, o_tr, d_tr = _step_and_rollout(
-                                model, env, top_fe.actions[:anchor_c5], c5_act, block_hold_until_t=fail_t + 10.0
+                                model,
+                                env,
+                                top_fe.actions[:anchor_tb],
+                                (ret_id, 0, 0),
+                                block_hold_until_t=fail_t + 10.0,
                             )
                             used += 1
-                            c5_probes += 1
+                            c1_probes += 1
                             if _register(a_tr, o_tr, d_tr):
                                 return confirmed_py_3star or best_out  # type: ignore[return-value]
 
-                # C2: Facing-direction flip of last 2 deployed units before `fail_t`
+                    # C5: Healer covering dying ally / nearby melee bait-aggro tank (`fail_t - 7s`, `fail_t - 11s`)
+                    if (
+                        used < max_b
+                        and 0 <= top_fe.diag.row < cur_c.rows
+                        and 0 <= top_fe.diag.col < cur_c.cols
+                    ):
+                        c5_probes = 0
+                        for lead_sec in (7.0, 11.0):
+                            if used >= max_b or c5_probes >= 2:
+                                break
+                            anchor_c5 = 0
+                            for idx, st_t in enumerate(times_m):
+                                if st_t <= max(0.0, fail_t - lead_sec):
+                                    anchor_c5 = idx
+                                else:
+                                    break
+                            target_c5_t = max(times_m[anchor_c5], fail_t - lead_sec)
+                            delta_c5 = max(0.0, target_c5_t - times_m[anchor_c5])
+                            env.restore_snapshot(snaps_m[anchor_c5])
+                            done_c5, o_c5 = _advance_exact_sec(env, delta_c5)
+                            if done_c5:
+                                continue
+                            c5_acts = _propose_c5_rescue_acts(env, o_c5, top_fe.diag)
+                            for c5_act in c5_acts:
+                                if used >= max_b or c5_probes >= 2:
+                                    break
+                                env.restore_snapshot(snaps_m[anchor_c5])
+                                done_c5b, _ = _advance_exact_sec(env, delta_c5)
+                                if done_c5b:
+                                    continue
+                                a_tr, o_tr, d_tr = _step_and_rollout(
+                                    model, env, top_fe.actions[:anchor_c5], c5_act, block_hold_until_t=fail_t + 10.0
+                                )
+                                used += 1
+                                c5_probes += 1
+                                if _register(a_tr, o_tr, d_tr):
+                                    return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                    # C7: Sequential defensive/heal skill -> retreat rescue on 2★ ally death (`fail_t - 3.5s`)
+                    if used < max_b and int(top_fe.outcome.ally_deaths) >= 1 and 0 <= int(top_fe.diag.ally_u) < nu:
+                        anchor_c7 = 0
+                        for idx, st_t in enumerate(times_m):
+                            if st_t <= max(0.0, fail_t - 3.5):
+                                anchor_c7 = idx
+                            else:
+                                break
+                        target_c7_t = max(times_m[anchor_c7], fail_t - 3.5)
+                        delta_c7 = max(0.0, target_c7_t - times_m[anchor_c7])
+                        env.restore_snapshot(snaps_m[anchor_c7])
+                        done_c7, o_c7 = _advance_exact_sec(env, delta_c7)
+                        if not done_c7:
+                            sk_id_c7 = _pick_c7_skill_id(env, o_c7, top_fe.diag)
+                            if sk_id_c7 is not None:
+                                _, _, done_s7, o_imm7 = env.step(sk_id_c7, 0, 0)
+                                prefix_c7 = list(top_fe.actions[:anchor_c7]) + [(sk_id_c7, 0, 0)]
+                                if done_s7 and o_imm7 is not None:
+                                    a_tr, o_tr, d_tr = prefix_c7, o_imm7, env.get_fail_diag()
+                                else:
+                                    done_w7, o_w7 = _advance_exact_sec(env, 1.5)
+                                    if done_w7:
+                                        a_tr = prefix_c7
+                                        o_tr = env.evaluate_current(backend="cpp" if env.backend == "cpp" else "python")
+                                        d_tr = env.get_fail_diag()
+                                    else:
+                                        ally_u = int(top_fe.diag.ally_u)
+                                        ret_id = env.act_retreat_offset + ally_u
+                                        is_dep = float(o_w7["units"][ally_u, UNIT_COL_IS_DEPLOYED].item()) > 0.5
+                                        hp_low = float(o_w7["units"][ally_u, UNIT_COL_HP_RATIO].item()) < 0.60
+                                        if is_dep and hp_low and bool(o_w7["action_mask"][ret_id].item()):
+                                            a_tr, o_tr, d_tr = _step_and_rollout(
+                                                model,
+                                                env,
+                                                prefix_c7,
+                                                (ret_id, 0, 0),
+                                                block_hold_until_t=fail_t + 10.0,
+                                            )
+                                        else:
+                                            a_tr, o_tr, d_tr = _rollout_tail(
+                                                model,
+                                                env,
+                                                o_w7,
+                                                prefix_c7,
+                                                temp=0.0,
+                                                block_hold_until_t=fail_t + 10.0,
+                                            )
+                                used += 1
+                                if _register(a_tr, o_tr, d_tr):
+                                    return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                elif top_fe.diag.kind == 1 and snaps_m:
+                    # C4: Late-stage targeted insertion (`fail_t - 4.0s`, top-1 candidate)
+                    if used < max_b:
+                        anchor_c4 = 0
+                        for idx, st_t in enumerate(times_m):
+                            if st_t <= max(0.0, fail_t - 4.0):
+                                anchor_c4 = idx
+                            else:
+                                break
+                        target_c4_t = max(times_m[anchor_c4], fail_t - 4.0)
+                        delta_c4 = max(0.0, target_c4_t - times_m[anchor_c4])
+                        env.restore_snapshot(snaps_m[anchor_c4])
+                        done_c4, o_c4 = _advance_exact_sec(env, delta_c4)
+                        if not done_c4:
+                            c4_cands = propose_targeted_actions(
+                                model, env, o_c4, top_fe.diag, max_cands=1, allow_dp_wait=False
+                            )
+                            for c4_act in c4_cands[:1]:
+                                if used >= max_b:
+                                    break
+                                env.restore_snapshot(snaps_m[anchor_c4])
+                                done_c4b, _ = _advance_exact_sec(env, delta_c4)
+                                if done_c4b:
+                                    continue
+                                a_tr, o_tr, d_tr = _step_and_rollout(
+                                    model, env, top_fe.actions[:anchor_c4], c4_act, block_hold_until_t=fail_t + 12.0
+                                )
+                                used += 1
+                                if _register(a_tr, o_tr, d_tr):
+                                    return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                    # C6: DP-swap off-route deploy drop + targeted leak insertion on 1★ 1-2 leak near-misses
+                    if used < max_b and int(top_fe.outcome.leaked_count) <= 2:
+                        drop_indices = _find_c6_drop_indices(env, top_fe.actions, times_m, top_fe.diag, fail_t)
+                        target_c6_t = max(0.0, fail_t - 7.5)
+                        for drop_idx in drop_indices[:1]:
+                            if used >= max_b:
+                                break
+                            cur_obs = env.restore_snapshot(snaps_m[drop_idx])
+                            replayed_prefix = list(top_fe.actions[:drop_idx])
+                            cur_done = False
+                            for a_k, t_k, d_k in top_fe.actions[drop_idx + 1 :]:
+                                if env.current_time >= target_c6_t - 1e-4 or cur_done or a_k == env.act_hold_id:
+                                    break
+                                if not bool(cur_obs["action_mask"][a_k].item()):
+                                    continue
+                                if a_k < nu and not bool(cur_obs["tile_action_mask"][a_k, t_k].item()):
+                                    continue
+                                cur_obs, _, cur_done, _ = env.step(a_k, t_k, d_k)
+                                replayed_prefix.append((a_k, t_k, d_k))
+                            if cur_done:
+                                continue
+                            if env.current_time < target_c6_t - 1e-4:
+                                done_c6, o_swap = _advance_exact_sec(env, target_c6_t - env.current_time)
+                            else:
+                                done_c6, o_swap = False, cur_obs
+                            if done_c6:
+                                continue
+                            c6_cands = propose_targeted_actions(
+                                model,
+                                env,
+                                o_swap,
+                                top_fe.diag,
+                                banned={top_fe.actions[drop_idx]},
+                                max_cands=2,
+                                allow_dp_wait=False,
+                            )
+                            if not c6_cands:
+                                continue
+                            a_tr, o_tr, d_tr = _step_and_rollout(
+                                model, env, replayed_prefix, c6_cands[0], block_hold_until_t=fail_t + 12.0
+                            )
+                            used += 1
+                            if _register(a_tr, o_tr, d_tr):
+                                return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                # C2: Facing-direction flip of last 1 deployed unit before `fail_t` (<=2 alt dirs)
                 dep_steps = [
                     idx
                     for idx, a in enumerate(top_fe.actions)
                     if a[0] < nu and idx < len(times_m) and times_m[idx] <= fail_t
                 ]
-                for tb in reversed(dep_steps[-2:]):
+                c2_probes = 0
+                for tb in reversed(dep_steps[-1:]):
                     u_i, t_i, orig_d = top_fe.actions[tb]
                     for alt_d in range(NUM_DIRS):
-                        if alt_d == orig_d or used >= max_b:
+                        if alt_d == orig_d or used >= max_b or c2_probes >= 2:
                             continue
                         env.restore_snapshot(snaps_m[tb])
-                        n_obs, _, done_f, o_imm = env.step(u_i, t_i, alt_d)
-                        prefix_f = top_fe.actions[:tb] + [(u_i, t_i, alt_d)]
-                        if done_f and o_imm is not None:
-                            a_tr, o_tr, d_tr = prefix_f, o_imm, env.get_fail_diag()
-                        else:
-                            a_tr, o_tr, d_tr = _rollout_tail(
-                                model, env, n_obs, prefix_f, temp=0.0, block_hold_until_t=fail_t + 10.0
-                            )
+                        a_tr, o_tr, d_tr = _step_and_rollout(
+                            model, env, top_fe.actions[:tb], (u_i, t_i, alt_d), block_hold_until_t=fail_t + 10.0
+                        )
                         used += 1
+                        c2_probes += 1
                         if _register(a_tr, o_tr, d_tr):
                             return confirmed_py_3star or best_out  # type: ignore[return-value]
 
-                # C3: Timed early manual skill activation right before `fail_t`
+                # C3: Timed early manual skill activation right before `fail_t` (`lead_sec=2.0`, top-1 skill)
                 if used < max_b and snaps_m:
                     anchor_tb = 0
                     for idx, st_t in enumerate(times_m):
@@ -1115,172 +1238,30 @@ def search_stage_targeted(
                             anchor_tb = idx
                         else:
                             break
-                    for lead_sec in (4.0, 2.0):
-                        if used >= max_b:
-                            break
-                        target_sk_t = max(times_m[anchor_tb], fail_t - lead_sec)
-                        delta_adv = max(0.0, target_sk_t - times_m[anchor_tb])
-                        env.restore_snapshot(snaps_m[anchor_tb])
-                        done_a, o_adv = _advance_exact_sec(env, delta_adv)
-                        if done_a:
-                            continue
+                    target_sk_t = max(times_m[anchor_tb], fail_t - 2.0)
+                    delta_adv = max(0.0, target_sk_t - times_m[anchor_tb])
+                    env.restore_snapshot(snaps_m[anchor_tb])
+                    done_a, o_adv = _advance_exact_sec(env, delta_adv)
+                    if not done_a:
                         ready_skills = [
                             env.act_skill_offset + u_i
                             for u_i in range(nu)
                             if bool(o_adv["action_mask"][env.act_skill_offset + u_i].item())
                         ]
-                        for sk_id in ready_skills[:2]:
+                        for sk_id in ready_skills[:1]:
                             if used >= max_b:
                                 break
                             env.restore_snapshot(snaps_m[anchor_tb])
                             done_a2, _ = _advance_exact_sec(env, delta_adv)
                             if done_a2:
                                 continue
-                            n_obs, _, done_s, o_imm = env.step(sk_id, 0, 0)
-                            prefix_s = top_fe.actions[:anchor_tb] + [(sk_id, 0, 0)]
-                            if done_s and o_imm is not None:
-                                a_tr, o_tr, d_tr = prefix_s, o_imm, env.get_fail_diag()
-                            else:
-                                a_tr, o_tr, d_tr = _rollout_tail(
-                                    model, env, n_obs, prefix_s, temp=0.0, block_hold_until_t=fail_t + 12.0
-                                )
-                            used += 1
-                            if _register(a_tr, o_tr, d_tr):
-                                return confirmed_py_3star or best_out  # type: ignore[return-value]
-
-                # C4: Late-stage targeted insertion (`fail_t - 4.0s`) for near-miss leaks/deaths
-                if used < max_b and snaps_m:
-                    anchor_c4 = 0
-                    for idx, st_t in enumerate(times_m):
-                        if st_t <= max(0.0, fail_t - 4.0):
-                            anchor_c4 = idx
-                        else:
-                            break
-                    target_c4_t = max(times_m[anchor_c4], fail_t - 4.0)
-                    delta_c4 = max(0.0, target_c4_t - times_m[anchor_c4])
-                    env.restore_snapshot(snaps_m[anchor_c4])
-                    done_c4, o_c4 = _advance_exact_sec(env, delta_c4)
-                    if not done_c4:
-                        c4_cands = propose_targeted_actions(
-                            model, env, o_c4, top_fe.diag, max_cands=2, allow_dp_wait=False
-                        )
-                        for c4_act in c4_cands[:2]:
-                            if used >= max_b:
-                                break
-                            env.restore_snapshot(snaps_m[anchor_c4])
-                            done_c4b, _ = _advance_exact_sec(env, delta_c4)
-                            if done_c4b:
-                                continue
-                            n_obs, _, done_4, o_imm = env.step(*c4_act)
-                            prefix_4 = top_fe.actions[:anchor_c4] + [c4_act]
-                            if done_4 and o_imm is not None:
-                                a_tr, o_tr, d_tr = prefix_4, o_imm, env.get_fail_diag()
-                            else:
-                                a_tr, o_tr, d_tr = _rollout_tail(
-                                    model, env, n_obs, prefix_4, temp=0.0, block_hold_until_t=fail_t + 12.0
-                                )
-                            used += 1
-                            if _register(a_tr, o_tr, d_tr):
-                                return confirmed_py_3star or best_out  # type: ignore[return-value]
-
-                # C6: DP-swap off-route deploy drop + targeted leak insertion on 1★ 1-2 leak near-misses
-                if used < max_b and top_fe.diag.kind == 1 and int(top_fe.outcome.leaked_count) <= 2 and snaps_m:
-                    drop_indices = _find_c6_drop_indices(env, top_fe.actions, times_m, top_fe.diag, fail_t)
-                    target_c6_t = max(0.0, fail_t - 7.5)
-                    for drop_idx in drop_indices:
-                        if used >= max_b:
-                            break
-                        cur_obs = env.restore_snapshot(snaps_m[drop_idx])
-                        replayed_prefix = list(top_fe.actions[:drop_idx])
-                        cur_done = False
-                        for a_k, t_k, d_k in top_fe.actions[drop_idx + 1 :]:
-                            if env.current_time >= target_c6_t - 1e-4 or cur_done or a_k == env.act_hold_id:
-                                break
-                            if not bool(cur_obs["action_mask"][a_k].item()):
-                                continue
-                            if a_k < nu and not bool(cur_obs["tile_action_mask"][a_k, t_k].item()):
-                                continue
-                            cur_obs, _, cur_done, _ = env.step(a_k, t_k, d_k)
-                            replayed_prefix.append((a_k, t_k, d_k))
-                        if cur_done:
-                            continue
-                        if env.current_time < target_c6_t - 1e-4:
-                            done_c6, o_swap = _advance_exact_sec(env, target_c6_t - env.current_time)
-                        else:
-                            done_c6, o_swap = False, cur_obs
-                        if done_c6:
-                            continue
-                        c6_cands = propose_targeted_actions(
-                            model,
-                            env,
-                            o_swap,
-                            top_fe.diag,
-                            banned={top_fe.actions[drop_idx]},
-                            max_cands=2,
-                            allow_dp_wait=False,
-                        )
-                        if not c6_cands:
-                            continue
-                        a_tr, o_tr, d_tr = _step_and_rollout(
-                            model, env, replayed_prefix, c6_cands[0], block_hold_until_t=fail_t + 12.0
-                        )
-                        used += 1
-                        if _register(a_tr, o_tr, d_tr):
-                            return confirmed_py_3star or best_out  # type: ignore[return-value]
-
-                # C7: Sequential defensive/heal skill -> retreat rescue on 2★ ally death (`fail_t - 3.5s`)
-                if (
-                    used < max_b
-                    and top_fe.diag.kind == 2
-                    and int(top_fe.outcome.ally_deaths) >= 1
-                    and 0 <= int(top_fe.diag.ally_u) < nu
-                    and snaps_m
-                ):
-                    anchor_c7 = 0
-                    for idx, st_t in enumerate(times_m):
-                        if st_t <= max(0.0, fail_t - 3.5):
-                            anchor_c7 = idx
-                        else:
-                            break
-                    target_c7_t = max(times_m[anchor_c7], fail_t - 3.5)
-                    delta_c7 = max(0.0, target_c7_t - times_m[anchor_c7])
-                    env.restore_snapshot(snaps_m[anchor_c7])
-                    done_c7, o_c7 = _advance_exact_sec(env, delta_c7)
-                    if not done_c7:
-                        sk_id_c7 = _pick_c7_skill_id(env, o_c7, top_fe.diag)
-                        if sk_id_c7 is not None:
-                            n_obs, _, done_s7, o_imm7 = env.step(sk_id_c7, 0, 0)
-                            prefix_c7 = list(top_fe.actions[:anchor_c7]) + [(sk_id_c7, 0, 0)]
-                            if done_s7 and o_imm7 is not None:
-                                a_tr, o_tr, d_tr = prefix_c7, o_imm7, env.get_fail_diag()
-                            else:
-                                done_w7, o_w7 = _advance_exact_sec(env, 1.5)
-                                if done_w7:
-                                    a_tr = prefix_c7
-                                    o_tr = env.evaluate_current(backend="cpp" if env.backend == "cpp" else "python")
-                                    d_tr = env.get_fail_diag()
-                                else:
-                                    ally_u = int(top_fe.diag.ally_u)
-                                    ret_id = env.act_retreat_offset + ally_u
-                                    is_dep = float(o_w7["units"][ally_u, UNIT_COL_IS_DEPLOYED].item()) > 0.5
-                                    hp_low = float(o_w7["units"][ally_u, UNIT_COL_HP_RATIO].item()) < 0.60
-                                    if is_dep and hp_low and bool(o_w7["action_mask"][ret_id].item()):
-                                        a_tr, o_tr, d_tr = _step_and_rollout(
-                                            model,
-                                            env,
-                                            prefix_c7,
-                                            (ret_id, 0, 0),
-                                            block_hold_until_t=fail_t + 10.0,
-                                        )
-                                    else:
-                                        a_tr, o_tr, d_tr = _rollout_tail(
-                                            model,
-                                            env,
-                                            o_w7,
-                                            prefix_c7,
-                                            temp=0.0,
-                                            block_hold_until_t=fail_t + 10.0,
-                                        )
+                            a_tr, o_tr, d_tr = _step_and_rollout(
+                                model,
+                                env,
+                                top_fe.actions[:anchor_tb],
+                                (sk_id, 0, 0),
+                                block_hold_until_t=fail_t + 12.0,
+                            )
                             used += 1
                             if _register(a_tr, o_tr, d_tr):
                                 return confirmed_py_3star or best_out  # type: ignore[return-value]
