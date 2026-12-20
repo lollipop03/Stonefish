@@ -22,9 +22,10 @@ import math
 import os
 import resource
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
 import numpy as np
 import torch
@@ -59,6 +60,40 @@ def current_rss_mb() -> float:
         return (pages * os.sysconf("SC_PAGE_SIZE")) / (1024.0 * 1024.0)
     except Exception:
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+
+
+def _resolve_train_device(device: str = "auto") -> torch.device:
+    if device == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
+def _move_optimizer_state(opt: torch.optim.Optimizer, device: torch.device) -> None:
+    for state in opt.state.values():
+        for k, v in state.items():
+            if isinstance(v, torch.Tensor):
+                state[k] = v.to(device)
+
+
+@contextmanager
+def _on_train_device(
+    model: nn.Module,
+    device: torch.device,
+    optimizer: torch.optim.Optimizer | None = None,
+) -> Iterator[None]:
+    """Temporarily move `model` and optimizer state to `device`, restoring CPU cleanly on exit."""
+    if device.type == "cpu":
+        yield
+        return
+    model.to(device)
+    if optimizer is not None:
+        _move_optimizer_state(optimizer, device)
+    try:
+        yield
+    finally:
+        model.to("cpu")
+        if optimizer is not None:
+            _move_optimizer_state(optimizer, torch.device("cpu"))
 
 
 @dataclass
@@ -101,6 +136,7 @@ class PPOConfig:
     val_pool_seeds: tuple[int, ...] = (0,)  # e.g. (0, 101, 202) blends canonical + random rosters
     seed: int = 42
     threads: int = 1
+    device: str = "auto"
     checkpoint_dir: Path = CHECKPOINTS_DIR
     run_name: str = "tactical_v3"
     log_every: int = 5
@@ -2414,37 +2450,44 @@ def _run_bc_warmstart(
     weight_decay: float,
     aux_s3_coef: float,
     rng: np.random.Generator,
+    device: str = "auto",
 ) -> tuple[float, int]:
     """Supervised BC on 3★ demonstrations + balanced critic/P(3★) calibration on non-3★ episodes."""
     if epochs <= 0 or buf.num_episodes == 0:
         return 0.0, 0
     pos_eps = [ep for v in buf.by_stage.values() for ep in v]
     all_eps = list(pos_eps) + list(neg_eps)
+    dev = _resolve_train_device(device)
+    if dev.type != "cpu":
+        model.to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=lr * 0.25)
     model.train()
     last_loss = 0.0
     total_steps = 0
-    for _ in range(epochs):
-        losses: list[float] = []
-        for mb in _merge_compact_batches(all_eps, batch_size, rng):
-            lp, _, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
-            is_pos = mb["is_s3"] > 0.5
-            # Policy cross-entropy ONLY on genuine 3★ clears; critic & P(3★) learn from BOTH 3★ and non-3★!
-            bc_loss = (-lp[is_pos]).mean() if bool(is_pos.any().item()) else (lp.sum() * 0.0)
-            v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
-            aux_loss = max(0.25, aux_s3_coef) * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
-            loss = bc_loss + v_loss + aux_loss
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
-            if bool(is_pos.any().item()):
-                losses.append(float(bc_loss.item()))
-            total_steps += int(mb["act_id"].size(0))
-        sched.step()
-        if losses:
-            last_loss = float(np.mean(losses))
+    with _on_train_device(model, dev, opt):
+        for _ in range(epochs):
+            losses: list[float] = []
+            for mb in _merge_compact_batches(all_eps, batch_size, rng):
+                if dev.type != "cpu":
+                    mb = {k: v.to(dev) for k, v in mb.items()}
+                lp, _, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
+                is_pos = mb["is_s3"] > 0.5
+                # Policy cross-entropy ONLY on genuine 3★ clears; critic & P(3★) learn from BOTH 3★ and non-3★!
+                bc_loss = (-lp[is_pos]).mean() if bool(is_pos.any().item()) else (lp.sum() * 0.0)
+                v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
+                aux_loss = max(0.25, aux_s3_coef) * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
+                loss = bc_loss + v_loss + aux_loss
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                opt.step()
+                if bool(is_pos.any().item()):
+                    losses.append(float(bc_loss.item()))
+                total_steps += int(mb["act_id"].size(0))
+            sched.step()
+            if losses:
+                last_loss = float(np.mean(losses))
     return last_loss, total_steps
 
 
@@ -2555,6 +2598,7 @@ def train_ppo(
                 weight_decay=cfg.weight_decay,
                 aux_s3_coef=cfg.aux_s3_coef,
                 rng=rng,
+                device=cfg.device,
             )
         neg_eps.clear()  # free immediately before PPO loop
         if on_status is not None:
@@ -2564,6 +2608,7 @@ def train_ppo(
                 f"epochs={cfg.bc_epochs} loss={bc_loss:.3f} ({bc_steps} steps, {time.perf_counter()-t_bc:.1f}s)"
             )
 
+    train_dev = _resolve_train_device(cfg.device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(1, cfg.updates), eta_min=cfg.lr * cfg.lr_min_ratio
@@ -2805,51 +2850,56 @@ def train_ppo(
             pi_losses, v_losses, sil_losses, aux_losses, ents = [], [], [], [], []
             mb_size = min(num_steps, max(8, cfg.minibatch_size))
 
-            for _ in range(cfg.ppo_epochs):
-                perm = torch.randperm(num_steps)
-                for start in range(0, num_steps, mb_size):
-                    idx = perm[start : start + mb_size]
-                    mb = {k: v[idx] for k, v in buf.items()}
-                    new_lp, entropy, new_val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
-                    ratio = torch.exp((new_lp - mb["old_lp"]).clamp(-10.0, 10.0))
-                    surr1 = ratio * mb["adv"]
-                    surr2 = ratio.clamp(1.0 - cfg.clip_eps, 1.0 + cfg.clip_eps) * mb["adv"]
-                    pi_loss = -torch.min(surr1, surr2).mean()
+            with _on_train_device(model, train_dev, optimizer):
+                for _ in range(cfg.ppo_epochs):
+                    perm = torch.randperm(num_steps)
+                    for start in range(0, num_steps, mb_size):
+                        idx = perm[start : start + mb_size]
+                        mb = {k: v[idx] for k, v in buf.items()}
+                        if train_dev.type != "cpu":
+                            mb = {k: v.to(train_dev) for k, v in mb.items()}
+                        new_lp, entropy, new_val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
+                        ratio = torch.exp((new_lp - mb["old_lp"]).clamp(-10.0, 10.0))
+                        surr1 = ratio * mb["adv"]
+                        surr2 = ratio.clamp(1.0 - cfg.clip_eps, 1.0 + cfg.clip_eps) * mb["adv"]
+                        pi_loss = -torch.min(surr1, surr2).mean()
 
-                    v_clipped = mb["old_val"] + (new_val - mb["old_val"]).clamp(-cfg.clip_eps, cfg.clip_eps)
-                    v_loss = 0.5 * torch.max((new_val - mb["ret"]).pow(2), (v_clipped - mb["ret"]).pow(2)).mean()
+                        v_clipped = mb["old_val"] + (new_val - mb["old_val"]).clamp(-cfg.clip_eps, cfg.clip_eps)
+                        v_loss = 0.5 * torch.max((new_val - mb["ret"]).pow(2), (v_clipped - mb["ret"]).pow(2)).mean()
 
-                    aux_loss = F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
-                    ent_mean = entropy.mean()
-                    loss = pi_loss + cfg.vf_coef * v_loss + cfg.aux_s3_coef * aux_loss - ent_coef * ent_mean
+                        aux_loss = F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
+                        ent_mean = entropy.mean()
+                        loss = pi_loss + cfg.vf_coef * v_loss + cfg.aux_s3_coef * aux_loss - ent_coef * ent_mean
 
-                    optimizer.zero_grad(set_to_none=True)
-                    loss.backward()
-                    nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
-                    optimizer.step()
-
-                    pi_losses.append(float(pi_loss.item()))
-                    v_losses.append(float(v_loss.item()))
-                    aux_losses.append(float(aux_loss.item()))
-                    ents.append(float(ent_mean.item()))
-
-                # Compact Elite-3★ SIL consolidation steps per PPO epoch
-                if cfg.sil_coef > 0.0 and sil_buf.num_episodes > 0:
-                    for _ in range(max(1, int(cfg.sil_steps_per_epoch))):
-                        s_mb = sil_buf.sample_batch(cfg.sil_batch_size, rng, stage_weights=probs)
-                        if s_mb is None:
-                            break
-                        s_lp, _, s_val, s_s3 = model.evaluate_actions(s_mb, return_star3_logit=True)
-                        adv_pos = (s_mb["ret"] - s_val.detach()).clamp(min=0.25, max=4.0) / 2.0
-                        sl = (adv_pos * (-s_lp).clamp(max=8.0)).mean()
-                        sv = 0.20 * F.smooth_l1_loss(s_val, s_mb["ret"], beta=2.0)
-                        sa = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s_s3, s_mb["is_s3"])
-                        tot_sil = cfg.sil_coef * (sl + sv + sa)
                         optimizer.zero_grad(set_to_none=True)
-                        tot_sil.backward()
+                        loss.backward()
                         nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
                         optimizer.step()
-                        sil_losses.append(float(sl.item()))
+
+                        pi_losses.append(float(pi_loss.item()))
+                        v_losses.append(float(v_loss.item()))
+                        aux_losses.append(float(aux_loss.item()))
+                        ents.append(float(ent_mean.item()))
+
+                    # Compact Elite-3★ SIL consolidation steps per PPO epoch
+                    if cfg.sil_coef > 0.0 and sil_buf.num_episodes > 0:
+                        for _ in range(max(1, int(cfg.sil_steps_per_epoch))):
+                            s_mb = sil_buf.sample_batch(cfg.sil_batch_size, rng, stage_weights=probs)
+                            if s_mb is None:
+                                break
+                            if train_dev.type != "cpu":
+                                s_mb = {k: v.to(train_dev) for k, v in s_mb.items()}
+                            s_lp, _, s_val, s_s3 = model.evaluate_actions(s_mb, return_star3_logit=True)
+                            adv_pos = (s_mb["ret"] - s_val.detach()).clamp(min=0.25, max=4.0) / 2.0
+                            sl = (adv_pos * (-s_lp).clamp(max=8.0)).mean()
+                            sv = 0.20 * F.smooth_l1_loss(s_val, s_mb["ret"], beta=2.0)
+                            sa = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s_s3, s_mb["is_s3"])
+                            tot_sil = cfg.sil_coef * (sl + sv + sa)
+                            optimizer.zero_grad(set_to_none=True)
+                            tot_sil.backward()
+                            nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                            optimizer.step()
+                            sil_losses.append(float(sl.item()))
 
             cur_lr = float(optimizer.param_groups[0]["lr"])
             scheduler.step()
@@ -3021,6 +3071,7 @@ class ReSTConfig:
     val_pool_seeds: tuple[int, ...] = (0,)
     seed: int = 42
     threads: int = 1
+    device: str = "auto"
     checkpoint_dir: Path = CHECKPOINTS_DIR
     run_name: str = "tactical_rest_v3"
 
@@ -3301,6 +3352,7 @@ def train_rest_em(
     log_path = cfg.checkpoint_dir / f"{cfg.run_name}.metrics.jsonl"
 
     total_grad_steps = max(1, cfg.rounds * cfg.m_steps_per_round)
+    train_dev = _resolve_train_device(cfg.device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=total_grad_steps, eta_min=cfg.lr * cfg.lr_min_ratio
@@ -3512,51 +3564,56 @@ def train_rest_em(
                     if ps_d.is_no_dp_regen:
                         st_w[si_d] *= float(cfg.no_dp_stage_boost)
             ce_vals, ul_vals, ent_vals = [], [], []
-            for _ in range(cfg.m_steps_per_round):
-                mb = _sample_weighted_elite_batch(
-                    buf,
-                    cfg.batch_size,
-                    rng,
-                    st_w,
-                    cfg.reward_temp,
-                    hold_act_id=env.act_hold_id,
-                    balance_hold=cfg.balance_hold,
-                    early_step_boost=cfg.early_step_boost,
-                )
-                if mb is None:
-                    break
-                lp, ent, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
-                ce = (-lp).mean()
-                v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
-                aux = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
-                loss = ce + v_loss + aux - cfg.ent_bonus * ent.mean()
+            with _on_train_device(model, train_dev, optimizer):
+                for _ in range(cfg.m_steps_per_round):
+                    mb = _sample_weighted_elite_batch(
+                        buf,
+                        cfg.batch_size,
+                        rng,
+                        st_w,
+                        cfg.reward_temp,
+                        hold_act_id=env.act_hold_id,
+                        balance_hold=cfg.balance_hold,
+                        early_step_boost=cfg.early_step_boost,
+                    )
+                    if mb is None:
+                        break
+                    if train_dev.type != "cpu":
+                        mb = {k: v.to(train_dev) for k, v in mb.items()}
+                    lp, ent, val, s3_logit = model.evaluate_actions(mb, return_star3_logit=True)
+                    ce = (-lp).mean()
+                    v_loss = 0.25 * F.smooth_l1_loss(val, mb["ret"], beta=2.0)
+                    aux = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
+                    loss = ce + v_loss + aux - cfg.ent_bonus * ent.mean()
 
-                ul_scalar = 0.0
-                if bad_steps and (cfg.unlik_coef > 0.0 or cfg.aux_s3_coef > 0.0):
-                    nb = min(len(bad_steps), max(8, cfg.batch_size // 3))
-                    b_idx = rng.integers(0, len(bad_steps), size=nb)
-                    nmb = _stack_step_dicts([bad_steps[int(j)] for j in b_idx])
-                    n_lp, _, n_val, n_s3 = model.evaluate_actions(nmb, return_star3_logit=True)
-                    nv = 0.20 * F.smooth_l1_loss(n_val, nmb["ret"], beta=2.0)
-                    na = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(n_s3, nmb["is_s3"])
-                    loss = loss + nv + na
-                    if cfg.unlik_coef > 0.0:
-                        non_wait = nmb["act_id"] < (3 * nu)
-                        if bool(non_wait.any().item()):
-                            p_bad = torch.exp(n_lp[non_wait].clamp(max=-1e-4))
-                            ul = (-torch.log((1.0 - p_bad).clamp(min=1e-4))).mean()
-                            loss = loss + cfg.unlik_coef * ul
-                            ul_scalar = float(ul.item())
+                    ul_scalar = 0.0
+                    if bad_steps and (cfg.unlik_coef > 0.0 or cfg.aux_s3_coef > 0.0):
+                        nb = min(len(bad_steps), max(8, cfg.batch_size // 3))
+                        b_idx = rng.integers(0, len(bad_steps), size=nb)
+                        nmb = _stack_step_dicts([bad_steps[int(j)] for j in b_idx])
+                        if train_dev.type != "cpu":
+                            nmb = {k: v.to(train_dev) for k, v in nmb.items()}
+                        n_lp, _, n_val, n_s3 = model.evaluate_actions(nmb, return_star3_logit=True)
+                        nv = 0.20 * F.smooth_l1_loss(n_val, nmb["ret"], beta=2.0)
+                        na = cfg.aux_s3_coef * F.binary_cross_entropy_with_logits(n_s3, nmb["is_s3"])
+                        loss = loss + nv + na
+                        if cfg.unlik_coef > 0.0:
+                            non_wait = nmb["act_id"] < (3 * nu)
+                            if bool(non_wait.any().item()):
+                                p_bad = torch.exp(n_lp[non_wait].clamp(max=-1e-4))
+                                ul = (-torch.log((1.0 - p_bad).clamp(min=1e-4))).mean()
+                                loss = loss + cfg.unlik_coef * ul
+                                ul_scalar = float(ul.item())
 
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                scheduler.step()
+                    optimizer.zero_grad(set_to_none=True)
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    optimizer.step()
+                    scheduler.step()
 
-                ce_vals.append(float(ce.item()))
-                ul_vals.append(ul_scalar)
-                ent_vals.append(float(ent.mean().item()))
+                    ce_vals.append(float(ce.item()))
+                    ul_vals.append(ul_scalar)
+                    ent_vals.append(float(ent.mean().item()))
 
             # Deterministic K=1 evaluation on train (& optional unseen val)
             tr_ev = evaluate_policy(model, env, batch_size=cfg.batch_envs, label="rest-tr")
