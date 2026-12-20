@@ -849,6 +849,22 @@ struct SimSession {
             }
         }
 
+        // Dynamic block-cap release when an active skill lowers block count (e.g., Flagbearer S1: block 1 -> 0).
+        for (int32_t u = 0; u < num_pool; ++u) {
+            PoolSlotState& s = slots[u];
+            if (s.state != 1 || s.used_block <= 0) continue;
+            const CAllySpec& as = specs[u];
+            int32_t cap = (s.skill_left > 0.0f || s.inf_active) ? as.skill_block_cnt : as.block_cnt;
+            if (s.used_block <= cap) continue;
+            for (auto& be : enemies) {
+                if (be.alive && be.blocked_by == u) {
+                    be.blocked_by = -1;
+                    s.used_block = std::max(0, s.used_block - be.block_cost);
+                    if (s.used_block <= cap) break;
+                }
+            }
+        }
+
         // Enemy movement, revive timers, regen, blocking & leaks
         alive_enemies = 0;
         for (auto& e : enemies) {
@@ -1074,6 +1090,10 @@ struct SimSession {
                     s.atk_cd = 0.0f;
                 }
             } else {
+                if (atk <= 0.0f) {
+                    s.atk_cd = 0.0f;
+                    continue;
+                }
                 for (int32_t ei = 0; ei < static_cast<int32_t>(enemies.size()); ++ei) {
                     const EnemyState& e = enemies[ei];
                     if (!e.alive || e.revive_invuln > 0.0f) continue;

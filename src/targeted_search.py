@@ -28,7 +28,10 @@ from src.rl_env import EpisodeOutcome, PreparedStage, TacticalDeploymentEnv
 from src.rl_model import (
     NUM_DIRS,
     TacticalTransformer,
+    UNIT_COL_HP_RATIO,
+    UNIT_COL_IS_DEPLOYED,
     UNIT_COL_IS_READY,
+    UNIT_COL_RECENT_DMG,
     _masked_logits,
 )
 
@@ -580,12 +583,8 @@ def search_stage_targeted(
         nonlocal best_out, best_rank, s3_cpp_found, confirmed_py_3star
         if collect_outcomes is not None:
             collect_outcomes.append(out)
-        rk = trace_rank_key(out, diag)
-        if best_rank is None or rk > best_rank:
-            best_rank = rk
-            best_out = out
-            if best_actions_out is not None:
-                best_actions_out[:] = list(acts)
+        eff_out = out
+        eff_diag = diag
         if out.stars == 3:
             s3_cpp_found += 1
             if python_verify_fn is not None:
@@ -595,22 +594,42 @@ def search_stage_targeted(
                     if best_actions_out is not None:
                         best_actions_out[:] = list(acts)
                     return True
+                # Demote C++ false-positive 3★ to its Python near-miss outcome so Phase B/C can repair it!
+                eff_out = py_o
+                if eff_diag.kind == 0:
+                    syn_kind = 2 if int(py_o.ally_deaths) > 0 else (1 if int(py_o.leaked_count) > 0 else 0)
+                    eff_diag = FailDiag(
+                        kind=syn_kind,
+                        fail_time=max(15.0, float(py_o.duration_sec) * 0.72),
+                        ally_u=-1,
+                    )
             elif stop_on_star3 and s3_cpp_found >= s3_goal:
+                rk_s3 = trace_rank_key(out, diag)
+                if best_rank is None or rk_s3 > best_rank:
+                    best_rank = rk_s3
+                    best_out = out
                 if best_actions_out is not None:
                     best_actions_out[:] = list(acts)
                 return True
 
+        rk = trace_rank_key(eff_out, eff_diag)
+        if best_rank is None or rk > best_rank:
+            best_rank = rk
+            best_out = eff_out
+            if best_actions_out is not None:
+                best_actions_out[:] = list(acts)
+
         # Maintain deduplicated top-F frontier for iterative multi-failure repair
-        sig = (int(out.stars), int(out.leaked_count), int(out.ally_deaths), tuple(acts[:3]))
+        sig = (int(eff_out.stars), int(eff_out.leaked_count), int(eff_out.ally_deaths), tuple(acts[:3]))
         replaced = False
         for idx, fe in enumerate(frontier):
             if fe.sig == sig:
                 if rk > fe.rank:
-                    frontier[idx] = _FrontierEntry(rk, list(acts), out, diag, sig, expansions=0)
+                    frontier[idx] = _FrontierEntry(rk, list(acts), eff_out, eff_diag, sig, expansions=0)
                 replaced = True
                 break
         if not replaced:
-            frontier.append(_FrontierEntry(rk, list(acts), out, diag, sig, expansions=0))
+            frontier.append(_FrontierEntry(rk, list(acts), eff_out, eff_diag, sig, expansions=0))
             frontier.sort(key=lambda e: e.rank, reverse=True)
             if len(frontier) > frontier_size:
                 frontier.pop()
@@ -778,12 +797,14 @@ def search_stage_targeted(
             return confirmed_py_3star or best_out  # type: ignore[return-value]
 
     # =====================================================================
-    # Phase C: Focused 1★ / 2★ Near-Miss Micro-Repair Polish
+    # Phase C: Focused 1★ / 2★ Near-Miss Micro-Repair Polish (Top-2 entries)
     # =====================================================================
     if used < max_b and frontier:
         frontier.sort(key=lambda e: e.rank, reverse=True)
-        top_fe = frontier[0]
-        if 1 <= top_fe.outcome.stars <= 2 and top_fe.diag.kind in (1, 2):
+        cands_c = [fe for fe in frontier if 1 <= fe.outcome.stars <= 2 and fe.diag.kind in (1, 2)][:2]
+        for top_fe in cands_c:
+            if used >= max_b:
+                break
             snaps_m: list[dict[str, object]] = []
             times_m: list[float] = []
             try:
@@ -800,37 +821,54 @@ def search_stage_targeted(
                 fail_t = float(top_fe.diag.fail_time)
                 nu = env.num_active_units
 
-                # C1: Ally-death micro-repair -> fine-grained timed RETREAT(ally_u) right before death
-                if top_fe.diag.kind == 2 and 0 <= top_fe.diag.ally_u < nu and snaps_m:
-                    ally_u = int(top_fe.diag.ally_u)
-                    ret_id = env.act_retreat_offset + ally_u
-                    # Find last snapshot strictly before fail_t (and after ally_u was deployed)
+                # C1: Ally-death micro-repair -> fine-grained timed RETREAT right before death
+                if top_fe.diag.kind == 2 and snaps_m:
                     anchor_tb = 0
                     for idx, st_t in enumerate(times_m):
                         if st_t <= fail_t - 0.5:
                             anchor_tb = idx
                         else:
                             break
-                    for lead_sec in (1.0, 2.5, 4.5, 0.5):
-                        if used >= max_b:
-                            break
-                        target_ret_t = max(times_m[anchor_tb], fail_t - lead_sec)
-                        delta_adv = max(0.0, target_ret_t - times_m[anchor_tb])
-                        env.restore_snapshot(snaps_m[anchor_tb])
-                        done_a, o_adv = _advance_exact_sec(env, delta_adv)
-                        if done_a or not bool(o_adv["action_mask"][ret_id].item()):
-                            continue
-                        n_obs, _, done_r, o_imm = env.step(ret_id, 0, 0)
-                        prefix_r = top_fe.actions[:anchor_tb] + [(ret_id, 0, 0)]
-                        if done_r and o_imm is not None:
-                            a_tr, o_tr, d_tr = prefix_r, o_imm, env.get_fail_diag()
-                        else:
-                            a_tr, o_tr, d_tr = _rollout_tail(
-                                model, env, n_obs, prefix_r, temp=0.0, block_hold_until_t=fail_t + 10.0
-                            )
-                        used += 1
-                        if _register(a_tr, o_tr, d_tr):
-                            return confirmed_py_3star or best_out  # type: ignore[return-value]
+                    retreat_targets: list[int] = []
+                    if 0 <= top_fe.diag.ally_u < nu:
+                        retreat_targets = [int(top_fe.diag.ally_u)]
+                    else:
+                        a_obs = env.restore_snapshot(snaps_m[anchor_tb])
+                        scored_ret: list[tuple[float, int]] = []
+                        for u_i in range(nu):
+                            if not bool(a_obs["unit_valid"][u_i].item()):
+                                continue
+                            if float(a_obs["units"][u_i, UNIT_COL_IS_DEPLOYED].item()) <= 0.5:
+                                continue
+                            hpr = float(a_obs["units"][u_i, UNIT_COL_HP_RATIO].item())
+                            rdmg = float(a_obs["units"][u_i, UNIT_COL_RECENT_DMG].item())
+                            scored_ret.append((rdmg - hpr, u_i))
+                        scored_ret.sort(reverse=True)
+                        retreat_targets = [u_i for _, u_i in scored_ret[:2]]
+
+                    leads = (1.0, 2.5, 4.5, 0.5) if len(retreat_targets) == 1 else (1.0, 2.5)
+                    for ally_u in retreat_targets:
+                        ret_id = env.act_retreat_offset + ally_u
+                        for lead_sec in leads:
+                            if used >= max_b:
+                                break
+                            target_ret_t = max(times_m[anchor_tb], fail_t - lead_sec)
+                            delta_adv = max(0.0, target_ret_t - times_m[anchor_tb])
+                            env.restore_snapshot(snaps_m[anchor_tb])
+                            done_a, o_adv = _advance_exact_sec(env, delta_adv)
+                            if done_a or not bool(o_adv["action_mask"][ret_id].item()):
+                                continue
+                            n_obs, _, done_r, o_imm = env.step(ret_id, 0, 0)
+                            prefix_r = top_fe.actions[:anchor_tb] + [(ret_id, 0, 0)]
+                            if done_r and o_imm is not None:
+                                a_tr, o_tr, d_tr = prefix_r, o_imm, env.get_fail_diag()
+                            else:
+                                a_tr, o_tr, d_tr = _rollout_tail(
+                                    model, env, n_obs, prefix_r, temp=0.0, block_hold_until_t=fail_t + 10.0
+                                )
+                            used += 1
+                            if _register(a_tr, o_tr, d_tr):
+                                return confirmed_py_3star or best_out  # type: ignore[return-value]
 
                 # C2: Facing-direction flip of last 2 deployed units before `fail_t`
                 dep_steps = [
@@ -892,6 +930,41 @@ def search_stage_targeted(
                             else:
                                 a_tr, o_tr, d_tr = _rollout_tail(
                                     model, env, n_obs, prefix_s, temp=0.0, block_hold_until_t=fail_t + 12.0
+                                )
+                            used += 1
+                            if _register(a_tr, o_tr, d_tr):
+                                return confirmed_py_3star or best_out  # type: ignore[return-value]
+
+                # C4: Late-stage targeted insertion (`fail_t - 4.0s`) for near-miss leaks/deaths
+                if used < max_b and snaps_m:
+                    anchor_c4 = 0
+                    for idx, st_t in enumerate(times_m):
+                        if st_t <= max(0.0, fail_t - 4.0):
+                            anchor_c4 = idx
+                        else:
+                            break
+                    target_c4_t = max(times_m[anchor_c4], fail_t - 4.0)
+                    delta_c4 = max(0.0, target_c4_t - times_m[anchor_c4])
+                    env.restore_snapshot(snaps_m[anchor_c4])
+                    done_c4, o_c4 = _advance_exact_sec(env, delta_c4)
+                    if not done_c4:
+                        c4_cands = propose_targeted_actions(
+                            model, env, o_c4, top_fe.diag, max_cands=2, allow_dp_wait=False
+                        )
+                        for c4_act in c4_cands[:2]:
+                            if used >= max_b:
+                                break
+                            env.restore_snapshot(snaps_m[anchor_c4])
+                            done_c4b, _ = _advance_exact_sec(env, delta_c4)
+                            if done_c4b:
+                                continue
+                            n_obs, _, done_4, o_imm = env.step(*c4_act)
+                            prefix_4 = top_fe.actions[:anchor_c4] + [c4_act]
+                            if done_4 and o_imm is not None:
+                                a_tr, o_tr, d_tr = prefix_4, o_imm, env.get_fail_diag()
+                            else:
+                                a_tr, o_tr, d_tr = _rollout_tail(
+                                    model, env, n_obs, prefix_4, temp=0.0, block_hold_until_t=fail_t + 12.0
                                 )
                             used += 1
                             if _register(a_tr, o_tr, d_tr):

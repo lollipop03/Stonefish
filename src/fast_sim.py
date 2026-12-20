@@ -650,6 +650,13 @@ def pack_loadout_template(
     roster: UserRoster | None = None,
 ) -> PackedAllyTemplate:
     """Convert an `OperatorLoadout` into a compact C-ready combat/redeploy template."""
+    from src.battle_sim import (
+        _lookup_module_attr_bonuses,
+        _lookup_potential_bonuses,
+        _lookup_skill_level_data,
+        _resolve_phase_talents,
+    )
+
     op = loadout.operator
     f = loadout.features
     spec = resolve_operator_spec(op, roster) if roster is not None else None
@@ -660,7 +667,8 @@ def pack_loadout_template(
     cyc = loadout.cycle
     inact = cyc.inactive
     act = cyc.active
-    sk = loadout.skill
+    no_skill_forced = bool(spec is not None and spec.skill_slot_override == 0)
+    sk = None if no_skill_forced else loadout.skill
 
     sub = (op.sub_profession_id or "").lower()
     is_ranged = f.get("is_ranged", 0.0) >= 0.5
@@ -672,11 +680,9 @@ def pack_loadout_template(
     )
     air_prio = int(f.get("air_priority", 0.0) >= 0.5 or sub in ("fastshot", "hunter"))
     reveals_stealth = int(f.get("cap_stealth_reveal", 0.0) >= 0.5)
-    respawn = max(5.0, float(op.respawn_time or 70.0))
-    is_fast_redeploy = int(
+    is_fast_redeploy_flag = bool(
         f.get("cap_fast_redeploy", 0.0) >= 0.5
         or sub in ("executor", "merchant", "agent")
-        or respawn <= 35.0
     )
     cannot_be_healed = int(
         f.get("cannot_be_healed", 0.0) >= 0.5
@@ -688,60 +694,260 @@ def pack_loadout_template(
 
     base_splash = 1.25 if sub in ("aoesniper", "bombarder") else (1.15 if sub in ("splashcaster", "fortress") else 0.0)
     skill_splash = base_splash
-    base_blk = max(0, int(inact.inactive_block))
-    sk_blk = max(0, int(act.active_block))
 
-    sp_cost = float(sk.sp_cost) if sk is not None else 0.0
-    init_sp = float(sk.init_sp) if sk is not None else 0.0
-    sp_mode = _encode_sp_mode(sk.sp_type) if sk is not None else 3
-    skill_trigger = classify_skill_trigger(loadout)
-    sk_dur = float(sk.duration) if sk is not None and sk.duration > 0 else 0.0
-    if sk is not None and (sk.is_infinite or sk.duration < 0):
-        sk_dur = 999.0
+    b_dmg_str = op.basic_damage_type
+    a_dmg_str = b_dmg_str if no_skill_forced else act.damage_type
+    is_pure_heal = (b_dmg_str == "HEAL") and (a_dmg_str == "HEAL")
 
+    has_dp_skill = False
     dp_gain = 0.0
     if sk is not None and f.get("cap_dp_gen", 0.0) >= 0.5:
-        bb = sk.blackboard or {}
-        dp_gain = float(bb.get("value", 0.0) or bb.get("cost", 0.0) or 0.0)
-        if dp_gain <= 0.0:
-            dp_gain = 12.0 if sub == "bearer" else (8.0 if op.profession == "PIONEER" else 4.0)
+        sdesc_dp = sk.description or ""
+        bb_dp = sk.blackboard or {}
+        has_dp_skill = (
+            sub == "bearer"
+            or "코스트" in sdesc_dp
+            or ("cost" in bb_dp and float(bb_dp.get("cost") or 0.0) > 0.0)
+        )
+        if has_dp_skill:
+            dp_gain = float(bb_dp.get("value", 0.0) or bb_dp.get("cost", 0.0) or 0.0)
+            if dp_gain <= 0.0:
+                dp_gain = 14.0 if sub == "bearer" else (9.0 if op.profession == "PIONEER" else 4.0)
+            dp_gain = max(4.0, min(22.0, dp_gain))
 
-    max_hp = max(100.0, float(inact.inactive_hp or op.effective_hp) * hp_scale)
-    base_def = max(0.0, float(inact.inactive_def or op.effective_def) * def_scale)
-    skill_def = max(base_def * 0.5, float(act.active_def or base_def) * def_scale)
-    base_res = max(0.0, float(inact.inactive_res or op.effective_magic_resistance))
-    skill_res = max(0.0, float(act.active_res if act.active_res is not None else base_res))
+    use_exact_phase_stats = bool(
+        spec is not None
+        and op.phases
+        and (
+            spec.phase < op.max_phase
+            or spec.level < op.max_level
+            or spec.favor_percent != 100
+            or spec.skill_level is not None
+            or spec.potential_rank > 0
+            or spec.equip_level > 0
+            or no_skill_forced
+        )
+    )
+
+    eff_cost = float(op.cost)
+    respawn = max(5.0, float(op.respawn_time or 70.0))
+    base_hits = max(1, int(inact.inactive_hit_count))
+    skill_hits = 1 if no_skill_forced else max(1, int(act.hit_count))
+
+    if use_exact_phase_stats and spec is not None:
+        cur_st = op.stats_at(spec.phase, spec.level, spec.favor_percent)
+        max_hp = max(300.0, float(round(float(cur_st["hp"]))))
+        inact_atk = 0.0 if not inact.can_attack else max(50.0, float(round(float(cur_st["atk"]))))
+        base_def = float(round(float(cur_st["defense"])))
+        base_res = float(round(float(cur_st["magic_resistance"])))
+        inact_int = max(0.35, float(cur_st["base_attack_time"]))
+        eff_cost = float(cur_st["cost"])
+        base_blk = max(0, int(round(cur_st["block_cnt"])))
+        respawn = max(5.0, float(cur_st["respawn_time"]))
+
+        pot_aspd = 0.0
+        if spec.potential_rank > 0:
+            pbon = _lookup_potential_bonuses(op.char_id, spec.potential_rank)
+            max_hp = max(300.0, max_hp + pbon.get("MAX_HP", 0.0))
+            if inact.can_attack:
+                inact_atk = max(50.0, inact_atk + pbon.get("ATK", 0.0))
+            base_def = max(0.0, base_def + pbon.get("DEF", 0.0))
+            base_res = max(0.0, base_res + pbon.get("MAGIC_RESISTANCE", 0.0))
+            eff_cost = max(0.0, eff_cost + pbon.get("COST", 0.0))
+            respawn = max(1.0, respawn + pbon.get("RESPAWN_TIME", 0.0))
+            pot_aspd += pbon.get("ATTACK_SPEED", 0.0)
+
+        if spec.equip_id and spec.equip_level > 0:
+            ebon = _lookup_module_attr_bonuses(spec.equip_id, spec.equip_level)
+            max_hp = max(300.0, max_hp + ebon.get("max_hp", 0.0))
+            if inact.can_attack:
+                inact_atk = max(50.0, inact_atk + ebon.get("atk", 0.0))
+            base_def = max(0.0, base_def + ebon.get("def", 0.0))
+            base_res = max(0.0, base_res + ebon.get("magic_resistance", 0.0))
+            eff_cost = max(0.0, eff_cost + ebon.get("cost", 0.0))
+            base_blk = max(0, base_blk + int(round(ebon.get("block_cnt", 0.0))))
+            respawn = max(1.0, respawn + ebon.get("respawn_time", 0.0))
+            pot_aspd += ebon.get("attack_speed", 0.0)
+
+        if abs(pot_aspd) > 1e-6:
+            inact_int = max(0.25, inact_int / max(0.2, 1.0 + pot_aspd / 100.0))
+
+        active_talents = _resolve_phase_talents(op, spec.phase, spec.level, spec.potential_rank)
+        tal_aspd_add = 0.0
+        for tal_p in active_talents:
+            td_p = tal_p.description or ""
+            tbb_p = tal_p.blackboard or {}
+            if any(
+                kw in td_p
+                for kw in (
+                    "적", "범위 내", "편성", "배치 후", "스택", "중첩", "처치", "저지", "스킬",
+                    "HP가", "초마다", "대역", "확률", "공격 시", "피격", "소환",
+                )
+            ):
+                continue
+            if 0.0 < float(tbb_p.get("atk", 0.0)) <= 0.35 and "공격력" in td_p and inact.can_attack:
+                inact_atk = float(round(inact_atk * (1.0 + float(tbb_p["atk"]))))
+            if 0.0 < float(tbb_p.get("max_hp", 0.0)) <= 0.35 and "HP" in td_p:
+                max_hp = float(round(max_hp * (1.0 + float(tbb_p["max_hp"]))))
+            if 0.0 < float(tbb_p.get("def", 0.0)) <= 0.40 and "방어력" in td_p:
+                base_def = float(round(base_def * (1.0 + float(tbb_p["def"]))))
+            if 0.0 < float(tbb_p.get("attack_speed", 0.0)) <= 30.0 and "공격 속도" in td_p:
+                tal_aspd_add += float(tbb_p["attack_speed"])
+            if 0.0 < float(tbb_p.get("magic_resistance", 0.0)) <= 30.0 and "마법 저항" in td_p:
+                base_res = min(95.0, base_res + float(tbb_p["magic_resistance"]))
+        if tal_aspd_add > 0.0:
+            inact_int = max(0.25, inact_int / (1.0 + tal_aspd_add / 100.0))
+
+        if no_skill_forced:
+            act_atk = inact_atk
+            skill_def = base_def
+            skill_res = base_res
+            act_int = inact_int
+        else:
+            atk_ratio = float(act.active_atk_per_hit or act.active_atk) / max(1.0, float(inact.inactive_atk or 1.0))
+            def_ratio = (
+                float(act.active_def) / max(1.0, float(inact.inactive_def))
+                if float(inact.inactive_def) > 1.0
+                else 1.0
+            )
+            act_atk = 0.0 if act.stops_attacking else max(inact_atk * 0.5, inact_atk * atk_ratio)
+            skill_def = max(base_def * 0.5, base_def * def_ratio)
+            res_delta = (
+                float(act.active_res) - float(inact.inactive_res or op.effective_magic_resistance)
+                if act.active_res is not None
+                else 0.0
+            )
+            skill_res = max(0.0, base_res + res_delta)
+            act_int = max(0.20, float(act.active_interval or inact_int) * (inact_int / max(0.35, float(inact.inactive_interval or inact_int))))
+        respawn = max(5.0, respawn)
+    else:
+        max_hp = max(300.0, float(inact.inactive_hp or op.effective_hp) * hp_scale)
+        base_def = max(0.0, float(inact.inactive_def or op.effective_def) * def_scale)
+        skill_def = max(base_def * 0.5, float(act.active_def or base_def) * def_scale)
+        base_res = max(0.0, float(inact.inactive_res or op.effective_magic_resistance))
+        skill_res = max(0.0, float(act.active_res if act.active_res is not None else base_res))
+        inact_atk = 0.0 if not inact.can_attack else max(50.0, float(inact.inactive_atk) * atk_scale)
+        act_atk = (
+            0.0
+            if act.stops_attacking
+            else max(inact_atk * 0.5, float(act.active_atk_per_hit or act.active_atk) * atk_scale)
+        )
+        inact_int = max(0.35, float(inact.inactive_interval or op.base_attack_time or 1.0))
+        act_int = max(0.25, float(act.active_interval or inact_int))
+        base_blk = max(0, int(inact.inactive_block))
+        active_talents = list(op.talents)
+
+    is_fast_redeploy = int(is_fast_redeploy_flag or respawn <= 35.0)
+    if no_skill_forced:
+        sk_blk = base_blk
+    elif int(act.active_block) == 0:
+        sk_blk = 0
+    else:
+        sk_blk = max(0, base_blk + (int(act.active_block) - int(inact.inactive_block)))
+
+    eff_base_targets = (
+        max(1, base_blk)
+        if sub in ("centurion", "reaper")
+        else max(1, int(inact.inactive_max_targets))
+    )
+    eff_active_targets = eff_base_targets if no_skill_forced else max(1, int(act.max_targets))
 
     base_hps = max(0.0, float(inact.trait_self_hps))
     sk_hps = base_hps
     if sk is not None and sk.blackboard:
-        bb = sk.blackboard
-        hp_rec_ratio = float(bb.get("hp_recovery_per_sec_by_max_hp_ratio", 0.0) or 0.0)
-        hp_rec_flat = float(bb.get("hp_recovery_per_sec", 0.0) or 0.0)
+        bb_h = sk.blackboard
+        hp_rec_ratio = float(bb_h.get("hp_recovery_per_sec_by_max_hp_ratio", 0.0) or 0.0)
+        hp_rec_flat = float(bb_h.get("hp_recovery_per_sec", 0.0) or 0.0)
         if hp_rec_ratio > 0.0:
             sk_hps = max(sk_hps, base_hps + max_hp * hp_rec_ratio)
         if hp_rec_flat > 0.0:
             sk_hps = max(sk_hps, base_hps + hp_rec_flat)
 
-    base_hits = max(1, int(inact.inactive_hit_count))
-    skill_hits = max(1, int(act.hit_count))
-    inact_atk = 0.0 if not inact.can_attack else max(1.0, float(inact.inactive_atk) * atk_scale)
-    act_atk = (
-        0.0
-        if act.stops_attacking
-        else max(1.0, float(act.active_atk_per_hit or act.active_atk) * atk_scale)
-    )
-    inact_int = max(0.20, float(inact.inactive_interval or op.base_attack_time or 1.0))
-    act_int = max(0.20, float(act.active_interval or inact_int))
+    sp_cost = float(sk.sp_cost) if sk is not None else 0.0
+    init_sp = float(sk.init_sp) if sk is not None else 0.0
+    sp_mode = _encode_sp_mode(sk.sp_type) if sk is not None else 3
+    skill_trigger = classify_skill_trigger(loadout) if sk is not None else TRIGGER_AUTO_OR_PASSIVE
+    sk_dur = 0.0
+    if sk is not None:
+        if sk.is_infinite or sk.duration < 0:
+            sk_dur = 999.0
+        elif not sk.is_ammo and sk.duration > 0:
+            sk_dur = float(sk.duration)
+
+    if spec is not None and spec.skill_level is not None and sk is not None:
+        lv_data = _lookup_skill_level_data(sk.skill_id, spec.skill_level)
+        if lv_data is not None:
+            sp_d = lv_data.get("spData") or {}
+            if "spCost" in sp_d:
+                sp_cost = float(sp_d["spCost"])
+            if "initSp" in sp_d:
+                init_sp = float(sp_d["initSp"])
+            lv_stype = str(lv_data.get("skillType") or "MANUAL").upper()
+            lv_dur = float(lv_data.get("duration") or 0.0)
+            is_inf_lv = bool(sk.is_infinite or lv_dur < 0.0)
+            if is_inf_lv:
+                sk_dur = 999.0
+            elif not sk.is_ammo:
+                sk_dur = lv_dur if lv_dur > 0.0 else 0.0
+            if lv_stype in ("AUTO", "PASSIVE") or sp_cost <= 0.0:
+                skill_trigger = TRIGGER_AUTO_OR_PASSIVE
+            elif is_inf_lv:
+                skill_trigger = TRIGGER_MANUAL_INFINITE
+            else:
+                skill_trigger = TRIGGER_MANUAL_TIMED
+
+            bb_lv: dict[str, float] = {}
+            for item in lv_data.get("blackboard") or []:
+                if isinstance(item, dict) and item.get("key") is not None and item.get("value") is not None:
+                    try:
+                        bb_lv[str(item["key"])] = float(item["value"])
+                    except (TypeError, ValueError):
+                        pass
+
+            if not act.stops_attacking:
+                atk_pct = float(bb_lv.get("atk", 0.0))
+                if is_pure_heal:
+                    heal_sc = float(bb_lv.get("heal_scale", 1.0))
+                    if heal_sc <= 0.0:
+                        heal_sc = 1.0
+                    elif heal_sc < 1.0:
+                        hot_dur = float(bb_lv.get("duration", 0.0))
+                        heal_sc = (
+                            (1.0 + heal_sc * min(4.0, hot_dur))
+                            if ("초당" in (sk.description or "") and hot_dur > 0.0)
+                            else 1.0
+                        )
+                    act_atk = max(inact_atk * 0.5, inact_atk * (1.0 + max(-0.5, atk_pct)) * heal_sc)
+                else:
+                    atk_sc_raw = float(bb_lv.get("attack@atk_scale", 0.0))
+                    if atk_sc_raw <= 0.0:
+                        atk_sc_raw = float(bb_lv.get("atk_scale", 1.0))
+                    atk_sc = atk_sc_raw if atk_sc_raw > 0.0 else 1.0
+                    lib_m = (1.0 + 2.0 * max(1.0, float(bb_lv.get("trait_up", 1.0)))) if sub == "librator" else 1.0
+                    act_atk = max(inact_atk * 0.5, inact_atk * lib_m * (1.0 + max(-0.5, atk_pct)) * atk_sc)
+            def_pct = float(bb_lv.get("def", 0.0))
+            skill_def = max(0.0, base_def * (1.0 + max(-0.8, def_pct)))
+            if "magic_resistance" in bb_lv:
+                mr_v = float(bb_lv["magic_resistance"])
+                skill_res = max(0.0, base_res + mr_v)
+            aspd_add = float(bb_lv.get("attack_speed", 0.0))
+            bat_add = float(bb_lv.get("base_attack_time", 0.0))
+            act_int = max(0.25, (inact_int + bat_add) / max(0.2, 1.0 + aspd_add / 100.0))
+            lv_max_t = int(round(float(bb_lv.get("attack@max_target") or bb_lv.get("max_target") or 0.0)))
+            if lv_max_t >= 1:
+                eff_active_targets = lv_max_t
+            lv_hits = int(round(float(bb_lv.get("attack@times") or bb_lv.get("times") or 0.0)))
+            if lv_hits >= 1:
+                skill_hits = lv_hits
+            if has_dp_skill:
+                lv_dp = float(bb_lv.get("value") or bb_lv.get("cost") or dp_gain)
+                dp_gain = max(4.0, min(22.0, lv_dp))
+            lv_hr = float(bb_lv.get("hp_recovery_per_sec_by_max_hp_ratio", 0.0) or 0.0)
+            lv_hf = float(bb_lv.get("hp_recovery_per_sec", 0.0) or 0.0)
+            if lv_hr > 0.0 or lv_hf > 0.0:
+                sk_hps = max(base_hps, base_hps + max_hp * lv_hr + lv_hf)
 
     # Enemy-targeting & damage-mitigation fidelity fields (mirroring battle_sim.py)
-    from src.battle_sim import _resolve_phase_talents
-
-    if spec is not None:
-        active_talents = _resolve_phase_talents(op, spec.phase, spec.level, spec.potential_rank)
-    else:
-        active_talents = list(op.talents)
-
     eff_taunt = int(getattr(op, "taunt_level", 0) or 0)
     dodge_prob = 0.50 if sub == "stalker" else 0.0
     if sub == "stalker" and eff_taunt >= 0:
@@ -784,7 +990,7 @@ def pack_loadout_template(
             sk_stealth = 1
 
     return PackedAllyTemplate(
-        cost=max(1.0, float(op.cost)),
+        cost=max(1.0, eff_cost),
         rarity=int(op.rarity),
         max_hp=max_hp,
         defense=base_def,
@@ -796,13 +1002,13 @@ def pack_loadout_template(
         base_atk=inact_atk,
         base_hits=base_hits,
         base_interval=inact_int,
-        base_targets=max(1, int(inact.inactive_max_targets)),
+        base_targets=eff_base_targets,
         base_dmg_type=_encode_dmg_type(inact.damage_type),
         base_splash=base_splash,
         skill_atk=act_atk,
         skill_hits=skill_hits,
         skill_interval=act_int,
-        skill_targets=max(1, int(act.max_targets)),
+        skill_targets=eff_active_targets,
         skill_dmg_type=_encode_dmg_type(act.damage_type),
         skill_splash=skill_splash,
         sp_cost=sp_cost,

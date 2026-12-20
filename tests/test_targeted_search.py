@@ -110,3 +110,65 @@ def test_targeted_search_p1_and_p2_python_verified() -> None:
         assert out_p2.total_enemies > 0
     finally:
         env_p2.close()
+
+
+def test_targeted_search_python_demoted_3star_triggers_repair() -> None:
+    """Verify a C++ 3★ candidate demoted by Python keeps searching & repairs instead of stopping early."""
+    from dataclasses import replace
+    from pathlib import Path
+    from src.rl_env import TacticalDeploymentEnv, load_prepared_stages
+    from src.rl_model import TacticalTransformer
+    from src.targeted_search import search_stage_targeted
+
+    stages, cat4 = load_prepared_stages(["0-1"], min_rarity=1, max_rarity=4, dt=0.25, max_tiles=40)
+    model, _ = TacticalTransformer.load_checkpoint(Path("checkpoints/v6_ctrl_xfmr_small.best.pt"))
+    model.eval()
+    env = TacticalDeploymentEnv(
+        stages,
+        cat4,
+        pool_size=12,
+        backend="cpp",
+        max_tiles=40,
+        use_p1_squad=True,
+        p1_archetype="auto",
+        guard_premature_hold=True,
+        stage_levels={"0-1": (0, 5)},
+    )
+    try:
+        pool = env.default_pool_for_stage(0)
+        verify_calls = 0
+        demoted = 0
+
+        def _fake_py_verify(cand):
+            nonlocal verify_calls, demoted
+            verify_calls += 1
+            if demoted == 0 and cand.stars == 3:
+                demoted += 1
+                return replace(
+                    cand,
+                    backend="python",
+                    cleared=False,
+                    stars=1,
+                    leaked_count=2,
+                    life_points_left=max(0, cand.max_life_points - 2),
+                    enemies_killed=max(0, cand.enemies_killed - 2),
+                    reward=-2.0,
+                )
+            return replace(cand, backend="python")
+
+        out = search_stage_targeted(
+            model,
+            env,
+            0,
+            pool,
+            budget=8,
+            stop_on_star3=True,
+            python_verify_fn=_fake_py_verify,
+        )
+        assert demoted == 1
+        assert verify_calls >= 2
+        assert out.stars == 3
+        assert out.backend == "python"
+    finally:
+        env.close()
+

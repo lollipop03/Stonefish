@@ -187,3 +187,76 @@ def test_spatial_joint_targeted_search_buffer_ppo_and_rest(tmp_path: Path) -> No
         assert len(hist_r) == 1 and m_rest.arch == "spatial_joint"
     finally:
         env.close()
+
+
+def test_ppo_balanced_p2_kl_grpo_smoke(tmp_path: Path) -> None:
+    """Smoke test `train_ppo` with balanced P1/P2 sampling, `grpo_group_size=2`, `kl_coef>0`, and `init_buffer_path`."""
+    from dataclasses import replace
+    import math
+    from src.rl_env import TacticalDeploymentEnv, load_prepared_stages
+    from src.rl_model import TacticalTransformer, TransformerConfig
+    from src.rl_train import EliteStar3Buffer, PPOConfig, train_ppo
+
+    stages, cat4 = load_prepared_stages(["synth:corridor"], min_rarity=1, max_rarity=4, dt=0.25, max_tiles=40)
+    env = TacticalDeploymentEnv(
+        stages,
+        cat4,
+        pool_size=12,
+        backend="cpp",
+        max_tiles=40,
+        use_p1_squad=True,
+        use_p2_template=True,
+        guard_premature_hold=True,
+    )
+    try:
+        cfg = TransformerConfig.from_preset("tiny", arch="spatial_joint", ffn_type="swiglu", enemy_spatial_bias=True)
+        model = TacticalTransformer(cfg)
+
+        # Build a minimal valid 3★ buffer episode so `init_buffer_path` is exercised deterministically.
+        bpath = tmp_path / "seed_buf.pt"
+        obs = env.reset(0)
+        pool = list(env.active_pool_indices)
+        trs = []
+        done = False
+        out = None
+        while not done:
+            pf = env.tile_pair_features(0)
+            df = env.dir_features(0, 0)
+            a_i = env.act_hold_id if bool(obs["action_mask"][env.act_hold_id].item()) else env.act_wait_id
+            n_obs, rw, done, out = env.step(a_i, 0, 0)
+            trs.append((obs, obs["tile_action_mask"][0], pf, df, int(a_i), 0, 0, 0.0, 0.0, float(rw)))
+            obs = n_obs
+        assert out is not None
+        ebuf = EliteStar3Buffer(max_per_stage=2, max_total_eps=8)
+        added = ebuf.add(0, pool, replace(out, cleared=True, stars=3, leaked_count=0, ally_deaths=0), trs, min_stars=3)
+        assert added
+        ebuf.save(bpath, [s.stage.code for s in stages])
+
+        p_cfg = PPOConfig(
+            updates=2,
+            episodes_per_update=4,
+            batch_envs=2,
+            ppo_epochs=1,
+            minibatch_size=8,
+            p2_ratio=0.5,
+            kl_coef=0.05,
+            grpo_group_size=2,
+            init_buffer_path=bpath,
+            sil_coef=0.2,
+            sil_steps_per_epoch=1,
+            sil_batch_size=8,
+            eval_every=2,
+            checkpoint_dir=tmp_path,
+            run_name="sj_grpo_smoke",
+            threads=1,
+        )
+        statuses: list[str] = []
+        trained, hist, best_pt = train_ppo(env, cfg, p_cfg, on_status=statuses.append)
+        assert len(hist) == 2
+        assert best_pt.exists()
+        assert all(math.isfinite(m.policy_loss) and math.isfinite(m.value_loss) for m in hist)
+        assert any("[PPO init buf] loaded 1 eps" in s for s in statuses)
+        assert trained.cfg.arch == "spatial_joint"
+    finally:
+        env.close()
+

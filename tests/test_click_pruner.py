@@ -116,3 +116,36 @@ def test_click_pruner_and_certificate_on_0_5(tmp_path: Path) -> None:
     )
     assert e2_cert["spec"]["skill_level"] == 10
     assert json.loads(e2_cert_path.read_text(encoding="utf-8"))["spec"]["skill_level"] == 10
+
+
+def test_p1_portfolio_multi_policy_budget_split(tmp_path: Path) -> None:
+    """Verify multi-policy portfolio splits `search_k` & `verify_top_m` evenly across checkpoints."""
+    from src.p1_portfolio import run_p1_portfolio
+
+    out_json = tmp_path / "p3_split.json"
+    res = run_p1_portfolio(
+        stage_specs=["0-5"],
+        policy_ckpts=[
+            Path("checkpoints/v6_ctrl_xfmr_small.best.pt"),
+            Path("checkpoints/v6_sj_small.best.pt"),
+        ],
+        arms=("p1_auto",),
+        search_k=4,
+        search_mode="targeted",
+        verify_top_m=4,
+        prune_clicks=False,
+        out_json=out_json,
+    )
+    assert out_json.exists()
+    assert res["meta"]["search_k"] == 4
+    assert res["meta"]["per_policy_search_k"] == 2
+    assert res["meta"]["per_policy_verify_top_m"] == 2
+    arms = res["arms"]
+    assert len(arms) == 2
+    assert "p1_auto@v6_ctrl_xfmr_small.best" in arms
+    assert "p1_auto@v6_sj_small.best" in arms
+    assert arms["p1_auto@v6_ctrl_xfmr_small.best"]["policy_ckpt"] == "checkpoints/v6_ctrl_xfmr_small.best.pt"
+    assert arms["p1_auto@v6_sj_small.best"]["policy_ckpt"] == "checkpoints/v6_sj_small.best.pt"
+    assert res["portfolio"]["portfolio_s3"] == 1
+    assert res["portfolio"]["best_single_arm"] in arms
+

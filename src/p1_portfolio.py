@@ -90,6 +90,7 @@ def run_p1_portfolio(
     *,
     stage_specs: Sequence[str],
     policy_ckpt: Path = Path("checkpoints/v4_p1_4star_s1.best.pt"),
+    policy_ckpts: Sequence[Path] | None = None,
     squad_ckpt: Path = Path("checkpoints/v4_squad_xfmr.best.pt"),
     arms: Sequence[str] = PORTFOLIO_ARMS,
     search_k: int = 24,
@@ -106,13 +107,16 @@ def run_p1_portfolio(
     t_start = time.perf_counter()
     git_head = current_git_head()
 
+    ckpts = [Path(p) for p in policy_ckpts] if policy_ckpts else [Path(policy_ckpt)]
+    multi_policy = len(ckpts) >= 2
+    per_k = max(1, int(search_k) // len(ckpts)) if multi_policy else int(search_k)
+    per_vtm = max(1, int(verify_top_m) // len(ckpts)) if multi_policy else int(verify_top_m)
+
     stages, cat4 = load_prepared_stages(
         list(stage_specs), min_rarity=1, max_rarity=4, dt=0.25, max_tiles=40, warm_ranges=False
     )
     recs = {c: v for c, v in stage_recommendations().items() if v is not None}
     prov_map = stage_level_provenance()
-    policy, _ = TacticalTransformer.load_checkpoint(policy_ckpt)
-    policy.eval()
     sq_mod, _ = SquadSelectorTransformer.load_checkpoint(squad_ckpt)
     sq_mod.eval()
 
@@ -134,7 +138,10 @@ def run_p1_portfolio(
         "meta": {
             "stage_specs": list(stage_specs),
             "n_maps": len(stage_codes),
-            "policy_ckpt": str(policy_ckpt),
+            "policy_ckpt": str(ckpts[0]),
+            "policy_ckpts": [str(p) for p in ckpts],
+            "per_policy_search_k": int(per_k),
+            "per_policy_verify_top_m": int(per_vtm),
             "squad_ckpt": str(squad_ckpt),
             "arms": list(arms),
             "search_k": int(search_k),
@@ -153,59 +160,64 @@ def run_p1_portfolio(
             out_json.parent.mkdir(parents=True, exist_ok=True)
             out_json.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    # Store full Python EpisodeOutcome & squad pool per (code, arm) so winner can be pruned without re-searching.
-    best_candidates: dict[str, list[tuple[str, Any, list[int]]]] = {c: [] for c in stage_codes}
+    # Store full Python EpisodeOutcome & squad pool per (code, arm_key) so winner can be pruned without re-searching.
+    best_candidates: dict[str, list[tuple[str, str, Any, list[int]]]] = {c: [] for c in stage_codes}
 
-    for arm in arms:
-        if arm in ("p1_auto", "p1_aoe_phys", "p1_arts_heavy", "anti_air"):
-            arch = arm.removeprefix("p1_")
-            kw: dict[str, Any] = {"use_p1_squad": True, "p1_archetype": arch, "squad_selector": None}
-        elif arm == "squad_xfmr_greedy":
-            kw = {"use_p1_squad": False, "p1_archetype": "auto", "squad_selector": sq_mod}
-        else:
-            raise ValueError(f"Unknown portfolio arm: {arm}")
+    for ckpt_path in ckpts:
+        policy, _ = TacticalTransformer.load_checkpoint(ckpt_path)
+        policy.eval()
+        for arm in arms:
+            arm_key = f"{arm}@{ckpt_path.stem}" if multi_policy else arm
+            if arm in ("p1_auto", "p1_aoe_phys", "p1_arts_heavy", "anti_air"):
+                arch = arm.removeprefix("p1_")
+                kw: dict[str, Any] = {"use_p1_squad": True, "p1_archetype": arch, "squad_selector": None}
+            elif arm == "squad_xfmr_greedy":
+                kw = {"use_p1_squad": False, "p1_archetype": "auto", "squad_selector": sq_mod}
+            else:
+                raise ValueError(f"Unknown portfolio arm: {arm}")
 
-        env = TacticalDeploymentEnv(
-            stages,
-            cat4,
-            pool_size=12,
-            backend="cpp",
-            max_tiles=40,
-            guard_premature_hold=True,
-            stage_levels=recs,
-            **kw,
-        )
-        try:
-            t0 = time.perf_counter()
-            res = evaluate_policy(
-                policy,
-                env,
-                pool_seeds=[0],
-                search_k=int(search_k),
-                search_mode=str(search_mode),
-                verify_backend="python",
-                verify_top_m=int(verify_top_m),
-                search_seed=0,
+            env = TacticalDeploymentEnv(
+                stages,
+                cat4,
+                pool_size=12,
+                backend="cpp",
+                max_tiles=40,
+                guard_premature_hold=True,
+                stage_levels=recs,
+                **kw,
             )
-            el = round(time.perf_counter() - t0, 1)
-            outs = list(res.outcomes)
-            arm_rec = _summarize_arm_outcomes(outs)
-            arm_rec["elapsed_sec"] = el
-            result["arms"][arm] = arm_rec
+            try:
+                t0 = time.perf_counter()
+                res = evaluate_policy(
+                    policy,
+                    env,
+                    pool_seeds=[0],
+                    search_k=per_k,
+                    search_mode=str(search_mode),
+                    verify_backend="python",
+                    verify_top_m=per_vtm,
+                    search_seed=0,
+                )
+                el = round(time.perf_counter() - t0, 1)
+                outs = list(res.outcomes)
+                arm_rec = _summarize_arm_outcomes(outs)
+                arm_rec["elapsed_sec"] = el
+                arm_rec["policy_ckpt"] = str(ckpt_path)
+                result["arms"][arm_key] = arm_rec
 
-            for si, o in enumerate(outs):
-                pool_idx = env.default_pool_for_stage(si)
-                best_candidates[str(o.stage_code)].append((arm, o, pool_idx))
+                for si, o in enumerate(outs):
+                    pool_idx = env.default_pool_for_stage(si)
+                    best_candidates[str(o.stage_code)].append((arm_key, str(ckpt_path), o, pool_idx))
 
-            print(
-                f"[portfolio {stage_specs[0]} | {arm:<18}] 3★={arm_rec['s3']:2d}/{len(stage_codes)} "
-                f"({arm_rec['star3_rate']*100:5.1f}%) clr={arm_rec['clr']:2d} W={arm_rec['W']*100:5.1f}% "
-                f"clk={arm_rec['mean_clicks']:4.1f} ({el}s)",
-                flush=True,
-            )
-            _save()
-        finally:
-            env.close()
+                print(
+                    f"[portfolio {stage_specs[0]} | {arm_key:<36}] 3★={arm_rec['s3']:2d}/{len(stage_codes)} "
+                    f"({arm_rec['star3_rate']*100:5.1f}%) clr={arm_rec['clr']:2d} W={arm_rec['W']*100:5.1f}% "
+                    f"clk={arm_rec['mean_clicks']:4.1f} ({el}s)",
+                    flush=True,
+                )
+                _save()
+            finally:
+                env.close()
 
     # Aggregate fixed-arm best-per-map selection + backward click pruning + verified JSON certificates
     per_map_summary: dict[str, dict[str, Any]] = {}
@@ -223,14 +235,14 @@ def run_p1_portfolio(
         cands = best_candidates[code]
         if not cands:
             continue
-        win_arm, win_out, win_pool = max(
+        win_arm, win_ckpt, win_out, win_pool = max(
             cands,
             key=lambda it: (
-                int(it[1].stars),
-                int(bool(it[1].cleared)),
-                -int(it[1].leaked_count),
-                -int(it[1].ally_deaths),
-                -_clicks(it[1]),
+                int(it[2].stars),
+                int(bool(it[2].cleared)),
+                -int(it[2].leaked_count),
+                -int(it[2].ally_deaths),
+                -_clicks(it[2]),
             ),
         )
         stars = int(win_out.stars)
@@ -280,7 +292,7 @@ def run_p1_portfolio(
                     stage_code=code,
                     danger_level=recs.get(code),
                     provenance=str(prov_map.get(code, "unknown")),
-                    policy_checkpoint=str(policy_ckpt),
+                    policy_checkpoint=win_ckpt,
                     squad_arm=win_arm,
                     squad_char_ids=squad_cids,
                     timeline=final_tl,
@@ -302,6 +314,7 @@ def run_p1_portfolio(
 
         per_map_summary[code] = {
             "winning_arm": win_arm,
+            "winning_ckpt": win_ckpt,
             "stars": stars,
             "clr": clr,
             "k": int(win_out.enemies_killed),
@@ -358,6 +371,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Run fixed M=4 P1 portfolio + click pruner.")
     ap.add_argument("--stages", required=True)
     ap.add_argument("--policy-ckpt", default="checkpoints/v4_p1_4star_s1.best.pt")
+    ap.add_argument("--policy-ckpts", default=None, help="Optional comma-separated multi-policy budget-split checkpoints.")
     ap.add_argument("--squad-ckpt", default="checkpoints/v4_squad_xfmr.best.pt")
     ap.add_argument("--search-k", type=int, default=24)
     ap.add_argument("--search-mode", default="hybrid")
@@ -369,9 +383,15 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     specs = [s.strip() for s in args.stages.split(",") if s.strip()]
+    multi_ckpts = (
+        [Path(p.strip()) for p in args.policy_ckpts.split(",") if p.strip()]
+        if args.policy_ckpts
+        else None
+    )
     run_p1_portfolio(
         stage_specs=specs,
         policy_ckpt=Path(args.policy_ckpt),
+        policy_ckpts=multi_ckpts,
         squad_ckpt=Path(args.squad_ckpt),
         search_k=args.search_k,
         search_mode=args.search_mode,

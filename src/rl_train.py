@@ -17,6 +17,7 @@ Designed for low-RAM single-core/dual-thread hosts (default `threads=1`, `batch_
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -80,18 +81,23 @@ def _on_train_device(
     model: nn.Module,
     device: torch.device,
     optimizer: torch.optim.Optimizer | None = None,
+    ref_model: nn.Module | None = None,
 ) -> Iterator[None]:
-    """Temporarily move `model` and optimizer state to `device`, restoring CPU cleanly on exit."""
+    """Temporarily move `model`, optional `ref_model`, and optimizer state to `device`, restoring CPU cleanly on exit."""
     if device.type == "cpu":
         yield
         return
     model.to(device)
+    if ref_model is not None:
+        ref_model.to(device)
     if optimizer is not None:
         _move_optimizer_state(optimizer, device)
     try:
         yield
     finally:
         model.to("cpu")
+        if ref_model is not None:
+            ref_model.to("cpu")
         if optimizer is not None:
             _move_optimizer_state(optimizer, torch.device("cpu"))
 
@@ -116,6 +122,10 @@ class PPOConfig:
     max_grad_norm: float = 1.0
     # Exploration / consolidation
     randomize_pool: bool = True
+    p2_ratio: float = 0.50             # fraction of randomized episodes sampled via P2 role-template
+    kl_coef: float = 0.0               # >0 anchors policy against frozen starting checkpoint
+    grpo_group_size: int = 1           # >=2 enables per-(stage, mode) group-relative advantage normalization
+    init_buffer_path: Path | None = None
     curriculum: bool = True
     bc_trials_per_stage: int = 0       # >0 seeds Elite 3★ buffer + BC warm-start with general heuristic
     bc_epochs: int = 0
@@ -2608,6 +2618,31 @@ def train_ppo(
                 f"epochs={cfg.bc_epochs} loss={bc_loss:.3f} ({bc_steps} steps, {time.perf_counter()-t_bc:.1f}s)"
             )
 
+    if cfg.init_buffer_path is not None and Path(cfg.init_buffer_path).exists():
+        loaded_n = sil_buf.load(
+            Path(cfg.init_buffer_path),
+            [ps.stage.code for ps in env.stages],
+            max_tiles=env.max_tiles,
+            max_enemies=env.max_enemies,
+            max_units=env.max_units,
+            meta_dim=model.cfg.meta_dim,
+            tile_dim=model.cfg.tile_dim,
+            enemy_dim=model.cfg.enemy_dim,
+            pair_tile_dim=model.cfg.pair_tile_dim,
+            dir_feat_dim=model.cfg.dir_feat_dim,
+        )
+        if on_status is not None:
+            on_status(
+                f"[PPO init buf] loaded {loaded_n} eps from {Path(cfg.init_buffer_path).name} "
+                f"-> {sil_buf.num_episodes} eps ({sil_buf.num_stages_covered}/{len(env.stages)} stages)"
+            )
+
+    ref_model: TacticalTransformer | None = None
+    if cfg.kl_coef > 0.0:
+        ref_model = copy.deepcopy(model).eval()
+        for param in ref_model.parameters():
+            param.requires_grad_(False)
+
     train_dev = _resolve_train_device(cfg.device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -2666,30 +2701,68 @@ def train_ppo(
                 probs = np.full(num_stages, 1.0 / max(1, num_stages), dtype=np.float64)
                 stage_seq = [((upd - 1) * cfg.episodes_per_update + i) % num_stages for i in range(cfg.episodes_per_update)]
 
+            # Build rollout job list: `(stage_idx, is_p2, p1_archetype)`
+            use_p2_env = bool(getattr(env, "use_p2_template", False))
+            use_p1_env = bool(getattr(env, "use_p1_squad", False))
+            grpo_k = max(1, int(cfg.grpo_group_size))
+            p1_archs = ("auto", "aoe_phys", "arts_heavy")
+            job_specs: list[tuple[int, bool, str]] = []
+            if grpo_k >= 2:
+                n_groups = max(1, cfg.episodes_per_update // grpo_k)
+                if num_stages > 1:
+                    grp_stages = [int(x) for x in rng.choice(num_stages, size=n_groups, p=probs)]
+                else:
+                    grp_stages = [0] * n_groups
+                n_p2_grp = min(grpo_k, max(0, int(round(grpo_k * float(cfg.p2_ratio))))) if cfg.randomize_pool else 0
+                for si_g in grp_stages:
+                    for gi in range(grpo_k):
+                        is_p2_j = gi >= (grpo_k - n_p2_grp)
+                        arch_j = p1_archs[gi % len(p1_archs)]
+                        job_specs.append((si_g, is_p2_j, arch_j))
+                while len(job_specs) < cfg.episodes_per_update:
+                    si_ex = int(rng.choice(num_stages, p=probs)) if num_stages > 1 else 0
+                    is_p2_ex = bool(cfg.randomize_pool and (rng.random() < float(cfg.p2_ratio)))
+                    job_specs.append((si_ex, is_p2_ex, p1_archs[len(job_specs) % len(p1_archs)]))
+            else:
+                for idx_s, si in enumerate(stage_seq):
+                    is_p2_j = bool(cfg.randomize_pool and (rng.random() < float(cfg.p2_ratio)))
+                    job_specs.append((si, is_p2_j, p1_archs[idx_s % len(p1_archs)]))
+
             # Collect `episodes_per_update` interactive episodes in lockstep batches
             model.eval()
-            ep_records: list[tuple[int, list[int], list[_RawTrans], EpisodeOutcome]] = []
+            ep_records: list[tuple[int, list[int], list[_RawTrans], EpisodeOutcome, bool]] = []
             next_job = 0
             active_slots: list[int] = []
             slot_stage: list[int] = [0] * bsz
+            slot_is_p2: list[bool] = [False] * bsz
             slot_pool: list[list[int]] = [[] for _ in range(bsz)]
             slot_obs: list[dict[str, torch.Tensor] | None] = [None] * bsz
             slot_trs: list[list[_RawTrans]] = [[] for _ in range(bsz)]
 
             def _start_slot(k: int) -> bool:
                 nonlocal next_job
-                if next_job >= len(stage_seq):
+                if next_job >= len(job_specs):
                     return False
-                si = stage_seq[next_job]
-                # Keep ~20% canonical mix even when randomizing so both canonical & random rosters shine
-                use_rand = cfg.randomize_pool and (rng.random() < 0.82)
-                pool = (
-                    env.catalog.sample_pool(env.pool_size, rng=rng)
-                    if use_rand
-                    else env.default_pool_for_stage(si)
-                )
+                si, is_p2_j, arch_j = job_specs[next_job]
+                if is_p2_j:
+                    if use_p2_env:
+                        from src.p2_sampler import sample_p2_template_pool
+
+                        pool = sample_p2_template_pool(env._base_catalog, rng, pool_size=env.pool_size)
+                    else:
+                        pool = env.catalog.sample_pool(env.pool_size, rng=rng)
+                else:
+                    if use_p1_env:
+                        pool = list(
+                            env._base_catalog.select_p1_squad(
+                                env.stages[si].stage, pool_size=env.pool_size, archetype=arch_j
+                            )
+                        )
+                    else:
+                        pool = env.default_pool_for_stage(si)
                 next_job += 1
                 slot_stage[k] = si
+                slot_is_p2[k] = is_p2_j
                 slot_pool[k] = pool
                 slot_trs[k] = []
                 slot_obs[k] = workers[k].reset(si, pool_indices=pool)
@@ -2716,7 +2789,7 @@ def train_ppo(
                     slot_trs[k].append((o, o["tile_action_mask"][safe_u], pf, df, a_i, t_i, d_i, lp, val, r))
                     if done:
                         assert out is not None
-                        ep_records.append((slot_stage[k], slot_pool[k], slot_trs[k], out))
+                        ep_records.append((slot_stage[k], slot_pool[k], slot_trs[k], out, slot_is_p2[k]))
                         if cfg.sil_coef > 0.0 and out.stars >= cfg.sil_min_stars:
                             sil_buf.add(slot_stage[k], slot_pool[k], out, slot_trs[k], min_stars=cfg.sil_min_stars)
                         si = slot_stage[k]
@@ -2760,7 +2833,8 @@ def train_ppo(
             b_am, b_tm, b_pf, b_df = [], [], [], []
             b_aid, b_tact, b_dact, b_old_lp, b_old_val, b_adv, b_ret, b_s3 = [], [], [], [], [], [], [], []
 
-            for _, _, trs, out in ep_records:
+            ep_slices_meta: list[tuple[int, int, int, bool]] = []
+            for ep_si, _, trs, out, ep_is_p2 in ep_records:
                 t_len = len(trs)
                 s3_lbl = 1.0 if out.stars == 3 else 0.0
                 adv_arr = np.zeros(t_len, dtype=np.float32)
@@ -2771,6 +2845,7 @@ def train_ppo(
                     delta = trs[t][9] + cfg.gamma * v_nxt - v_cur
                     gae = delta + cfg.gamma * cfg.gae_lambda * gae
                     adv_arr[t] = gae
+                ep_start = len(b_adv)
                 for t, tr in enumerate(trs):
                     o = tr[0]
                     b_meta.append(o["meta"])
@@ -2805,6 +2880,7 @@ def train_ppo(
                     b_adv.append(float(adv_arr[t]))
                     b_ret.append(float(adv_arr[t] + tr[8]))
                     b_s3.append(s3_lbl)
+                ep_slices_meta.append((ep_start, len(b_adv), ep_si, ep_is_p2))
 
             num_steps = len(b_aid)
             buf = {
@@ -2841,7 +2917,43 @@ def train_ppo(
                 buf["lane_valid"] = torch.stack(b_lv)
                 if len(b_tli) == num_steps:
                     buf["tile_lane_inc"] = torch.stack(b_tli)
-            buf["adv"] = (buf["adv"] - buf["adv"].mean()) / buf["adv"].std(unbiased=False).clamp(min=1e-6)
+
+            adv_t = buf["adv"]
+            if grpo_k >= 2 and ep_slices_meta:
+                by_subgrp: dict[tuple[int, bool], list[tuple[int, int]]] = {}
+                for es, ee, esi, ep2 in ep_slices_meta:
+                    by_subgrp.setdefault((esi, ep2), []).append((es, ee))
+                by_stage_fallback: dict[int, list[tuple[int, int]]] = {}
+                final_grps: dict[tuple[Any, ...], list[tuple[int, int]]] = {}
+                for (esi, ep2), sls in by_subgrp.items():
+                    if len(sls) >= 2:
+                        final_grps[("sub", esi, ep2)] = sls
+                    else:
+                        by_stage_fallback.setdefault(esi, []).extend(sls)
+                for esi, sls in by_stage_fallback.items():
+                    final_grps[("stage", esi)] = sls
+
+                normed_mask = torch.zeros(num_steps, dtype=torch.bool)
+                for sls in final_grps.values():
+                    if len(sls) < 2:
+                        continue
+                    idx_list: list[int] = []
+                    for es, ee in sls:
+                        idx_list.extend(range(es, ee))
+                    if len(idx_list) < 2:
+                        continue
+                    g_idx = torch.tensor(idx_list, dtype=torch.long)
+                    g_vals = adv_t[g_idx]
+                    g_std = g_vals.std(unbiased=False)
+                    if float(g_std.item()) > 1e-4:
+                        adv_t[g_idx] = (g_vals - g_vals.mean()) / g_std
+                        normed_mask[g_idx] = True
+                if not bool(normed_mask.all().item()):
+                    rem = ~normed_mask
+                    r_vals = adv_t[rem]
+                    adv_t[rem] = (r_vals - r_vals.mean()) / r_vals.std(unbiased=False).clamp(min=1e-6)
+            else:
+                buf["adv"] = (adv_t - adv_t.mean()) / adv_t.std(unbiased=False).clamp(min=1e-6)
 
             frac = (upd - 1) / max(1, cfg.updates - 1)
             ent_coef = cfg.ent_coef_start + frac * (cfg.ent_coef_end - cfg.ent_coef_start)
@@ -2850,7 +2962,7 @@ def train_ppo(
             pi_losses, v_losses, sil_losses, aux_losses, ents = [], [], [], [], []
             mb_size = min(num_steps, max(8, cfg.minibatch_size))
 
-            with _on_train_device(model, train_dev, optimizer):
+            with _on_train_device(model, train_dev, optimizer, ref_model=ref_model):
                 for _ in range(cfg.ppo_epochs):
                     perm = torch.randperm(num_steps)
                     for start in range(0, num_steps, mb_size):
@@ -2869,7 +2981,18 @@ def train_ppo(
 
                         aux_loss = F.binary_cross_entropy_with_logits(s3_logit, mb["is_s3"])
                         ent_mean = entropy.mean()
-                        loss = pi_loss + cfg.vf_coef * v_loss + cfg.aux_s3_coef * aux_loss - ent_coef * ent_mean
+                        kl_loss = 0.0
+                        if ref_model is not None and cfg.kl_coef > 0.0:
+                            with torch.no_grad():
+                                ref_lp, _, _ = ref_model.evaluate_actions(mb)
+                            kl_loss = 0.5 * (new_lp - ref_lp).pow(2).mean()
+                        loss = (
+                            pi_loss
+                            + cfg.vf_coef * v_loss
+                            + cfg.aux_s3_coef * aux_loss
+                            - ent_coef * ent_mean
+                            + cfg.kl_coef * kl_loss
+                        )
 
                         optimizer.zero_grad(set_to_none=True)
                         loss.backward()
