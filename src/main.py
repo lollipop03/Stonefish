@@ -405,6 +405,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 max_total_eps=args.sil_max_eps,
                 rank_mode=args.rest_rank_mode,
                 repair_budget=int(args.rest_repair_budget),
+                repair_mode=str(getattr(args, 'rest_repair_mode', 'legacy')),
                 init_buffer_path=Path(args.rest_buffer) if args.rest_buffer else None,
                 save_buffer=bool(args.save_buffer),
                 randomize_pool=not args.fixed_pool,
@@ -803,6 +804,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--rest-m-steps", type=int, default=140, help="Gradient steps per ReST-EM M-step round.")
     p_tr.add_argument("--rest-rank-mode", choices=("balanced", "safety", "reward", "clicks"), default="balanced", help="EliteStar3Buffer 3★ tie-breaking rule.")
     p_tr.add_argument("--rest-repair-budget", type=int, default=0, help=">0 runs snapshot-rollback repair search on missed canonical stages per ReST round.")
+    p_tr.add_argument("--rest-repair-mode", choices=("legacy", "targeted"), default="legacy", help="Repair search flavor for missed stages (targeted = Phase 1 failure-driven).")
     p_tr.add_argument("--rest-buffer", default=None, help="Optional persisted .elite_buf.pt path to warm-load into ReST-EM.")
     p_tr.add_argument("--save-buffer", action="store_true", help="Save <name>.elite_buf.pt after each ReST-EM round.")
     p_tr.add_argument("--dt", type=float, default=0.25)

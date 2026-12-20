@@ -3088,10 +3088,12 @@ def catalog_with_levels(catalog: UnitCatalog, phase: int, level: int) -> UnitCat
 
     Used by the per-episode level curriculum so one training run spans the same
     investment axis the evaluation uses (map `dangerLevel` -> phase/level).
-    Investment profile fixed: skill level 7, no modules, favor 100.
+    Investment profile fixed: skill_level = 7 on E0/E1, 10 (M3) on E2; no modules; favor 100.
     """
+    from src.level_policy import effective_skill_level
     from src.roster import RosterEntry, UserRoster
 
+    eff_sl = effective_skill_level(int(phase))
     entries = {
         str(cid): RosterEntry(
             char_id=str(cid),
@@ -3099,7 +3101,7 @@ def catalog_with_levels(catalog: UnitCatalog, phase: int, level: int) -> UnitCat
             phase=int(phase),
             level=int(level),
             favor_percent=100,
-            skill_level=7,
+            skill_level=eff_sl,
             potential_rank=0,
             equip_id="",
             equip_level=0,

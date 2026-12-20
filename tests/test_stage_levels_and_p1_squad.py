@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.level_policy import stage_recommendations
-from src.rl_env import ARTIFACTS_DIR, TacticalDeploymentEnv, UnitCatalog, load_prepared_stages
+from src.rl_env import ARTIFACTS_DIR, TacticalDeploymentEnv, UnitCatalog, catalog_with_levels, load_prepared_stages
 
 
 @pytest.fixture(scope="module")
@@ -108,3 +108,12 @@ def test_select_p1_squad_composition_and_archetypes() -> None:
     assert set(sq_aoe) != set(sq_arts)
     assert len(set(sq_aa)) == 12
     assert stage_recommendations().get("7-6") == (2, 1)
+
+
+def test_catalog_with_levels_e2_unlocks_m3() -> None:
+    _, cat4 = load_prepared_stages(["0-5"], min_rarity=1, max_rarity=4, dt=0.25, warm_ranges=False)
+    cid = cat4.char_ids[0]
+    c_e1 = catalog_with_levels(cat4, 1, 40)
+    c_e2 = catalog_with_levels(cat4, 2, 15)
+    assert c_e1.roster is not None and c_e1.roster.entries[cid].skill_level == 7
+    assert c_e2.roster is not None and c_e2.roster.entries[cid].skill_level == 10
