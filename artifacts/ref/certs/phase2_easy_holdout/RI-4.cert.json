@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "RI-4",
+  "danger_level": {
+    "phase": 1,
+    "level": 30
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "1eaae40",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "dabd9c738bb3",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v6_sj_small.best.pt",
+  "squad_arm": "p1_auto",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_190_clour",
+    "char_4051_akkord",
+    "char_4100_caper"
+  ],
+  "clicks_before": 16,
+  "clicks_after": 6,
+  "clicks_breakdown": {
+    "initial_deploys": 6,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 40,
+    "total_enemies": 40,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 211.2
+  },
+  "timeline": [
+    {
+      "time_sec": 2.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": 4,
+      "col": 5,
+      "direction": 0
+    },
+    {
+      "time_sec": 20.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_181_flower",
+      "label": "Perfumer (4★ S2/MANU)",
+      "row": 6,
+      "col": 6,
+      "direction": 3
+    },
+    {
+      "time_sec": 26.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S2/MANU)",
+      "row": 3,
+      "col": 4,
+      "direction": 2
+    },
+    {
+      "time_sec": 42.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 5,
+      "col": 3,
+      "direction": 2
+    },
+    {
+      "time_sec": 56.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_298_susuro",
+      "label": "Sussurro (4★ S2/MANU)",
+      "row": 3,
+      "col": 3,
+      "direction": 1
+    },
+    {
+      "time_sec": 69.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 2,
+      "char_id": "char_150_snakek",
+      "label": "Cuora (4★ S2/MANU)",
+      "row": 4,
+      "col": 6,
+      "direction": 2
+    }
+  ],
+  "cert_sha256": "c3372f1914a5141c953d8867af09693eddef4384323c1a01a83a69ab0e4235c9"
+}

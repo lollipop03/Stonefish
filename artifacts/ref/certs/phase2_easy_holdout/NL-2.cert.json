@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "NL-2",
+  "danger_level": {
+    "phase": 0,
+    "level": 40
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "1eaae40",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "dabd9c738bb3",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v6_sj_small.best.pt",
+  "squad_arm": "p1_auto",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_196_sunbr",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_4100_caper",
+    "char_190_clour",
+    "char_328_cammou"
+  ],
+  "clicks_before": 20,
+  "clicks_after": 11,
+  "clicks_breakdown": {
+    "initial_deploys": 8,
+    "redeploys": 0,
+    "skills": 1,
+    "retreats": 2
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 28,
+    "total_enemies": 28,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 223.8
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 5,
+      "col": 1,
+      "direction": 0
+    },
+    {
+      "time_sec": 9.0,
+      "kind": "SKILL",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 11.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": 5,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 14.75,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S2/MANU)",
+      "row": 4,
+      "col": 6,
+      "direction": 2
+    },
+    {
+      "time_sec": 18.25,
+      "kind": "RETREAT",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 18.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 4,
+      "col": 4,
+      "direction": 2
+    },
+    {
+      "time_sec": 44.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_298_susuro",
+      "label": "Sussurro (4★ S2/MANU)",
+      "row": 4,
+      "col": 1,
+      "direction": 0
+    },
+    {
+      "time_sec": 58.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 3,
+      "char_id": "char_196_sunbr",
+      "label": "Гум (4★ S2/MANU)",
+      "row": 3,
+      "col": 4,
+      "direction": 2
+    },
+    {
+      "time_sec": 77.25,
+      "kind": "RETREAT",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 79.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": 5,
+      "col": 1,
+      "direction": 0
+    },
+    {
+      "time_sec": 90.75,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 4,
+      "col": 3,
+      "direction": 1
+    }
+  ],
+  "cert_sha256": "4d02d33bc5a905de4b2d3b40763bf3fb187c4042a35e5da48059b27e116ca2f6"
+}
