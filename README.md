@@ -16,6 +16,7 @@ Stonefish는 비디오게임 **명일방주(Arknights)**의 오퍼레이터 성�
 
 - **오퍼레이터 · 로드아웃 · 전투 계산기**: (오퍼레이터 × 장착 스킬) 다중 차원 벡터 기반 유사도 판별, 1:1 스탯·DPS 비교
 - **맵 뷰어 · 3D/2.5D 타일 렌더러 · 전투 시뮬레이터**: 파싱된 인게임 데이터 기반 타일/경로/기믹 시각화, 실시간 전투 시뮬레이션 및 시뮬레이터 기반 배치·퇴각·스킬 타이밍 최적화
+- **C++17 헤드리스 전투 엔진 (`src/sim/fast_sim.cpp`)**: `battle_sim.py`와 동일 규칙의 네이티브 엔진(ctypes, ABI 2), 배치 실행·RL 환경(step/vectorized)·프레임 스냅샷 제공, 컴파일 불가 시 Python 자동 폴백
 - **트랜스포머 모델 기반 편성 · 배치 · 시너지 추론**:
   - `SquadSimplexTransformer` — 스테이지 물리 게이트 기반 편성 클리어 확률·불확실성 평가
   - `SynergyTransformer` — 3×3 / 4×3 맵 패턴 코드북 + 방향·거리·재능 연쇄 기반 다음 오퍼레이터 추론
@@ -37,40 +38,73 @@ PyQt5 데스크톱 GUI가 프로젝트 내에 존재하나, Deprecated될 예정
 
 | 인터페이스 | 상태 | 설명 | 실행 방법 |
 |---|---|---|---|
-| **Web / Electron 통합 GUI** (`frontend/` + `src/api_server.py`) | **메인 (권장)** | 8개 통합 탭(전술 맵·시뮬, 시너지 랩, 오퍼·전투 계산기, 육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터, 클리어 기록·Copilot)을 제공하는 단일 앱 | `run_web_gui.bat` 또는 `npm run electron:start` |
-| **PyQt5 데스크톱 GUI** (`src/gui.py`, `src/map_viewer_app.py`, `src/live_monitor_app.py`) | **레거시 (전환 중 · 추후 Deprecated 예정)** | 모든 기능의 Web/Electron GUI 이식이 완료되기 전까지 임시 유지되며, 이식 완료 후 단계적으로 제거(Deprecated)될 예정입니다 | `run_gui.bat`, `run_map_viewer.bat`, `run_live_monitor.bat` |
+| **Web / Electron 통합 GUI** (`frontend/` + `src/api/api_server.py`) | **메인 (권장)** | 8개 통합 탭(전술 맵·시뮬, 시너지 랩, 오퍼·전투 계산기, 육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터, 클리어 기록·Copilot)을 제공하는 단일 앱 | `run_web_gui.bat` 또는 `npm run electron:start` |
+| **PyQt5 데스크톱 GUI** (`src/legacy_qt/gui.py`, `src/legacy_qt/map_viewer_app.py`, `src/legacy_qt/live_monitor_app.py`) | **레거시 (전환 중 · 추후 Deprecated 예정)** | 모든 기능의 Web/Electron GUI 이식이 완료되기 전까지 임시 유지되며, 이식 완료 후 단계적으로 제거(Deprecated)될 예정입니다 | `run_gui.bat`, `run_map_viewer.bat`, `run_live_monitor.bat` |
 
 ---
 
 ## 프로젝트 구조
 
 ```text
-Stonefish-main/
+Stonefish/
 ├── gamedata.lock.json              # 업스트림 커밋 SHA, 활성 서버(kr) 및 다중 서버 파일 해시 고정
 ├── data/                           # (.gitignore) 로컬 원본 JSON·맵·아이콘·초상화 캐시
 ├── artifacts/                      # 전처리된 오퍼레이터·로드아웃 벡터, 이름 맵, 패턴 코드북, 스코어보드
-├── records/                        # 클리어 기록 샤드, 배치 데이터셋, 모델 체크포인트 (개인 로스터는 .gitignore)
+├── records/                        # 클리어 기록 샤드, 배치 데이터셋, 학습된 모델 체크포인트
+├── checkpoints/ · logs/            # (.gitignore) 모델 랩 학습 체크포인트·실행 로그
 ├── src/
-│   ├── sync.py / config.py         # 커밋 SHA 고정 선택 다운로드 및 다중 서버(kr/cn/en/jp/tw) 전환
-│   ├── models.py / parser.py       # Pydantic 표준 스키마 및 원본 JSON 어댑터
-│   ├── combat.py / skill_overrides.py # 명일방주 피해 공식, 5종 스킬 사이클, 소환물·함정·고유 메커니즘
-│   ├── loadout.py / vectorizer.py / similarity.py / surface.py # 5축 로드아웃 벡터·유사도·육성 면/점 엔진
-│   ├── stage.py / danger_zone.py / map_patterns.py # 스테이지·기믹·위험도 맵·3×3/4×3 패턴 코드북
-│   ├── battle_sim.py               # 실시간 전투 시뮬레이터 및 배치/퇴각/스킬 타이밍 최적화
-│   ├── active_learner.py / recommender.py / evaluation.py # 최소 스펙 탐색, 추천기, 교차검증 스코어보드
-│   ├── squad_transformer.py / synergy_transformer.py / placement_transformer.py # 편성·시너지·배치 트랜스포머
-│   ├── roguelike.py / roguelike_copilot.py # 통합전략(IS2~6) 스케일링·유물 집계·드래프트 코파일럿
-│   ├── clear_records.py / copilot.py / roster.py # 클리어 기록 샤드·신뢰 관리·MAA Copilot·로스터 저장소
-│   ├── live_monitor.py / roster_scanner.py / battle_vision.py / ocr_backend.py # 읽기 전용 화면 모니터·OCR·스캐너
-│   ├── api_server.py               # Web / Electron GUI용 로컬 Safe REST API 서버 (stdlib ThreadingHTTPServer)
-│   ├── gui*.py / map_viewer_*.py / live_monitor_app.py # [레거시·Deprecated 예정] PyQt5 데스크톱 GUI
-│   └── main.py                     # 통합 CLI 진입점
+│   ├── main.py                     # 통합 CLI 진입점
+│   ├── core/                       # config·parser·models(Pydantic 스키마)·sync(다중 서버)·roster·geometry·ranges
+│   ├── operators/                  # combat(피해 공식)·loadout·vectorizer·similarity·surface·skill_overrides
+│   ├── sim/                        # stage·battle_sim(Python 기준 구현)·fast_sim.py + fast_sim.cpp(C++17)·
+│   │                               # danger_zone·map_patterns·action_plan·battle_sim_optimizer·tactic_evolution
+│   ├── ml/                         # SquadSimplex·Synergy·Placement 트랜스포머·recommender·active_learner·
+│   │                               # experiment_mutator·evaluation(스코어보드)·clear_records·copilot
+│   ├── vision/                     # 읽기 전용 화면 캡처·OCR·로스터 스캐너·포트레이트/스킬 매처·라이브 모니터
+│   ├── api/                        # Web / Electron GUI용 로컬 Safe REST API 서버
+│   ├── roguelike/                  # 통합전략(IS2~6) 스케일링·유물 집계·드래프트 코파일럿
+│   └── legacy_qt/                  # [레거시·Deprecated 예정] PyQt5 데스크톱 GUI
 ├── frontend/                       # React + TypeScript + Vite + Electron 통합 GUI (Safe Web/Electron UI)
 ├── addons/autoplay/                # [선택 애드온] ADB 기반 에뮬레이터 자동 실행기 (Safe Core와 완전 분리)
-├── docs/                           # 설계 문서 (design.md, emulator-autoplay-design.md, test-triage.md)
-├── tests/                          # 데이터 정합성·전투 시뮬·모델·API·통합전략·모니터 회귀 테스트
+├── tests/                          # 데이터 정합성·전투 시뮬·C++ parity·모델·API·통합전략·모니터 회귀 테스트
+├── docs/                           # design.md · emulator-autoplay-design.md · test-triage.md · model-lab-comparison.md
 └── .github/workflows/              # tests.yml (Python pytest + Frontend tsc), sync-gamedata.yml (일일 동기화 PR)
 ```
+
+---
+
+## C++ 고속 시뮬레이터 (`src/sim/fast_sim.cpp`)
+
+`src/sim/battle_sim.py`가 기준 구현(truth oracle)이고, `src/sim/fast_sim.cpp`는 동일한 전투 규칙을 C++17로 옮긴
+헤드리스 엔진입니다. ctypes로 로드되며(`EXPECTED_ABI_VERSION = 2`) 다음 진입점을 제공합니다.
+
+| 진입점 | 용도 |
+|---|---|
+| `simulate_stage_battle(..., backend="auto"` / `"cpp"` / `"python")` | Python/C++ 백엔드 선택 (`auto`는 네이티브 사용 가능 시 C++) |
+| `simulate_batch_cpp(...)` | 여러 편성을 배치로 한 번에 실행 (진화·탐색 루프용) |
+| `make_cpp_rl_env(...)` / `make_cpp_vec_env(...)` | step 기반 RL 환경 (단일 / 다중 스레드 벡터화) |
+| 프레임 스냅샷 (`CFrameHeader`·`CFrameAlly`·`CFrameEnemy`) | C++에서 직접 프레임 생성 (Python 측 재구성 없음) |
+
+빌드는 최초 호출 시 자동입니다(`compile_fast_sim()`; Windows는 MSVC `cl`, 그 외 `c++`/`g++`/`clang++`, `-std=c++17 -O2`).
+컴파일러가 없거나 ABI·스테이지 조건이 맞지 않으면 **Python 백엔드로 자동 폴백**하고, 사유는
+`explain_cpp_fallback(...)`으로 확인할 수 있습니다(엄격 모드에서는 예외). `src/sim/libstonefish_sim.*`는
+빌드 산출물이라 커밋하지 않습니다.
+
+```bash
+# 네이티브 엔진 강제 재빌드
+python -c "from src.sim.fast_sim import compile_fast_sim; compile_fast_sim(force=True)"
+
+# Python ↔ C++ parity·폴백·최적화 통합 회귀 테스트 (로컬 CPU 기준 약 8분)
+pytest tests/test_fast_sim.py -q
+```
+
+## 문서
+
+- [`docs/design.md`](docs/design.md) — 헤드리스 코어·MAA Copilot I/O·스코어보드·모델 CLI 설계
+- [`docs/emulator-autoplay-design.md`](docs/emulator-autoplay-design.md) — AutoPlay 애드온 설계
+- [`docs/test-triage.md`](docs/test-triage.md) — 테스트 실패 분류·트리아지 기록
+- [`docs/model-lab-comparison.md`](docs/model-lab-comparison.md) — 업스트림 vs 포크 모델 랩 비교, 이식 우선순위, 재현 방법
+
 
 ---
 
