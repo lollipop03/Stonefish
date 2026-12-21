@@ -131,7 +131,7 @@ Progress log (update here when a slice is ready; slices live on their own branch
 | #1 `level_policy` | `port/level-policy` | ✅ ready — 24 tests; table/provenance resolution + profile-first lookup |
 | #2 `rl_model` | `port/rl-model` | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
 | #3 `rl_adapter` | `port/rl-adapter` | ✅ ready — 7 tests; pinned 155/94 pool, investment, legal cells, placements (**stacked on #1**) |
-| #4 `rl_env` | — | decision A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + 3-star reward in `rust/` |
+| #4 `rl_env` | `port/rl-env` | ✅ ready — `deploy_unit_at` + `wait`/`hold` + `NativeTacticalEnv`; parity test on 1-7 (4 tests). Tile/dir masks + 3-star reward still open |
 | #5 `rl_train` | — | after #4 |
 | #6 `certificates` | — | after #4 (`FailDiag` on the Rust side) |
 
