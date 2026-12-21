@@ -116,7 +116,16 @@ except as a cherry-pick that keeps it green, and campaign results are tagged
 - [x] `data/` symlinked, headless import smoke test green
 - [ ] push `port/upstream-model` to `origin` (tracking `origin/...`, not `upstream/main`)
 
-### Phase 2 — port in dependency order (next)
+### Phase 2 — port in dependency order (in progress)
+
+Progress log (update here when a slice is ready; slices live on their own branch):
+
+| slice | branch | state |
+|---|---|---|
+| #2 `rl_model` | `port/rl-model` (`48bbb2d`) | ✅ ready — 9 tests, `v8_*.pt` signature pinned in `tests/fixtures/port/` |
+| #1 `level_policy` | — | next (folds into the trainer slice if it stays tiny) |
+| #4 `rl_env` | — | blocked on decision-A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + reward in `rust/` |
+
 | # | fork file | upstream home | gap |
 |---|---|---|---|
 | 1 | `level_policy.py` | `src/core/level_policy.py` | trivial (`src/stage.py` → `src/sim/stage.py`) |
