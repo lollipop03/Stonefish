@@ -40,7 +40,13 @@ main (lab) ────────────────   fork trunk; flat l
 | `main` (lab) | — | **never** | forever |
 | `lab/<topic>` | `main` | optional | short |
 
-Worktrees: lab lives at `~/Stonefish`, port at `~/stonefish-port`.
+**Stacked slices:** when one slice needs another (`rl_adapter` consumes `level_policy`), branch it
+off that slice's branch, not off the base, and open its PR against that branch; retarget to `main`
+after the parent merges. Record the stack in the §3 progress table so a reviewer is never surprised by
+a parent's commits in the diff.
+
+Worktrees: lab lives at `~/Stonefish`, port at `~/stonefish-port`. Run port commands **only** from the
+port worktree — switching the lab worktree onto a `port/*` branch breaks the lab build.
 Port worktree needs `data/` (gitignored cache) symlinked; the lab `.venv` is reused read-only.
 
 ```bash
