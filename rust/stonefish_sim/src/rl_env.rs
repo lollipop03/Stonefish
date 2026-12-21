@@ -167,6 +167,7 @@ pub struct RlEnvCore {
     prev_killed: i32,
     prev_lp: i32,
     prev_ally_deaths: i32,
+    terminal_scored: bool,
 }
 
 impl RlEnvCore {
@@ -183,6 +184,7 @@ impl RlEnvCore {
             prev_killed: 0,
             prev_lp: lp,
             prev_ally_deaths: 0,
+            terminal_scored: false,
         }
     }
 
@@ -191,6 +193,7 @@ impl RlEnvCore {
         self.prev_killed = 0;
         self.prev_lp = self.world.life_points;
         self.prev_ally_deaths = 0;
+        self.terminal_scored = false;
         (extract_obs(&self.world), compute_action_mask(&self.world))
     }
 
@@ -203,8 +206,68 @@ impl RlEnvCore {
         } else if action > 2 * k && action <= 3 * k {
             self.world.dismiss_unit(action - 1 - 2 * k, true, "RL 퇴각");
         }
+        self.advance(self.ticks_per_step)
+    }
 
-        for _ in 0..self.ticks_per_step {
+    /// Deploy `uid` onto an explicit tile/facing (the action the policy's tile pointer selects).
+    ///
+    /// `base_cells`/`skill_cells` come from the Python range projection for `(operator, row, col,
+    /// direction)`; passing empty lists keeps the range compiled for the original tile.
+    pub fn deploy_at(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        base_cells: Vec<(i32, i32)>,
+        skill_cells: Vec<(i32, i32)>,
+    ) -> (bool, Vec<f32>, f32, bool, Vec<bool>) {
+        let ok = self
+            .world
+            .deploy_unit_at(uid, row, col, direction, &base_cells, &skill_cells);
+        let (obs, reward, done, mask) = self.advance(self.ticks_per_step);
+        (ok, obs, reward, done, mask)
+    }
+
+    /// `WAIT`: advance `ticks` ticks (default one step) without acting.
+    pub fn wait(&mut self, ticks: Option<usize>) -> (Vec<f32>, f32, bool, Vec<bool>) {
+        let n = ticks.unwrap_or(self.ticks_per_step).max(1);
+        self.advance(n)
+    }
+
+    /// `HOLD`: run to episode end (or `max_ticks`) without acting — the hands-free finish.
+    pub fn hold(&mut self, max_ticks: Option<usize>) -> (Vec<f32>, f32, bool, Vec<bool>) {
+        let cap = max_ticks.unwrap_or(1_000_000);
+        let mut total_reward = 0.0_f32;
+        let mut ticks = 0usize;
+        loop {
+            if self.world.is_done() || ticks >= cap {
+                break;
+            }
+            let step_ticks = self.ticks_per_step;
+            let (_obs, reward, done, mask) = self.advance(step_ticks);
+            total_reward += reward;
+            ticks += step_ticks;
+            if done {
+                return (
+                    extract_obs(&self.world),
+                    total_reward,
+                    true,
+                    mask,
+                );
+            }
+        }
+        (
+            extract_obs(&self.world),
+            total_reward,
+            self.world.is_done(),
+            compute_action_mask(&self.world),
+        )
+    }
+
+    /// Step the world `ticks` times and score the delta since the previous observation.
+    fn advance(&mut self, ticks: usize) -> (Vec<f32>, f32, bool, Vec<bool>) {
+        for _ in 0..ticks.max(1) {
             if self.world.is_done() {
                 break;
             }
@@ -221,7 +284,8 @@ impl RlEnvCore {
         let total_e = self.world.total_enemies.max(1) as f64;
         let mut reward = (dk as f64 / total_e) * 10.0 + (dlp as f64) * 4.0 - (ddeath as f64) * 0.5;
         let done = self.world.is_done();
-        if done {
+        if done && !self.terminal_scored {
+            self.terminal_scored = true;
             let res = self.world.build_result();
             if res.cleared {
                 reward += if res.stars == 3 { 15.0 } else { 8.0 };
@@ -271,6 +335,41 @@ impl NativeBattleEnv {
 
     pub fn step(&mut self, action: usize) -> (Vec<f32>, f32, bool, Vec<bool>) {
         self.core.step(action)
+    }
+
+    /// DEPLOY with an explicit tile + facing. Returns `(ok, obs, reward, done, mask)`.
+    #[pyo3(signature = (uid, row, col, direction, base_cells = None, skill_cells = None))]
+    pub fn deploy_at(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        base_cells: Option<Vec<(i32, i32)>>,
+        skill_cells: Option<Vec<(i32, i32)>>,
+    ) -> (bool, Vec<f32>, f32, bool, Vec<bool>) {
+        self.core.deploy_at(
+            uid,
+            row,
+            col,
+            direction,
+            base_cells.unwrap_or_default(),
+            skill_cells.unwrap_or_default(),
+        )
+    }
+
+    /// WAIT: advance `ticks` (default `ticks_per_step`) without acting.
+    pub fn wait(&mut self, ticks: Option<usize>) -> (Vec<f32>, f32, bool, Vec<bool>) {
+        self.core.wait(ticks)
+    }
+
+    /// HOLD: advance to episode end (or `max_ticks`) without acting.
+    pub fn hold(&mut self, max_ticks: Option<usize>) -> (Vec<f32>, f32, bool, Vec<bool>) {
+        self.core.hold(max_ticks)
+    }
+
+    pub fn ticks_per_step(&self) -> usize {
+        self.core.ticks_per_step
     }
 
     pub fn action_space_size(&self) -> usize {
