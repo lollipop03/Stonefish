@@ -132,7 +132,8 @@ Progress log (update here when a slice is ready; slices live on their own branch
 | #2 `rl_model` | `port/rl-model` | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
 | #3 `rl_adapter` | `port/rl-adapter` | ✅ ready — 7 tests; pinned 155/94 pool, investment, legal cells, placements (**stacked on #1**) |
 | #4 `rl_env` | `port/rl-env` | ✅ ready — `deploy_unit_at` + `wait`/`hold` + `NativeTacticalEnv`; parity test on 1-7 (4 tests). Tile/dir masks + 3-star reward still open |
-| #5 `rl_train` | — | after #4 |
+| #5 `rl_train` | `port/rl-train` | ✅ runs — PPO + BC warm-start + 3-star selection. **Integration branch**: merges #1/#2/#4, so split into per-slice PRs or open after those merge |
+| #6 `certificates` | — | next — `click_pruner`/certificates + `FailDiag`, the parity gate for everything above |
 | #6 `certificates` | — | after #4 (`FailDiag` on the Rust side) |
 
 | # | fork file | upstream home | gap |
