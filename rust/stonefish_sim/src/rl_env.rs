@@ -301,7 +301,6 @@ impl RlEnvCore {
         )
     }
 
-    #[allow(dead_code)]
     pub fn result(&self) -> SimResultOut {
         self.world.build_result()
     }
@@ -370,6 +369,11 @@ impl NativeBattleEnv {
 
     pub fn ticks_per_step(&self) -> usize {
         self.core.ticks_per_step
+    }
+
+    /// Terminal/partial outcome of the current episode (`cleared`, `stars`, kills, leaks, deaths).
+    pub fn result(&self) -> crate::NativeSimResult {
+        crate::NativeSimResult::from(self.core.result())
     }
 
     pub fn action_space_size(&self) -> usize {
