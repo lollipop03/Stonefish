@@ -122,9 +122,12 @@ Progress log (update here when a slice is ready; slices live on their own branch
 
 | slice | branch | state |
 |---|---|---|
-| #2 `rl_model` | `port/rl-model` (`48bbb2d`) | ✅ ready — 9 tests, `v8_*.pt` signature pinned in `tests/fixtures/port/` |
-| #1 `level_policy` | — | next (folds into the trainer slice if it stays tiny) |
-| #4 `rl_env` | — | blocked on decision-A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + reward in `rust/` |
+| #1 `level_policy` | `port/level-policy` (`fb478e5`) | ✅ ready — 24 tests; table/provenance resolution + profile-first lookup |
+| #2 `rl_model` | `port/rl-model` (`219ab4b`) | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
+| #3 `rl_adapter` | — | next — thin `StageProfile`/`UserRoster`/`simulate_stage_battle` seam for `rl_env` |
+| #4 `rl_env` | — | decision A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + 3-star reward in `rust/` |
+| #5 `rl_train` | — | after #4 |
+| #6 `certificates` | — | after #4 (`FailDiag` on the Rust side) |
 
 | # | fork file | upstream home | gap |
 |---|---|---|---|
