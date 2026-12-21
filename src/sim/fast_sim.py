@@ -1010,6 +1010,22 @@ class PackedStageSchedule:
     tile_defup: np.ndarray
     tile_heal: np.ndarray
     tile_gazebo: np.ndarray
+    level_json: Any = None
+    schedule_sig: tuple[Any, ...] = ()
+
+
+def _schedule_cache_sig(schedule: StageBattleSchedule) -> tuple[Any, ...]:
+    spawns = schedule.spawns
+    return (
+        len(spawns),
+        len(schedule.routes),
+        len(schedule.waves),
+        len(schedule.branch_spawns),
+        spawns[0].spawn_time if spawns else 0.0,
+        spawns[-1].spawn_time if spawns else 0.0,
+        spawns[0].enemy.enemy_id if spawns else "",
+        spawns[0].enemy.max_hp if spawns else 0.0,
+    )
 
 
 _PACKED_STAGE_CACHE: OrderedDict[tuple[Any, ...], PackedStageSchedule] = OrderedDict()
@@ -1368,6 +1384,8 @@ def _build_packed_stage(
         tile_defup=tile_defup,
         tile_heal=tile_heal,
         tile_gazebo=tile_gazebo,
+        level_json=level_json,
+        schedule_sig=_schedule_cache_sig(schedule),
     )
 
 
@@ -1379,8 +1397,7 @@ def get_packed_stage(
     *,
     challenge_mode: bool,
 ) -> PackedStageSchedule:
-    key = (id(schedule), stage.stage_id, bool(challenge_mode))
-    cached = _PACKED_STAGE_CACHE.get(key)
+    key = ("sched", id(schedule), stage.stage_id, bool(challenge_mode))
     sig_now = (
         stage.stage_id,
         stage.character_limit,
@@ -1398,12 +1415,31 @@ def get_packed_stage(
         bool(runes.disable_natural_dp),
         runes.forbid_locations,
     )
+    sched_sig = _schedule_cache_sig(schedule)
+    cached = _PACKED_STAGE_CACHE.get(key)
     if cached is not None and cached.schedule is schedule and cached.stage_sig == sig_now and cached.runes == runes:
         _PACKED_STAGE_CACHE.move_to_end(key)
         return cached
+    lvl_key = ("lvl", stage.stage_id, bool(challenge_mode), id(level_json)) if level_json is not None else None
+    if lvl_key is not None:
+        cached_lvl = _PACKED_STAGE_CACHE.get(lvl_key)
+        if (
+            cached_lvl is not None
+            and cached_lvl.level_json is level_json
+            and cached_lvl.stage_sig == sig_now
+            and cached_lvl.runes == runes
+            and cached_lvl.schedule_sig == sched_sig
+        ):
+            _PACKED_STAGE_CACHE.move_to_end(lvl_key)
+            _PACKED_STAGE_CACHE[key] = cached_lvl
+            while len(_PACKED_STAGE_CACHE) > _PACKED_STAGE_CACHE_MAX:
+                _PACKED_STAGE_CACHE.popitem(last=False)
+            return cached_lvl
     packed = _build_packed_stage(stage, schedule, runes, level_json)
     _PACKED_STAGE_CACHE[key] = packed
-    if len(_PACKED_STAGE_CACHE) > _PACKED_STAGE_CACHE_MAX:
+    if lvl_key is not None:
+        _PACKED_STAGE_CACHE[lvl_key] = packed
+    while len(_PACKED_STAGE_CACHE) > _PACKED_STAGE_CACHE_MAX:
         _PACKED_STAGE_CACHE.popitem(last=False)
     return packed
 
@@ -1939,24 +1975,36 @@ def _reconstruct_frames(
     n_fc_max = max(0, int(c_res.frame_cd_count))
     n_fb_max = max(0, int(c_res.frame_blast_count))
 
+    f_enemy_cls = SimFrameEnemy
+    f_ally_cls = SimFrameAlly
+    f_blast_cls = SimFrameBlast
+    f_snap_cls = SimFrameSnapshot
+    _round = round
+    _min = min
+    _max = max
+    _float = float
+    _int = int
+
     out_frames: list[SimFrameSnapshot] = []
     for fi in range(n_frames):
         fh = frames_arr[fi]
-        e_start = int(fh.enemy_offset)
-        e_end = min(n_fe_max, e_start + int(fh.enemy_len))
+        e_start = _int(fh.enemy_offset)
+        e_end = _min(n_fe_max, e_start + _int(fh.enemy_len))
         fr_enemies: list[SimFrameEnemy] = []
-        dyn_th: dict[tuple[int, int], float] = {}
-        dyn_ex: dict[tuple[int, int], float] = {}
+        dyn_th: dict[int, float] = {}
+        dyn_ex: dict[int, float] = {}
         for ei in range(e_start, e_end):
             fe = f_enemies_arr[ei]
-            sp_i = int(fe.spec_idx)
+            sp_i = _int(fe.spec_idx)
             e_name = sp_names[sp_i] if 0 <= sp_i < num_spawns else "적"
             e_id = sp_ids[sp_i] if 0 <= sp_i < num_spawns else ""
+            fcol = _float(fe.col)
+            frow = _float(fe.row)
             fr_enemies.append(
-                SimFrameEnemy(
-                    col=round(float(fe.col), 2),
-                    row=round(float(fe.row), 2),
-                    hp_ratio=round(float(fe.hp_ratio), 2),
+                f_enemy_cls(
+                    col=_round(fcol, 2),
+                    row=_round(frow, 2),
+                    hp_ratio=_round(_float(fe.hp_ratio), 2),
                     is_fly=bool(fe.is_fly),
                     is_boss=bool(fe.is_boss),
                     is_stealth=bool(fe.is_stealth),
@@ -1965,85 +2013,94 @@ def _reconstruct_frames(
                     enemy_id=e_id,
                 )
             )
-            er = int(round(float(fe.row)))
-            ec = int(round(float(fe.col)))
+            er = _int(_round(frow))
+            ec = _int(_round(fcol))
             if 0 <= er < rows and 0 <= ec < cols and 0 <= sp_i < num_spawns:
                 w_e, e_atk_f, p_offs, apply_ok, is_boss = sp_meta[sp_i]
                 state_mult = 1.45 if fe.is_waiting else (1.25 if fe.is_blocked else 1.0)
                 val_th = w_e * state_mult
-                rc_k = (er, ec)
-                dyn_th[rc_k] = dyn_th.get(rc_k, 0.0) + val_th
-                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    nr, nc = er + dr, ec + dc
-                    if 0 <= nr < rows and 0 <= nc < cols:
-                        nk = (nr, nc)
-                        dyn_th[nk] = dyn_th.get(nk, 0.0) + val_th * 0.28
+                cidx = er * cols + ec
+                dyn_th[cidx] = dyn_th.get(cidx, 0.0) + val_th
+                sub_th = val_th * 0.28
+                if er + 1 < rows:
+                    ni = cidx + cols
+                    dyn_th[ni] = dyn_th.get(ni, 0.0) + sub_th
+                if er > 0:
+                    ni = cidx - cols
+                    dyn_th[ni] = dyn_th.get(ni, 0.0) + sub_th
+                if ec + 1 < cols:
+                    ni = cidx + 1
+                    dyn_th[ni] = dyn_th.get(ni, 0.0) + sub_th
+                if ec > 0:
+                    ni = cidx - 1
+                    dyn_th[ni] = dyn_th.get(ni, 0.0) + sub_th
                 if apply_ok:
-                    dyn_ex[rc_k] = dyn_ex.get(rc_k, 0.0) + e_atk_f * (1.8 if is_boss else 0.9)
+                    dyn_ex[cidx] = dyn_ex.get(cidx, 0.0) + e_atk_f * (1.8 if is_boss else 0.9)
                     for dr, dc, mult in p_offs:
-                        nr, nc = er + dr, ec + dc
+                        nr = er + dr
+                        nc = ec + dc
                         if 0 <= nr < rows and 0 <= nc < cols:
-                            nk = (nr, nc)
-                            dyn_ex[nk] = dyn_ex.get(nk, 0.0) + e_atk_f * mult
+                            ni = nr * cols + nc
+                            dyn_ex[ni] = dyn_ex.get(ni, 0.0) + e_atk_f * mult
 
-        a_start = int(fh.ally_offset)
-        a_end = min(n_fa_max, a_start + int(fh.ally_len))
+        a_start = _int(fh.ally_offset)
+        a_end = _min(n_fa_max, a_start + _int(fh.ally_len))
         fr_allies: list[SimFrameAlly] = []
         for ai in range(a_start, a_end):
             fa = f_allies_arr[ai]
-            uid = int(fa.uid)
+            uid = _int(fa.uid)
             lbl, role_tag, icon_id, owner_rc, is_tok = ally_meta[uid] if 0 <= uid < num_allies else ("오퍼레이터", "", "", None, False)
             fr_allies.append(
-                SimFrameAlly(
-                    col=int(fa.col),
-                    row=int(fa.row),
-                    hp_ratio=round(float(fa.hp_ratio), 2),
+                f_ally_cls(
+                    col=_int(fa.col),
+                    row=_int(fa.row),
+                    hp_ratio=_round(_float(fa.hp_ratio), 2),
                     skill_active=bool(fa.skill_active),
                     is_token=is_tok,
                     label=lbl,
-                    direction=int(fa.dir),
+                    direction=_int(fa.dir),
                     role_tag=role_tag,
-                    deploy_order=int(fa.deploy_order),
+                    deploy_order=_int(fa.deploy_order),
                     owner_rc=owner_rc,
-                    shield_stacks=int(fa.shield_stacks),
-                    barrier_ratio=round(float(fa.barrier_ratio), 2),
+                    shield_stacks=_int(fa.shield_stacks),
+                    barrier_ratio=_round(_float(fa.barrier_ratio), 2),
                     has_skill=bool(fa.has_skill),
-                    sp_ratio=round(float(fa.sp_ratio), 2),
+                    sp_ratio=_round(_float(fa.sp_ratio), 2),
                     sp_ready=bool(fa.sp_ready),
-                    skill_ratio=round(float(fa.skill_ratio), 2),
-                    ammo_left=int(fa.ammo_left),
-                    ammo_max=int(fa.ammo_max),
+                    skill_ratio=_round(_float(fa.skill_ratio), 2),
+                    ammo_left=_int(fa.ammo_left),
+                    ammo_max=_int(fa.ammo_max),
                     is_infinite_active=bool(fa.is_infinite_active),
                     icon_id=icon_id,
                 )
             )
 
-        c_start = int(fh.cd_offset)
-        c_end = min(n_fc_max, c_start + int(fh.cd_len))
+        c_start = _int(fh.cd_offset)
+        c_end = _min(n_fc_max, c_start + _int(fh.cd_len))
         cds_list: list[tuple[str, float]] = []
         for ci in range(c_start, c_end):
             fc = f_cds_arr[ci]
-            uid = int(fc.uid)
+            uid = _int(fc.uid)
             lbl = ally_meta[uid][0] if 0 <= uid < num_allies else "오퍼레이터"
-            cds_list.append((lbl, round(float(fc.cooldown_left), 1)))
+            cds_list.append((lbl, _round(_float(fc.cooldown_left), 1)))
         cds_list.sort(key=lambda pair: pair[1])
 
-        b_start = int(fh.blast_offset)
-        b_end = min(n_fb_max, b_start + int(fh.blast_len))
+        b_start = _int(fh.blast_offset)
+        b_end = _min(n_fb_max, b_start + _int(fh.blast_len))
         blasts_list: list[SimFrameBlast] = []
         for bi in range(b_start, b_end):
             fb = f_blasts_arr[bi]
-            aidx = int(fb.actor_idx)
+            aidx = _int(fb.actor_idx)
             if aidx >= 0:
                 b_actor = ally_meta[aidx][0] if aidx < num_allies else "오퍼레이터"
             else:
                 sp_i = -(aidx + 1)
                 b_actor = sp_names[sp_i] if 0 <= sp_i < num_spawns else "적"
             blasts_list.append(
-                SimFrameBlast(
-                    col=round(float(fb.col), 2),
-                    row=round(float(fb.row), 2),
-                    radius=float(fb.radius),
+                f_blast_cls(
+                    col=_round(_float(fb.col), 2),
+                    row=_round(_float(fb.row), 2),
+                    radius=_float(fb.radius),
                     is_arts=bool(fb.is_arts),
                     actor=b_actor,
                 )
@@ -2051,28 +2108,29 @@ def _reconstruct_frames(
 
         danger_list: list[tuple[int, int, float, float]] = []
         if dyn_th or dyn_ex:
-            for rr, cc in dyn_th.keys() | dyn_ex.keys():
-                tn = min(1.0, dyn_th.get((rr, cc), 0.0) / ref_threat)
-                en_v = min(1.0, dyn_ex.get((rr, cc), 0.0) / 3.0)
-                if max(tn, en_v) >= 0.24:
-                    danger_list.append((rr, cc, round(tn, 2), round(en_v, 2)))
+            for cidx in dyn_th.keys() | dyn_ex.keys():
+                tn = _min(1.0, dyn_th.get(cidx, 0.0) / ref_threat)
+                en_v = _min(1.0, dyn_ex.get(cidx, 0.0) / 3.0)
+                if _max(tn, en_v) >= 0.24:
+                    rr = cidx // cols
+                    danger_list.append((rr, cidx - rr * cols, _round(tn, 2), _round(en_v, 2)))
 
-        nw_uid = int(fh.next_deploy_uid)
+        nw_uid = _int(fh.next_deploy_uid)
         nxt_lbl = ally_meta[nw_uid][0] if 0 <= nw_uid < num_allies else ""
         out_frames.append(
-            SimFrameSnapshot(
-                time_sec=round(float(fh.time_sec), 1),
-                dp=round(float(fh.dp), 1),
-                life_points=int(fh.life_points),
-                killed=int(fh.killed),
-                total_enemies=int(fh.total_enemies),
+            f_snap_cls(
+                time_sec=_round(_float(fh.time_sec), 1),
+                dp=_round(_float(fh.dp), 1),
+                life_points=_int(fh.life_points),
+                killed=_int(fh.killed),
+                total_enemies=_int(fh.total_enemies),
                 enemies=tuple(fr_enemies),
                 allies=tuple(fr_allies),
-                deploy_used=int(fh.deploy_used),
-                deploy_limit=int(fh.deploy_limit),
+                deploy_used=_int(fh.deploy_used),
+                deploy_limit=_int(fh.deploy_limit),
                 next_deploy_label=nxt_lbl,
-                next_deploy_cost=int(fh.next_deploy_cost) if nw_uid >= 0 else 0,
-                retreat_count=int(fh.retreat_count),
+                next_deploy_cost=_int(fh.next_deploy_cost) if nw_uid >= 0 else 0,
+                retreat_count=_int(fh.retreat_count),
                 blasts=tuple(blasts_list),
                 cooldowns=tuple(cds_list),
                 danger_cells=tuple(danger_list),
