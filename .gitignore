@@ -55,4 +55,20 @@ frontend/dist/
 frontend/release/
 *.tsbuildinfo
 
+# Model-lab scratch: training checkpoints, run logs, ad-hoc eval evidence and doc renders
+# (canonical reports and certificates are tracked under artifacts/ref/ on the model-lab branch)
+checkpoints/
+logs/
+artifacts/ref/
+.archify/
+archify-output/
+
+# Native build trees and compiler outputs
+rust/**/target/
+src/sim/*.obj
+src/sim/*.o
+
+# Local model-lab measurement drivers (they target the model-lab branch checkpoints)
+/scripts/
+
 
