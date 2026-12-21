@@ -124,7 +124,7 @@ Progress log (update here when a slice is ready; slices live on their own branch
 |---|---|---|
 | #1 `level_policy` | `port/level-policy` | ✅ ready — 24 tests; table/provenance resolution + profile-first lookup |
 | #2 `rl_model` | `port/rl-model` | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
-| #3 `rl_adapter` | — | next — thin `StageProfile`/`UserRoster`/`simulate_stage_battle` seam for `rl_env` |
+| #3 `rl_adapter` | `port/rl-adapter` | ✅ ready — 7 tests; pinned 155/94 pool, investment, legal cells, placements (**stacked on #1**) |
 | #4 `rl_env` | — | decision A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + 3-star reward in `rust/` |
 | #5 `rl_train` | — | after #4 |
 | #6 `certificates` | — | after #4 (`FailDiag` on the Rust side) |
