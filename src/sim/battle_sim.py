@@ -3040,7 +3040,7 @@ def simulate_stage_battle(
         else schedule.runes
     )
 
-    if backend == "cpp" or (backend == "auto" and float(snapshot_interval) >= 100.0):
+    if backend in ("cpp", "auto"):
         from src.sim.fast_sim import try_run_cpp_simulation
 
         cpp_res = try_run_cpp_simulation(

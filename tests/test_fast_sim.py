@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import shutil
 from pathlib import Path
 
@@ -17,7 +18,10 @@ from src.sim.fast_sim import (
     compile_fast_sim,
     explain_cpp_fallback,
     load_fast_sim_lib,
+    make_cpp_rl_env,
+    make_cpp_vec_env,
     reset_fast_sim_cache,
+    simulate_batch_cpp,
 )
 from src.sim.stage import StageRepository
 from src.sim.tactic_evolution import evolve_placements_with_simulator
@@ -88,7 +92,7 @@ def test_strict_auto_fallback_reasons(
     h_fang = create_manual_placement_hint(st_0107, lo_fang, melee_rc[0], melee_rc[1], 0)
     u_fang = _build_ally_unit(0, h_fang, st_0107, UserRoster())
 
-    # 1) Frames requested -> Python
+    # 1) Frames requested -> natively handled in ABI=2 C++ (None)
     assert (
         explain_cpp_fallback(
             st_0107,
@@ -99,7 +103,7 @@ def test_strict_auto_fallback_reasons(
             level_json=lvl_0107,
             allies=[u_fang],
         )
-        == "frames_requested"
+        is None
     )
 
     # 2) Standard stage + standard operator + headless -> C++ (None)
@@ -338,3 +342,164 @@ def test_evolve_and_optimizer_with_cpp(
     )
     assert opt_res.evals_used >= 1
     assert opt_res.sim_result.frames
+
+
+def _build_main_0107_squad(stage_repo: StageRepository, eng: LoadoutSimilarityEngine):
+    st_17 = stage_repo.load_stage("main_01-07")
+    lvl_17 = stage_repo.load_level_json_for_stage(st_17.stage_id)
+    r_tiles = [
+        (c.row, c.col)
+        for r in st_17.tile_grid
+        for c in r
+        if c.buildable_type in ("RANGED", "ALL")
+    ]
+    _, lo_fang = eng.resolve_loadout("팽", skill_slot=1)
+    _, lo_mel = eng.resolve_loadout("멜란사", skill_slot=1)
+    _, lo_kroos = eng.resolve_loadout("크루스", skill_slot=1)
+    _, lo_ans = eng.resolve_loadout("안셀", skill_slot=1)
+    r_kroos, c_kroos = r_tiles[0]
+    r_ans, c_ans = r_tiles[min(1, len(r_tiles) - 1)]
+    hints = [
+        create_manual_placement_hint(st_17, lo_fang, 1, 4, 0),
+        create_manual_placement_hint(st_17, lo_mel, 3, 2, 2),
+        create_manual_placement_hint(st_17, lo_kroos, r_kroos, c_kroos, 0),
+        create_manual_placement_hint(st_17, lo_ans, r_ans, c_ans, 0),
+    ]
+    return st_17, lvl_17, hints
+
+
+def test_native_3d_frames_parity(
+    stage_repo: StageRepository, eng: LoadoutSimilarityEngine
+) -> None:
+    st_17, lvl_17, hints = _build_main_0107_squad(stage_repo, eng)
+    kwargs = dict(
+        level_json=lvl_17,
+        roster=UserRoster(),
+        respect_input_order=True,
+        dt=0.20,
+        snapshot_interval=0.6,
+    )
+    r_py = simulate_stage_battle(st_17, hints, backend="python", **kwargs)
+    r_cpp = simulate_stage_battle(st_17, hints, backend="cpp", **kwargs)
+
+    assert len(r_cpp.frames) >= 20
+    assert r_cpp.frames[0].time_sec == 0.0
+    assert any(f.allies for f in r_cpp.frames)
+    assert any(f.enemies for f in r_cpp.frames)
+    assert any(f.danger_cells for f in r_cpp.frames)
+    assert r_cpp.cleared == r_py.cleared
+    assert r_cpp.stars == r_py.stars
+    assert r_cpp.enemies_killed == r_py.enemies_killed
+    assert r_cpp.leaked_count == r_py.leaked_count
+    assert abs(len(r_cpp.frames) - len(r_py.frames)) <= 2
+
+
+def test_batch_parallel_determinism(
+    stage_repo: StageRepository, eng: LoadoutSimilarityEngine
+) -> None:
+    st_17, lvl_17, hints = _build_main_0107_squad(stage_repo, eng)
+    roster = UserRoster()
+    single = simulate_stage_battle(
+        st_17,
+        hints,
+        level_json=lvl_17,
+        roster=roster,
+        respect_input_order=True,
+        dt=0.20,
+        snapshot_interval=9999.0,
+        backend="cpp",
+    )
+    batch = simulate_batch_cpp(
+        st_17,
+        [(hints, None, None)] * 16,
+        level_json=lvl_17,
+        roster=roster,
+        respect_input_order=True,
+        dt=0.20,
+        num_threads=4,
+    )
+    assert batch is not None
+    assert len(batch) == 16
+    expected_sig = (
+        single.cleared,
+        single.stars,
+        single.enemies_killed,
+        single.leaked_count,
+        single.retreats,
+        single.duration_sec,
+    )
+    for item in batch:
+        assert (
+            item.cleared,
+            item.stars,
+            item.enemies_killed,
+            item.leaked_count,
+            item.retreats,
+            item.duration_sec,
+        ) == expected_sig
+
+
+def test_cpp_rl_env_and_vec_env_30hz(
+    stage_repo: StageRepository, eng: LoadoutSimilarityEngine
+) -> None:
+    st_17, lvl_17, hints = _build_main_0107_squad(stage_repo, eng)
+    roster = UserRoster()
+    env = make_cpp_rl_env(
+        st_17,
+        hints,
+        level_json=lvl_17,
+        roster=roster,
+        dt=1.0 / 30.0,
+        ticks_per_step=15,
+    )
+    try:
+        obs_size = env.obs_size()
+        act_size = env.action_space_size()
+        assert obs_size == 8 + len(hints) * 10 + 12 * 7
+        assert act_size == 1 + 3 * len(hints)
+        obs, mask = env.reset()
+        assert len(obs) == obs_size
+        assert len(mask) == act_size
+        assert mask[0] is True
+        prev_t = env.current_time()
+        for _ in range(40):
+            if env.is_done():
+                break
+            obs, rew, done, mask = env.step(0)
+            assert len(obs) == obs_size
+            assert len(mask) == act_size
+            assert math.isfinite(rew)
+            cur_t = env.current_time()
+            assert cur_t > prev_t
+            prev_t = cur_t
+            if done:
+                break
+    finally:
+        env.close()
+
+    vec = make_cpp_vec_env(
+        st_17,
+        [hints] * 8,
+        level_json=lvl_17,
+        roster=roster,
+        dt=1.0 / 30.0,
+        ticks_per_step=15,
+        num_threads=4,
+    )
+    try:
+        assert vec.num_envs() == 8
+        obs_list, mask_list = vec.reset_all()
+        assert len(obs_list) == 8
+        assert len(mask_list) == 8
+        assert all(obs == obs_list[0] for obs in obs_list)
+        assert all(mask == mask_list[0] for mask in mask_list)
+        for _ in range(5):
+            obs_list, rews, dones, mask_list = vec.step_all([0] * 8)
+            assert len(obs_list) == 8
+            assert all(math.isfinite(r) for r in rews)
+            assert all(obs == obs_list[0] for obs in obs_list)
+            assert all(r == rews[0] for r in rews)
+            assert all(d == dones[0] for d in dones)
+    finally:
+        vec.close()
+

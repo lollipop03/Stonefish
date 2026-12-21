@@ -968,6 +968,7 @@ def evolve_placements_with_simulator(
     locked_rcs: set[tuple[int, int]] | None = None,
     eval_dt: float = 0.25,
     on_generation: Callable[[EvolutionGenerationStats], None] | None = None,
+    use_native: bool = True,
 ) -> EvolutionaryPlacementResult:
     """Discover winning placements and assess stage+squad difficulty via `(mu + lambda)` evolution.
 
@@ -985,6 +986,14 @@ def evolve_placements_with_simulator(
         extract_battle_schedule,
         simulate_stage_battle,
     )
+    from src.sim.fast_sim import simulate_batch_cpp
+
+    sim_unpatched = (
+        getattr(simulate_stage_battle, "__module__", "") == "src.sim.battle_sim"
+        and getattr(simulate_stage_battle, "__qualname__", "") == "simulate_stage_battle"
+    )
+    batch_cpp_ok = bool(use_native) and sim_unpatched
+    sim_backend = "auto" if use_native else "python"
 
     t_start = time.perf_counter()
     pop_size = max(4, int(population_size))
@@ -1021,6 +1030,7 @@ def evolve_placements_with_simulator(
             roster=eff_roster,
             challenge_mode=challenge_mode,
             _schedule=schedule,
+            backend=sim_backend,
         )
         return EvolutionaryPlacementResult(
             placements=[],
@@ -1058,6 +1068,7 @@ def evolve_placements_with_simulator(
             dt=eval_dt,
             snapshot_interval=9999.0,
             _schedule=schedule,
+            backend=sim_backend,
         )
         fit = _evolution_fitness(res, last_spawn_t)
         eval_cache[sig] = (fit, res)
@@ -1105,12 +1116,58 @@ def evolve_placements_with_simulator(
         gen_hits = 0
         scored: list[tuple[tuple[Any, ...], PlacementGenome, BattleSimResult]] = []
 
-        for genome in population:
-            fit, res, was_hit = _eval_genome(genome)
-            if was_hit:
-                gen_hits += 1
+        seen_batch: set[tuple[Any, ...]] = set()
+        batch_used = False
+        if batch_cpp_ok:
+            uncached_sigs: list[tuple[Any, ...]] = []
+            uncached_batches: list[
+                tuple[list[TilePlacementHint], dict[tuple[int, int], str] | None, dict[tuple[int, int], str] | None]
+            ] = []
+            for genome in population:
+                sig = genome.signature()
+                if sig not in eval_cache and sig not in seen_batch:
+                    seen_batch.add(sig)
+                    hints, sk_map, ret_map = _decode_genome(stage, genome, templates, eff_roster)
+                    uncached_sigs.append(sig)
+                    uncached_batches.append((hints, sk_map or None, ret_map or None))
+            if uncached_batches:
+                batch_results = simulate_batch_cpp(
+                    stage,
+                    uncached_batches,
+                    level_json=level_json,
+                    roster=eff_roster,
+                    challenge_mode=challenge_mode,
+                    respect_input_order=True,
+                    dt=eval_dt,
+                    record_events=False,
+                    _schedule=schedule,
+                )
+                if batch_results is not None:
+                    batch_used = True
+                    for sig, res in zip(uncached_sigs, batch_results):
+                        eval_cache[sig] = (_evolution_fitness(res, last_spawn_t), res)
+                        total_evals += 1
+                        gen_evals += 1
+                else:
+                    batch_cpp_ok = False
             else:
-                gen_evals += 1
+                batch_used = True
+
+        seen_in_gen: set[tuple[Any, ...]] = set()
+        for genome in population:
+            sig = genome.signature()
+            if batch_used and sig in eval_cache:
+                fit, res = eval_cache[sig]
+                if sig in seen_in_gen or sig not in seen_batch:
+                    total_cache_hits += 1
+                    gen_hits += 1
+                seen_in_gen.add(sig)
+            else:
+                fit, res, was_hit = _eval_genome(genome)
+                if was_hit:
+                    gen_hits += 1
+                else:
+                    gen_evals += 1
             scored.append((fit, genome, res))
             if res.cleared:
                 g_sig = genome.signature()
@@ -1259,6 +1316,7 @@ def evolve_placements_with_simulator(
             dt=0.20,
             snapshot_interval=0.6,
             _schedule=schedule,
+            backend=sim_backend,
         )
         # If evaluation ran at a different dt (e.g. 0.25) and dt=0.20 lost the clear/3★,
         # re-simulate at exact `eval_dt` so the discovered clear plays back faithfully.
@@ -1281,6 +1339,7 @@ def evolve_placements_with_simulator(
                 dt=float(eval_dt),
                 snapshot_interval=0.6,
                 _schedule=schedule,
+                backend=sim_backend,
             )
             if _evolution_fitness(sim_exact, last_spawn_t) > _evolution_fitness(sim_20, last_spawn_t):
                 return c_hints, c_sk, c_ret, sim_exact, float(eval_dt)

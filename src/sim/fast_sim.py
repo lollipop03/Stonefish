@@ -24,16 +24,20 @@ from src.sim.battle_sim_models import (
     CAMOUFLAGE_TILE_KEYS,
     BattleSimResult,
     SimEvent,
+    SimFrameAlly,
+    SimFrameBlast,
+    SimFrameEnemy,
+    SimFrameSnapshot,
     StageBattleSchedule,
     StageRuneModifiers,
 )
-from src.sim.stage import HAZARD_TILE_KEYS, StageProfile
+from src.sim.stage import HAZARD_TILE_KEYS, StageProfile, StageRepository
 
 if TYPE_CHECKING:
     from src.ml.active_learner import TilePlacementHint
     from src.sim.battle_sim import _AllyUnit
 
-EXPECTED_ABI_VERSION = 1
+EXPECTED_ABI_VERSION = 2
 
 _DMG_TYPE_MAP = {
     "PHYSICAL": 0,
@@ -316,6 +320,8 @@ class CStageConfig(ctypes.Structure):
         ("has_distinct_high_hp", ctypes.c_int32),
         ("respect_input_order", ctypes.c_int32),
         ("total_counted_enemies", ctypes.c_int32),
+        ("snapshot_interval", ctypes.c_float),
+        ("record_frames", ctypes.c_int32),
     ]
 
 
@@ -329,6 +335,84 @@ class CSimEvent(ctypes.Structure):
         ("prev_col", ctypes.c_int32),
         ("prev_row", ctypes.c_int32),
         ("extra", ctypes.c_int32),
+    ]
+
+
+class CFrameHeader(ctypes.Structure):
+    _fields_ = [
+        ("time_sec", ctypes.c_float),
+        ("dp", ctypes.c_float),
+        ("life_points", ctypes.c_int32),
+        ("killed", ctypes.c_int32),
+        ("total_enemies", ctypes.c_int32),
+        ("deploy_used", ctypes.c_int32),
+        ("deploy_limit", ctypes.c_int32),
+        ("next_deploy_uid", ctypes.c_int32),
+        ("next_deploy_cost", ctypes.c_int32),
+        ("retreat_count", ctypes.c_int32),
+        ("enemy_offset", ctypes.c_int32),
+        ("enemy_len", ctypes.c_int32),
+        ("ally_offset", ctypes.c_int32),
+        ("ally_len", ctypes.c_int32),
+        ("cd_offset", ctypes.c_int32),
+        ("cd_len", ctypes.c_int32),
+        ("blast_offset", ctypes.c_int32),
+        ("blast_len", ctypes.c_int32),
+    ]
+
+
+class CFrameEnemy(ctypes.Structure):
+    _fields_ = [
+        ("col", ctypes.c_float),
+        ("row", ctypes.c_float),
+        ("hp_ratio", ctypes.c_float),
+        ("spec_idx", ctypes.c_int32),
+        ("is_fly", ctypes.c_uint8),
+        ("is_boss", ctypes.c_uint8),
+        ("is_stealth", ctypes.c_uint8),
+        ("is_reviving", ctypes.c_uint8),
+        ("is_blocked", ctypes.c_uint8),
+        ("is_waiting", ctypes.c_uint8),
+        ("_pad", ctypes.c_uint8 * 2),
+    ]
+
+
+class CFrameAlly(ctypes.Structure):
+    _fields_ = [
+        ("uid", ctypes.c_int32),
+        ("col", ctypes.c_int32),
+        ("row", ctypes.c_int32),
+        ("dir", ctypes.c_int32),
+        ("deploy_order", ctypes.c_int32),
+        ("hp_ratio", ctypes.c_float),
+        ("barrier_ratio", ctypes.c_float),
+        ("sp_ratio", ctypes.c_float),
+        ("skill_ratio", ctypes.c_float),
+        ("shield_stacks", ctypes.c_int32),
+        ("ammo_left", ctypes.c_int32),
+        ("ammo_max", ctypes.c_int32),
+        ("skill_active", ctypes.c_uint8),
+        ("has_skill", ctypes.c_uint8),
+        ("sp_ready", ctypes.c_uint8),
+        ("is_infinite_active", ctypes.c_uint8),
+    ]
+
+
+class CFrameCooldown(ctypes.Structure):
+    _fields_ = [
+        ("uid", ctypes.c_int32),
+        ("cooldown_left", ctypes.c_float),
+    ]
+
+
+class CFrameBlast(ctypes.Structure):
+    _fields_ = [
+        ("col", ctypes.c_float),
+        ("row", ctypes.c_float),
+        ("radius", ctypes.c_float),
+        ("actor_idx", ctypes.c_int32),
+        ("is_arts", ctypes.c_uint8),
+        ("_pad", ctypes.c_uint8 * 3),
     ]
 
 
@@ -348,6 +432,21 @@ class CSimResult(ctypes.Structure):
         ("unkilled_damage_progress", ctypes.c_float),
         ("boss_damage_progress", ctypes.c_float),
         ("event_count", ctypes.c_int32),
+        ("frame_count", ctypes.c_int32),
+        ("frame_enemy_count", ctypes.c_int32),
+        ("frame_ally_count", ctypes.c_int32),
+        ("frame_cd_count", ctypes.c_int32),
+        ("frame_blast_count", ctypes.c_int32),
+    ]
+
+
+class CEpisodeSlice(ctypes.Structure):
+    _fields_ = [
+        ("cfg", CStageConfig),
+        ("ally_offset", ctypes.c_int32),
+        ("num_allies", ctypes.c_int32),
+        ("ev_offset", ctypes.c_int32),
+        ("max_events", ctypes.c_int32),
     ]
 
 
@@ -373,12 +472,10 @@ def _bind_lib_signatures(lib: ctypes.CDLL) -> None:
     c_fp = ctypes.POINTER(ctypes.c_float)
     c_ip = ctypes.POINTER(ctypes.c_int32)
     c_u8p = ctypes.POINTER(ctypes.c_uint8)
+    c_vp = ctypes.c_void_p
+    c_vpp = ctypes.POINTER(ctypes.c_void_p)
 
-    lib.fast_sim_abi_version.argtypes = []
-    lib.fast_sim_abi_version.restype = ctypes.c_int32
-
-    lib.simulate_upstream_battle.argtypes = [
-        ctypes.POINTER(CStageConfig),
+    stage_route_spawn_types = [
         ctypes.POINTER(CRouteStep),
         c_fp,
         ctypes.c_int32,
@@ -386,35 +483,136 @@ def _bind_lib_signatures(lib: ctypes.CDLL) -> None:
         ctypes.c_int32,
         ctypes.POINTER(CSpawnSpec),
         ctypes.c_int32,
+    ]
+    stage_grid_types = [
+        c_u8p,
+        c_u8p,
+        c_u8p,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_fp,
+        c_u8p,
+        c_u8p,
+        c_u8p,
+        c_u8p,
+        c_u8p,
+    ]
+
+    lib.fast_sim_abi_version.argtypes = []
+    lib.fast_sim_abi_version.restype = ctypes.c_int32
+
+    lib.simulate_upstream_battle.argtypes = [
+        ctypes.POINTER(CStageConfig),
+        *stage_route_spawn_types,
         ctypes.POINTER(CAllySpec),
         ctypes.c_int32,
         c_ip,
         ctypes.c_int32,
         ctypes.POINTER(CRangeOffset),
         ctypes.c_int32,
-        c_u8p,
-        c_u8p,
-        c_u8p,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_fp,
-        c_u8p,
-        c_u8p,
-        c_u8p,
-        c_u8p,
-        c_u8p,
+        *stage_grid_types,
         ctypes.POINTER(CSimEvent),
+        ctypes.c_int32,
+        ctypes.POINTER(CFrameHeader),
+        ctypes.c_int32,
+        ctypes.POINTER(CFrameEnemy),
+        ctypes.c_int32,
+        ctypes.POINTER(CFrameAlly),
+        ctypes.c_int32,
+        ctypes.POINTER(CFrameCooldown),
+        ctypes.c_int32,
+        ctypes.POINTER(CFrameBlast),
         ctypes.c_int32,
         ctypes.POINTER(CSimResult),
     ]
     lib.simulate_upstream_battle.restype = None
+
+    lib.simulate_upstream_batch.argtypes = [
+        ctypes.c_int32,
+        ctypes.c_int32,
+        *stage_route_spawn_types,
+        ctypes.POINTER(CAllySpec),
+        c_ip,
+        ctypes.c_int32,
+        ctypes.POINTER(CRangeOffset),
+        ctypes.c_int32,
+        *stage_grid_types,
+        ctypes.POINTER(CEpisodeSlice),
+        ctypes.c_int32,
+        ctypes.POINTER(CSimEvent),
+        ctypes.POINTER(CSimResult),
+        ctypes.c_int32,
+    ]
+    lib.simulate_upstream_batch.restype = None
+
+    lib.cpp_env_create.argtypes = [
+        ctypes.POINTER(CStageConfig),
+        *stage_route_spawn_types,
+        ctypes.POINTER(CAllySpec),
+        ctypes.c_int32,
+        c_ip,
+        ctypes.c_int32,
+        ctypes.POINTER(CRangeOffset),
+        ctypes.c_int32,
+        *stage_grid_types,
+    ]
+    lib.cpp_env_create.restype = c_vp
+
+    lib.cpp_env_destroy.argtypes = [c_vp]
+    lib.cpp_env_destroy.restype = None
+
+    lib.cpp_env_reset.argtypes = [c_vp, c_fp, c_u8p]
+    lib.cpp_env_reset.restype = None
+
+    lib.cpp_env_step.argtypes = [
+        c_vp,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        c_fp,
+        c_fp,
+        c_u8p,
+        c_u8p,
+    ]
+    lib.cpp_env_step.restype = None
+
+    lib.cpp_env_is_done.argtypes = [c_vp]
+    lib.cpp_env_is_done.restype = ctypes.c_int32
+
+    lib.cpp_env_current_time.argtypes = [c_vp]
+    lib.cpp_env_current_time.restype = ctypes.c_float
+
+    lib.cpp_vec_env_reset_batch.argtypes = [
+        c_vpp,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        c_fp,
+        c_u8p,
+        ctypes.c_int32,
+    ]
+    lib.cpp_vec_env_reset_batch.restype = None
+
+    lib.cpp_vec_env_step_batch.argtypes = [
+        c_vpp,
+        c_ip,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        c_fp,
+        c_fp,
+        c_u8p,
+        c_u8p,
+        ctypes.c_int32,
+    ]
+    lib.cpp_vec_env_step_batch.restype = None
 
 
 def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_LIB) -> Path:
@@ -463,6 +661,7 @@ def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_LIB) -> Path
                     "-Wextra",
                     "-fno-exceptions",
                     "-fno-rtti",
+                    "-pthread",
                     "-shared",
                     str(FAST_SIM_CPP),
                     "-o",
@@ -481,6 +680,7 @@ def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_LIB) -> Path
                 "-Wextra",
                 "-fno-exceptions",
                 "-fno-rtti",
+                "-pthread",
                 "-dynamiclib",
                 "-fPIC",
                 str(FAST_SIM_CPP),
@@ -500,6 +700,7 @@ def compile_fast_sim(force: bool = False, out_path: Path = FAST_SIM_LIB) -> Path
                 "-Wextra",
                 "-fno-exceptions",
                 "-fno-rtti",
+                "-pthread",
                 "-shared",
                 "-fPIC",
                 str(FAST_SIM_CPP),
@@ -781,6 +982,9 @@ class PackedStageSchedule:
     high_hp_thresh: float
     has_distinct_high_hp: int
     spawn_names: tuple[str, ...]
+    spawn_ids: tuple[str, ...]
+    spawn_threat_meta: tuple[tuple[float, float, tuple[tuple[int, int, float], ...], bool, bool], ...]
+    stage_ref_threat: float
     steps_arr: Any
     cum_dist_arr: Any
     routes_arr: Any
@@ -1049,7 +1253,48 @@ def _build_packed_stage(
             tile_volcano_cd[ci] = tvc
             tile_camo[ci] = tcam
 
-    from src.sim.danger_zone import compute_stage_danger_map
+    from src.sim.danger_zone import compute_stage_danger_map, score_enemy_threat_weight
+
+    enemy_w_cache: dict[str, float] = {
+        en.enemy_id: score_enemy_threat_weight(en) for en in stage.enemies.entries
+    }
+    stage_ref_threat = max(3.2, max(enemy_w_cache.values(), default=2.0) * 1.35)
+    spawn_ids: list[str] = []
+    spawn_threat_meta: list[tuple[float, float, tuple[tuple[int, int, float], ...], bool, bool]] = []
+    spread_cache: dict[float, tuple[tuple[int, int, float], ...]] = {}
+    for sp in schedule.spawns:
+        en = sp.enemy
+        spawn_ids.append(en.enemy_id)
+        w_e = enemy_w_cache.get(en.enemy_id)
+        if w_e is None:
+            w_e = score_enemy_threat_weight(en)
+            enemy_w_cache[en.enemy_id] = w_e
+        e_atk_f = (float(en.atk) / 350.0) * (1.35 if (en.deals_arts or en.deals_true_damage) else 1.0)
+        e_atk_f *= 1.0 + (0.6 if en.splash_radius > 0.0 else 0.0) + (0.5 if en.aoe_skill_radius > 0.0 else 0.0)
+        is_r_e = en.apply_way in ("RANGED", "ALL") and float(en.range_radius) > 0.5
+        p_rad = max(
+            float(en.range_radius) if is_r_e else 0.0,
+            float(en.aoe_skill_radius),
+            float(en.aura_radius),
+        )
+        offs_cached = spread_cache.get(p_rad)
+        if offs_cached is None:
+            if p_rad >= 0.9:
+                r_int = int(math.ceil(min(4.0, p_rad)))
+                pts: list[tuple[int, int, float]] = []
+                for dr in range(-r_int, r_int + 1):
+                    for dc in range(-r_int, r_int + 1):
+                        d_pt = math.hypot(dr, dc)
+                        if d_pt <= p_rad + 0.15:
+                            fall = 1.0 - 0.35 * (d_pt / max(1.0, p_rad + 0.15))
+                            pts.append((dr, dc, e_atk_f * 0.55 * fall if False else 0.55 * fall))
+                offs_cached = tuple(pts)
+            else:
+                offs_cached = ()
+            spread_cache[p_rad] = offs_cached
+        spawn_threat_meta.append(
+            (w_e, e_atk_f, offs_cached, en.apply_way != "NONE", en.level_type == "BOSS")
+        )
 
     danger_map = compute_stage_danger_map(stage, level_json)
     if danger_map.enemy_threat.size == gs:
@@ -1095,6 +1340,9 @@ def _build_packed_stage(
         high_hp_thresh=float(high_hp_thresh),
         has_distinct_high_hp=has_distinct,
         spawn_names=tuple(spawn_names),
+        spawn_ids=tuple(spawn_ids),
+        spawn_threat_meta=tuple(spawn_threat_meta),
+        stage_ref_threat=float(stage_ref_threat),
         steps_arr=steps_arr,
         cum_dist_arr=cum_dist_arr,
         routes_arr=routes_arr,
@@ -1173,8 +1421,7 @@ def explain_cpp_fallback(
     allies: Sequence["_AllyUnit"] | None = None,
 ) -> str | None:
     """Return a concise fallback reason string if C++ fast-sim cannot run this call, else None."""
-    if float(snapshot_interval) < 100.0:
-        return "frames_requested"
+    del snapshot_interval  # ABI=2 supports both headless search and 3D playback frames
     packed = get_packed_stage(stage, schedule, runes, level_json, challenge_mode=challenge_mode)
     if packed.unsupported_reason is not None:
         return packed.unsupported_reason
@@ -1357,41 +1604,63 @@ def _format_summary(
     return f"실패 추정 — {cause}{down_txt} (LP {life_points}/{max_lp}, 처치 {killed}/{total_enemies}, 누수 {leaked}{ret_txt})"
 
 
-def try_run_cpp_simulation(
+def _stage_route_spawn_args(packed: PackedStageSchedule) -> tuple[Any, ...]:
+    return (
+        packed.steps_arr,
+        packed.cum_dist_arr,
+        packed.num_steps,
+        packed.routes_arr,
+        packed.num_routes,
+        packed.spawns_arr,
+        packed.num_spawns,
+    )
+
+
+def _stage_grid_args(packed: PackedStageSchedule) -> tuple[Any, ...]:
+    c_fp = ctypes.POINTER(ctypes.c_float)
+    c_u8p = ctypes.POINTER(ctypes.c_uint8)
+    return (
+        packed.tile_icestr.ctypes.data_as(c_u8p),
+        packed.tile_forbid.ctypes.data_as(c_u8p),
+        packed.tile_buildable.ctypes.data_as(c_u8p),
+        packed.tile_threat.ctypes.data_as(c_fp),
+        packed.tile_def_mult.ctypes.data_as(c_fp),
+        packed.tile_regen_hps.ctypes.data_as(c_fp),
+        packed.tile_regen_pct.ctypes.data_as(c_fp),
+        packed.tile_hazard_dps.ctypes.data_as(c_fp),
+        packed.tile_air_mult.ctypes.data_as(c_fp),
+        packed.tile_aspd_bonus.ctypes.data_as(c_fp),
+        packed.tile_atk_mult.ctypes.data_as(c_fp),
+        packed.tile_volcano_dmg.ctypes.data_as(c_fp),
+        packed.tile_volcano_cd.ctypes.data_as(c_fp),
+        packed.tile_camo.ctypes.data_as(c_u8p),
+        packed.tile_hazard_pen.ctypes.data_as(c_u8p),
+        packed.tile_defup.ctypes.data_as(c_u8p),
+        packed.tile_heal.ctypes.data_as(c_u8p),
+        packed.tile_gazebo.ctypes.data_as(c_u8p),
+    )
+
+
+def _build_episode_specs(
+    packed: PackedStageSchedule,
     stage: StageProfile,
     placements: Sequence[TilePlacementHint],
     *,
     schedule: StageBattleSchedule,
     runes: StageRuneModifiers,
-    level_json: dict[str, Any] | None = None,
-    roster: UserRoster | None = None,
-    challenge_mode: bool = False,
-    respect_input_order: bool = False,
-    retreat_policies: dict[tuple[int, int], str] | None = None,
-    skill_timings: dict[tuple[int, int], str] | None = None,
-    redeploy_targets: dict[tuple[int, int], TilePlacementHint] | None = None,
-    pre_deployed_rcs: set[tuple[int, int]] | None = None,
-    dt: float = 0.20,
-    snapshot_interval: float = 0.60,
-    force_cpp: bool = False,
-) -> BattleSimResult | None:
-    """Attempt to simulate via the C++17 native engine; returns None to fall back to Python."""
-    if not force_cpp and float(snapshot_interval) < 100.0:
-        return None
-
-    packed = get_packed_stage(stage, schedule, runes, level_json, challenge_mode=challenge_mode)
-    if not force_cpp:
-        if packed.unsupported_reason is not None:
-            return None
-        if any(h.is_token or h.loadout.operator.char_id in ("trap_012_mine", "trap_018_bomb") for h in placements):
-            return None
-
-    lib = load_fast_sim_lib(auto_build=True)
-    if lib is None:
-        if force_cpp:
-            raise RuntimeError("C++ fast simulator requested (backend='cpp'), but native library failed to build/load.")
-        return None
-
+    roster: UserRoster | None,
+    respect_input_order: bool,
+    retreat_policies: dict[tuple[int, int], str] | None,
+    skill_timings: dict[tuple[int, int], str] | None,
+    redeploy_targets: dict[tuple[int, int], TilePlacementHint] | None,
+    pre_deployed_rcs: set[tuple[int, int]] | None,
+    range_cells_flat: list[int],
+    range_offsets_flat: list[CRangeOffset],
+    dt: float,
+    snapshot_interval: float,
+    record_frames: bool,
+    force_cpp: bool,
+) -> tuple[list["_AllyUnit"], list[str], list[CAllySpec], CStageConfig, int] | None:
     deploy_queue, deploy_labels = _build_allies_for_cpp(
         stage,
         placements,
@@ -1411,8 +1680,6 @@ def try_run_cpp_simulation(
 
     cols = packed.cols
     pre_dep_set = set(pre_deployed_rcs or ())
-    range_cells_flat: list[int] = []
-    range_offsets_flat: list[CRangeOffset] = []
     ally_specs: list[CAllySpec] = []
 
     def _append_cells(cells: Sequence[tuple[int, int]]) -> tuple[int, int]:
@@ -1628,93 +1895,239 @@ def try_run_cpp_simulation(
         has_distinct_high_hp=packed.has_distinct_high_hp,
         respect_input_order=1 if respect_input_order else 0,
         total_counted_enemies=packed.total_counted_enemies,
+        snapshot_interval=float(snapshot_interval),
+        record_frames=1 if record_frames else 0,
     )
+    return deploy_queue, deploy_labels, ally_specs, cfg, max_lp
 
-    num_allies = len(ally_specs)
-    allies_arr = (CAllySpec * max(1, num_allies))(*ally_specs)
-    num_rc = len(range_cells_flat)
-    rc_arr = (ctypes.c_int32 * max(1, num_rc))(*range_cells_flat)
-    num_ro = len(range_offsets_flat)
-    ro_arr = (CRangeOffset * max(1, num_ro))(*range_offsets_flat)
 
-    max_events = 512
-    ev_arr = (CSimEvent * max_events)()
-    c_res = CSimResult()
+def _reconstruct_frames(
+    packed: PackedStageSchedule,
+    deploy_queue: Sequence["_AllyUnit"],
+    frames_arr: Any,
+    f_enemies_arr: Any,
+    f_allies_arr: Any,
+    f_cds_arr: Any,
+    f_blasts_arr: Any,
+    c_res: CSimResult,
+) -> list[SimFrameSnapshot]:
+    rows = packed.rows
+    cols = packed.cols
+    sp_names = packed.spawn_names
+    sp_ids = packed.spawn_ids
+    sp_meta = packed.spawn_threat_meta
+    ref_threat = packed.stage_ref_threat
 
-    c_fp = ctypes.POINTER(ctypes.c_float)
-    c_u8p = ctypes.POINTER(ctypes.c_uint8)
+    ally_meta: list[tuple[str, str, str, tuple[int, int] | None, bool]] = []
+    for u in deploy_queue:
+        h = u.hint
+        icon_id = h.loadout.operator.char_id
+        if u.is_token:
+            tok_m = next(
+                (t for t in h.loadout.operator.tokens if t.name == h.token_name),
+                h.loadout.operator.tokens[0] if h.loadout.operator.tokens else None,
+            )
+            if tok_m is not None:
+                icon_id = tok_m.token_id
+        ally_meta.append((u.label, h.role_tag, icon_id, h.owner_rc, bool(u.is_token)))
 
-    lib.simulate_upstream_battle(
-        ctypes.byref(cfg),
-        packed.steps_arr,
-        packed.cum_dist_arr,
-        packed.num_steps,
-        packed.routes_arr,
-        packed.num_routes,
-        packed.spawns_arr,
-        packed.num_spawns,
-        allies_arr,
-        num_allies,
-        rc_arr,
-        num_rc,
-        ro_arr,
-        num_ro,
-        packed.tile_icestr.ctypes.data_as(c_u8p),
-        packed.tile_forbid.ctypes.data_as(c_u8p),
-        packed.tile_buildable.ctypes.data_as(c_u8p),
-        packed.tile_threat.ctypes.data_as(c_fp),
-        packed.tile_def_mult.ctypes.data_as(c_fp),
-        packed.tile_regen_hps.ctypes.data_as(c_fp),
-        packed.tile_regen_pct.ctypes.data_as(c_fp),
-        packed.tile_hazard_dps.ctypes.data_as(c_fp),
-        packed.tile_air_mult.ctypes.data_as(c_fp),
-        packed.tile_aspd_bonus.ctypes.data_as(c_fp),
-        packed.tile_atk_mult.ctypes.data_as(c_fp),
-        packed.tile_volcano_dmg.ctypes.data_as(c_fp),
-        packed.tile_volcano_cd.ctypes.data_as(c_fp),
-        packed.tile_camo.ctypes.data_as(c_u8p),
-        packed.tile_hazard_pen.ctypes.data_as(c_u8p),
-        packed.tile_defup.ctypes.data_as(c_u8p),
-        packed.tile_heal.ctypes.data_as(c_u8p),
-        packed.tile_gazebo.ctypes.data_as(c_u8p),
-        ev_arr,
-        max_events,
-        ctypes.byref(c_res),
-    )
+    num_allies = len(deploy_queue)
+    num_spawns = packed.num_spawns
+    n_frames = max(0, int(c_res.frame_count))
+    n_fe_max = max(0, int(c_res.frame_enemy_count))
+    n_fa_max = max(0, int(c_res.frame_ally_count))
+    n_fc_max = max(0, int(c_res.frame_cd_count))
+    n_fb_max = max(0, int(c_res.frame_blast_count))
 
+    out_frames: list[SimFrameSnapshot] = []
+    for fi in range(n_frames):
+        fh = frames_arr[fi]
+        e_start = int(fh.enemy_offset)
+        e_end = min(n_fe_max, e_start + int(fh.enemy_len))
+        fr_enemies: list[SimFrameEnemy] = []
+        dyn_th: dict[tuple[int, int], float] = {}
+        dyn_ex: dict[tuple[int, int], float] = {}
+        for ei in range(e_start, e_end):
+            fe = f_enemies_arr[ei]
+            sp_i = int(fe.spec_idx)
+            e_name = sp_names[sp_i] if 0 <= sp_i < num_spawns else "적"
+            e_id = sp_ids[sp_i] if 0 <= sp_i < num_spawns else ""
+            fr_enemies.append(
+                SimFrameEnemy(
+                    col=round(float(fe.col), 2),
+                    row=round(float(fe.row), 2),
+                    hp_ratio=round(float(fe.hp_ratio), 2),
+                    is_fly=bool(fe.is_fly),
+                    is_boss=bool(fe.is_boss),
+                    is_stealth=bool(fe.is_stealth),
+                    name=e_name,
+                    is_reviving=bool(fe.is_reviving),
+                    enemy_id=e_id,
+                )
+            )
+            er = int(round(float(fe.row)))
+            ec = int(round(float(fe.col)))
+            if 0 <= er < rows and 0 <= ec < cols and 0 <= sp_i < num_spawns:
+                w_e, e_atk_f, p_offs, apply_ok, is_boss = sp_meta[sp_i]
+                state_mult = 1.45 if fe.is_waiting else (1.25 if fe.is_blocked else 1.0)
+                val_th = w_e * state_mult
+                rc_k = (er, ec)
+                dyn_th[rc_k] = dyn_th.get(rc_k, 0.0) + val_th
+                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nr, nc = er + dr, ec + dc
+                    if 0 <= nr < rows and 0 <= nc < cols:
+                        nk = (nr, nc)
+                        dyn_th[nk] = dyn_th.get(nk, 0.0) + val_th * 0.28
+                if apply_ok:
+                    dyn_ex[rc_k] = dyn_ex.get(rc_k, 0.0) + e_atk_f * (1.8 if is_boss else 0.9)
+                    for dr, dc, mult in p_offs:
+                        nr, nc = er + dr, ec + dc
+                        if 0 <= nr < rows and 0 <= nc < cols:
+                            nk = (nr, nc)
+                            dyn_ex[nk] = dyn_ex.get(nk, 0.0) + e_atk_f * mult
+
+        a_start = int(fh.ally_offset)
+        a_end = min(n_fa_max, a_start + int(fh.ally_len))
+        fr_allies: list[SimFrameAlly] = []
+        for ai in range(a_start, a_end):
+            fa = f_allies_arr[ai]
+            uid = int(fa.uid)
+            lbl, role_tag, icon_id, owner_rc, is_tok = ally_meta[uid] if 0 <= uid < num_allies else ("오퍼레이터", "", "", None, False)
+            fr_allies.append(
+                SimFrameAlly(
+                    col=int(fa.col),
+                    row=int(fa.row),
+                    hp_ratio=round(float(fa.hp_ratio), 2),
+                    skill_active=bool(fa.skill_active),
+                    is_token=is_tok,
+                    label=lbl,
+                    direction=int(fa.dir),
+                    role_tag=role_tag,
+                    deploy_order=int(fa.deploy_order),
+                    owner_rc=owner_rc,
+                    shield_stacks=int(fa.shield_stacks),
+                    barrier_ratio=round(float(fa.barrier_ratio), 2),
+                    has_skill=bool(fa.has_skill),
+                    sp_ratio=round(float(fa.sp_ratio), 2),
+                    sp_ready=bool(fa.sp_ready),
+                    skill_ratio=round(float(fa.skill_ratio), 2),
+                    ammo_left=int(fa.ammo_left),
+                    ammo_max=int(fa.ammo_max),
+                    is_infinite_active=bool(fa.is_infinite_active),
+                    icon_id=icon_id,
+                )
+            )
+
+        c_start = int(fh.cd_offset)
+        c_end = min(n_fc_max, c_start + int(fh.cd_len))
+        cds_list: list[tuple[str, float]] = []
+        for ci in range(c_start, c_end):
+            fc = f_cds_arr[ci]
+            uid = int(fc.uid)
+            lbl = ally_meta[uid][0] if 0 <= uid < num_allies else "오퍼레이터"
+            cds_list.append((lbl, round(float(fc.cooldown_left), 1)))
+        cds_list.sort(key=lambda pair: pair[1])
+
+        b_start = int(fh.blast_offset)
+        b_end = min(n_fb_max, b_start + int(fh.blast_len))
+        blasts_list: list[SimFrameBlast] = []
+        for bi in range(b_start, b_end):
+            fb = f_blasts_arr[bi]
+            aidx = int(fb.actor_idx)
+            if aidx >= 0:
+                b_actor = ally_meta[aidx][0] if aidx < num_allies else "오퍼레이터"
+            else:
+                sp_i = -(aidx + 1)
+                b_actor = sp_names[sp_i] if 0 <= sp_i < num_spawns else "적"
+            blasts_list.append(
+                SimFrameBlast(
+                    col=round(float(fb.col), 2),
+                    row=round(float(fb.row), 2),
+                    radius=float(fb.radius),
+                    is_arts=bool(fb.is_arts),
+                    actor=b_actor,
+                )
+            )
+
+        danger_list: list[tuple[int, int, float, float]] = []
+        if dyn_th or dyn_ex:
+            for rr, cc in dyn_th.keys() | dyn_ex.keys():
+                tn = min(1.0, dyn_th.get((rr, cc), 0.0) / ref_threat)
+                en_v = min(1.0, dyn_ex.get((rr, cc), 0.0) / 3.0)
+                if max(tn, en_v) >= 0.24:
+                    danger_list.append((rr, cc, round(tn, 2), round(en_v, 2)))
+
+        nw_uid = int(fh.next_deploy_uid)
+        nxt_lbl = ally_meta[nw_uid][0] if 0 <= nw_uid < num_allies else ""
+        out_frames.append(
+            SimFrameSnapshot(
+                time_sec=round(float(fh.time_sec), 1),
+                dp=round(float(fh.dp), 1),
+                life_points=int(fh.life_points),
+                killed=int(fh.killed),
+                total_enemies=int(fh.total_enemies),
+                enemies=tuple(fr_enemies),
+                allies=tuple(fr_allies),
+                deploy_used=int(fh.deploy_used),
+                deploy_limit=int(fh.deploy_limit),
+                next_deploy_label=nxt_lbl,
+                next_deploy_cost=int(fh.next_deploy_cost) if nw_uid >= 0 else 0,
+                retreat_count=int(fh.retreat_count),
+                blasts=tuple(blasts_list),
+                cooldowns=tuple(cds_list),
+                danger_cells=tuple(danger_list),
+            )
+        )
+    return out_frames
+
+
+def _build_result_from_c(
+    stage: StageProfile,
+    packed: PackedStageSchedule,
+    deploy_queue: Sequence["_AllyUnit"],
+    deploy_labels: list[str],
+    c_res: CSimResult,
+    ev_arr: Any,
+    ev_offset: int,
+    max_events: int,
+    max_lp: int,
+    frames: list[SimFrameSnapshot] | None = None,
+) -> BattleSimResult:
+    num_allies = len(deploy_queue)
     events: list[SimEvent] = []
     ev_n = min(max_events, max(0, int(c_res.event_count)))
-    for i in range(ev_n):
-        ce = ev_arr[i]
-        t_ev = round(float(ce.time_sec), 1)
-        pos = (int(ce.col), int(ce.row))
-        k = int(ce.kind)
-        if k == 0:
-            actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
-            detail = "사전 배치 (고정)" if ce.extra != 0 else "배치"
-            events.append(SimEvent(t_ev, "DEPLOY", actor, pos, detail))
-        elif k == 1:
-            actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
-            detail = f"이동 재배치 ({ce.prev_col},{ce.prev_row})→({ce.col},{ce.row})" if ce.extra != 0 else "재배치"
-            events.append(SimEvent(t_ev, "REDEPLOY", actor, pos, detail))
-        elif k == 2:
-            actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
-            events.append(SimEvent(t_ev, "RETREAT", actor, pos, f"전술 퇴각 (DP +{int(ce.extra)})"))
-        elif k == 3:
-            actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "적"
-            events.append(SimEvent(t_ev, "LEAK", actor, pos, f"방어선 돌파 (남은 HP {int(ce.extra)}/{max_lp})"))
-        elif k == 4:
-            actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
-            events.append(SimEvent(t_ev, "ALLY_DOWN", actor, pos, "HP 0 퇴각"))
-        elif k == 5:
-            actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
-            events.append(SimEvent(t_ev, "BOSS_SPAWN", actor, pos, "보스 출현"))
-        elif k == 6:
-            actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
-            events.append(SimEvent(t_ev, "BOSS_KILL", actor, pos, "보스 처치"))
-        elif k == 7:
-            actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
-            events.append(SimEvent(t_ev, "REVIVE", actor, pos, f"2페이즈 전환 ({int(ce.extra)}s)"))
+    if ev_arr is not None and ev_n > 0:
+        for i in range(ev_n):
+            ce = ev_arr[ev_offset + i]
+            t_ev = round(float(ce.time_sec), 1)
+            pos = (int(ce.col), int(ce.row))
+            k = int(ce.kind)
+            if k == 0:
+                actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
+                detail = "사전 배치 (고정)" if ce.extra != 0 else "배치"
+                events.append(SimEvent(t_ev, "DEPLOY", actor, pos, detail))
+            elif k == 1:
+                actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
+                detail = f"이동 재배치 ({ce.prev_col},{ce.prev_row})→({ce.col},{ce.row})" if ce.extra != 0 else "재배치"
+                events.append(SimEvent(t_ev, "REDEPLOY", actor, pos, detail))
+            elif k == 2:
+                actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
+                events.append(SimEvent(t_ev, "RETREAT", actor, pos, f"전술 퇴각 (DP +{int(ce.extra)})"))
+            elif k == 3:
+                actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "적"
+                events.append(SimEvent(t_ev, "LEAK", actor, pos, f"방어선 돌파 (남은 HP {int(ce.extra)}/{max_lp})"))
+            elif k == 4:
+                actor = deploy_queue[ce.actor_idx].label if 0 <= ce.actor_idx < num_allies else "오퍼레이터"
+                events.append(SimEvent(t_ev, "ALLY_DOWN", actor, pos, "HP 0 퇴각"))
+            elif k == 5:
+                actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
+                events.append(SimEvent(t_ev, "BOSS_SPAWN", actor, pos, "보스 출현"))
+            elif k == 6:
+                actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
+                events.append(SimEvent(t_ev, "BOSS_KILL", actor, pos, "보스 처치"))
+            elif k == 7:
+                actor = packed.spawn_names[ce.actor_idx] if 0 <= ce.actor_idx < packed.num_spawns else "보스"
+                events.append(SimEvent(t_ev, "REVIVE", actor, pos, f"2페이즈 전환 ({int(ce.extra)}s)"))
 
     cleared = bool(c_res.cleared)
     stars = int(c_res.stars)
@@ -1747,9 +2160,534 @@ def try_run_cpp_simulation(
         peak_dp_wait_sec=round(float(c_res.peak_dp_wait_sec), 1),
         events=events,
         bottleneck_summary_kr=summary,
-        frames=[],
+        frames=frames if frames is not None else [],
         retreats=int(c_res.retreats),
         deploy_order_labels=deploy_labels,
         unkilled_damage_progress=round(float(c_res.unkilled_damage_progress), 4),
         boss_damage_progress=round(float(c_res.boss_damage_progress), 4),
     )
+
+
+def try_run_cpp_simulation(
+    stage: StageProfile,
+    placements: Sequence[TilePlacementHint],
+    *,
+    schedule: StageBattleSchedule,
+    runes: StageRuneModifiers,
+    level_json: dict[str, Any] | None = None,
+    roster: UserRoster | None = None,
+    challenge_mode: bool = False,
+    respect_input_order: bool = False,
+    retreat_policies: dict[tuple[int, int], str] | None = None,
+    skill_timings: dict[tuple[int, int], str] | None = None,
+    redeploy_targets: dict[tuple[int, int], TilePlacementHint] | None = None,
+    pre_deployed_rcs: set[tuple[int, int]] | None = None,
+    dt: float = 0.20,
+    snapshot_interval: float = 0.60,
+    force_cpp: bool = False,
+) -> BattleSimResult | None:
+    """Attempt to simulate via the C++17 native engine (headless + 3D frames); returns None to fall back to Python."""
+    packed = get_packed_stage(stage, schedule, runes, level_json, challenge_mode=challenge_mode)
+    if not force_cpp:
+        if packed.unsupported_reason is not None:
+            return None
+        if any(h.is_token or h.loadout.operator.char_id in ("trap_012_mine", "trap_018_bomb") for h in placements):
+            return None
+
+    lib = load_fast_sim_lib(auto_build=True)
+    if lib is None:
+        if force_cpp:
+            raise RuntimeError("C++ fast simulator requested (backend='cpp'), but native library failed to build/load.")
+        return None
+
+    record_frames = 0.0 < float(snapshot_interval) < 100.0
+    range_cells_flat: list[int] = []
+    range_offsets_flat: list[CRangeOffset] = []
+    built = _build_episode_specs(
+        packed,
+        stage,
+        placements,
+        schedule=schedule,
+        runes=runes,
+        roster=roster,
+        respect_input_order=respect_input_order,
+        retreat_policies=retreat_policies,
+        skill_timings=skill_timings,
+        redeploy_targets=redeploy_targets,
+        pre_deployed_rcs=pre_deployed_rcs,
+        range_cells_flat=range_cells_flat,
+        range_offsets_flat=range_offsets_flat,
+        dt=dt,
+        snapshot_interval=snapshot_interval,
+        record_frames=record_frames,
+        force_cpp=force_cpp,
+    )
+    if built is None:
+        return None
+    deploy_queue, deploy_labels, ally_specs, cfg, max_lp = built
+
+    num_allies = len(ally_specs)
+    allies_arr = (CAllySpec * max(1, num_allies))(*ally_specs)
+    num_rc = len(range_cells_flat)
+    rc_arr = (ctypes.c_int32 * max(1, num_rc))(*range_cells_flat)
+    num_ro = len(range_offsets_flat)
+    ro_arr = (CRangeOffset * max(1, num_ro))(*range_offsets_flat)
+
+    max_events = 512
+    ev_arr = (CSimEvent * max_events)()
+    c_res = CSimResult()
+
+    if record_frames:
+        last_st = float(packed.spawns_arr[packed.num_spawns - 1].spawn_time) if packed.num_spawns > 0 else 30.0
+        est_max_t = min(900.0, max(120.0, last_st + 200.0))
+        max_frames = min(4096, max(128, int(est_max_t / max(0.1, float(snapshot_interval))) + 16))
+        max_fe = max_frames * min(128, max(32, packed.num_spawns + 8))
+        max_fa = max_frames * max(1, num_allies)
+        max_fc = max_frames * max(1, num_allies)
+        max_fb = max_frames * 16
+        f_hdr_arr = (CFrameHeader * max_frames)()
+        f_en_arr = (CFrameEnemy * max_fe)()
+        f_al_arr = (CFrameAlly * max_fa)()
+        f_cd_arr = (CFrameCooldown * max_fc)()
+        f_bl_arr = (CFrameBlast * max_fb)()
+    else:
+        max_frames = max_fe = max_fa = max_fc = max_fb = 0
+        f_hdr_arr = f_en_arr = f_al_arr = f_cd_arr = f_bl_arr = None
+
+    lib.simulate_upstream_battle(
+        ctypes.byref(cfg),
+        *_stage_route_spawn_args(packed),
+        allies_arr,
+        num_allies,
+        rc_arr,
+        num_rc,
+        ro_arr,
+        num_ro,
+        *_stage_grid_args(packed),
+        ev_arr,
+        max_events,
+        f_hdr_arr,
+        max_frames,
+        f_en_arr,
+        max_fe,
+        f_al_arr,
+        max_fa,
+        f_cd_arr,
+        max_fc,
+        f_bl_arr,
+        max_fb,
+        ctypes.byref(c_res),
+    )
+
+    frames = (
+        _reconstruct_frames(packed, deploy_queue, f_hdr_arr, f_en_arr, f_al_arr, f_cd_arr, f_bl_arr, c_res)
+        if record_frames
+        else []
+    )
+    return _build_result_from_c(
+        stage,
+        packed,
+        deploy_queue,
+        deploy_labels,
+        c_res,
+        ev_arr,
+        0,
+        max_events,
+        max_lp,
+        frames=frames,
+    )
+
+
+def simulate_batch_cpp(
+    stage: StageProfile,
+    batches: Sequence[
+        tuple[
+            Sequence[TilePlacementHint],
+            dict[tuple[int, int], str] | None,
+            dict[tuple[int, int], str] | None,
+        ]
+    ],
+    *,
+    level_json: dict[str, Any] | None = None,
+    stage_repo: StageRepository | None = None,
+    roster: UserRoster | None = None,
+    challenge_mode: bool = False,
+    respect_input_order: bool = True,
+    dt: float = 0.20,
+    record_events: bool = True,
+    num_threads: int = 0,
+    _schedule: StageBattleSchedule | None = None,
+) -> list[BattleSimResult] | None:
+    """Evaluate a batch of candidate placements in parallel via C++ `std::thread`; returns None if fallback needed."""
+    if not batches:
+        return []
+    from src.sim.battle_sim import _parse_stage_runes, apply_predefined_roster_overlay, extract_battle_schedule
+
+    if _schedule is not None:
+        schedule = _schedule
+    else:
+        if level_json is None and stage_repo is not None:
+            level_json = stage_repo.load_level_json_for_stage(stage.stage_id)
+        schedule = extract_battle_schedule(stage, level_json, challenge_mode=challenge_mode)
+
+    eff_roster = apply_predefined_roster_overlay(stage, roster)
+    runes = (
+        _parse_stage_runes(level_json, challenge_mode=challenge_mode, map_rows=stage.tiles.rows)
+        if (_schedule is not None and level_json is not None and schedule.runes == StageRuneModifiers())
+        else schedule.runes
+    )
+
+    packed = get_packed_stage(stage, schedule, runes, level_json, challenge_mode=challenge_mode)
+    if packed.unsupported_reason is not None:
+        return None
+
+    lib = load_fast_sim_lib(auto_build=True)
+    if lib is None:
+        return None
+
+    all_ally_specs: list[CAllySpec] = []
+    range_cells_flat: list[int] = []
+    range_offsets_flat: list[CRangeOffset] = []
+    slices: list[CEpisodeSlice] = []
+    ep_meta: list[tuple[list["_AllyUnit"], list[str], int]] = []
+    per_ep_max_ev = 256 if record_events else 0
+
+    for pl, sk_map, ret_map in batches:
+        if any(h.is_token or h.loadout.operator.char_id in ("trap_012_mine", "trap_018_bomb") for h in pl):
+            return None
+        built = _build_episode_specs(
+            packed,
+            stage,
+            pl,
+            schedule=schedule,
+            runes=runes,
+            roster=eff_roster,
+            respect_input_order=respect_input_order,
+            retreat_policies=ret_map,
+            skill_timings=sk_map,
+            redeploy_targets=None,
+            pre_deployed_rcs=None,
+            range_cells_flat=range_cells_flat,
+            range_offsets_flat=range_offsets_flat,
+            dt=dt,
+            snapshot_interval=9999.0,
+            record_frames=False,
+            force_cpp=False,
+        )
+        if built is None:
+            return None
+        dq, dl, a_specs, cfg, max_lp = built
+        ep_idx = len(slices)
+        a_off = len(all_ally_specs)
+        all_ally_specs.extend(a_specs)
+        slices.append(
+            CEpisodeSlice(
+                cfg=cfg,
+                ally_offset=a_off,
+                num_allies=len(a_specs),
+                ev_offset=ep_idx * per_ep_max_ev,
+                max_events=per_ep_max_ev,
+            )
+        )
+        ep_meta.append((dq, dl, max_lp))
+
+    num_ep = len(slices)
+    allies_arr = (CAllySpec * max(1, len(all_ally_specs)))(*all_ally_specs)
+    num_rc = len(range_cells_flat)
+    rc_arr = (ctypes.c_int32 * max(1, num_rc))(*range_cells_flat)
+    num_ro = len(range_offsets_flat)
+    ro_arr = (CRangeOffset * max(1, num_ro))(*range_offsets_flat)
+    slices_arr = (CEpisodeSlice * num_ep)(*slices)
+    results_arr = (CSimResult * num_ep)()
+    ev_arr = (CSimEvent * (num_ep * per_ep_max_ev))() if per_ep_max_ev > 0 else None
+
+    lib.simulate_upstream_batch(
+        packed.rows,
+        packed.cols,
+        *_stage_route_spawn_args(packed),
+        allies_arr,
+        rc_arr,
+        num_rc,
+        ro_arr,
+        num_ro,
+        *_stage_grid_args(packed),
+        slices_arr,
+        num_ep,
+        ev_arr,
+        results_arr,
+        int(num_threads),
+    )
+
+    return [
+        _build_result_from_c(
+            stage,
+            packed,
+            dq,
+            dl,
+            results_arr[idx],
+            ev_arr,
+            idx * per_ep_max_ev,
+            per_ep_max_ev,
+            max_lp,
+            frames=[],
+        )
+        for idx, (dq, dl, max_lp) in enumerate(ep_meta)
+    ]
+
+
+class CppBattleEnv:
+    """Step-based RL battle environment backed by persistent C++ `CppEnvHandle`."""
+
+    def __init__(
+        self,
+        lib: ctypes.CDLL,
+        packed: PackedStageSchedule,
+        handle: Any,
+        num_allies: int,
+        ticks_per_step: int,
+    ) -> None:
+        self._lib = lib
+        self._packed = packed
+        self._handle = handle
+        self._num_allies = int(num_allies)
+        self._ticks_per_step = max(1, int(ticks_per_step))
+        self._obs_len = 8 + self._num_allies * 10 + 12 * 7
+        self._act_len = 1 + 3 * self._num_allies
+        self._obs_buf = np.zeros(self._obs_len, dtype=np.float32)
+        self._mask_buf = np.zeros(self._act_len, dtype=np.uint8)
+        self._rew_buf = (ctypes.c_float * 1)()
+        self._done_buf = (ctypes.c_uint8 * 1)()
+
+    def action_space_size(self) -> int:
+        return self._act_len
+
+    def obs_size(self) -> int:
+        return self._obs_len
+
+    def current_time(self) -> float:
+        return float(self._lib.cpp_env_current_time(self._handle)) if self._handle else 0.0
+
+    def is_done(self) -> bool:
+        return bool(self._lib.cpp_env_is_done(self._handle)) if self._handle else True
+
+    def reset(self) -> tuple[list[float], list[bool]]:
+        self._lib.cpp_env_reset(
+            self._handle,
+            self._obs_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._mask_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        )
+        return self._obs_buf.tolist(), self._mask_buf.astype(bool).tolist()
+
+    def step(self, action: int) -> tuple[list[float], float, bool, list[bool]]:
+        self._lib.cpp_env_step(
+            self._handle,
+            int(action),
+            self._ticks_per_step,
+            self._obs_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._rew_buf,
+            self._done_buf,
+            self._mask_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        )
+        return (
+            self._obs_buf.tolist(),
+            float(self._rew_buf[0]),
+            bool(self._done_buf[0]),
+            self._mask_buf.astype(bool).tolist(),
+        )
+
+    def close(self) -> None:
+        if self._handle:
+            self._lib.cpp_env_destroy(self._handle)
+            self._handle = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+class CppVecEnv:
+    """Multi-threaded batch RL environment (`std::thread`) over `CppBattleEnv` handles."""
+
+    def __init__(self, envs: list[CppBattleEnv], num_threads: int = 0) -> None:
+        self._envs = envs
+        self._num_threads = int(num_threads)
+        self._n = len(envs)
+        self._lib = envs[0]._lib if envs else None
+        self._obs_stride = max((e._obs_len for e in envs), default=92)
+        self._mask_stride = max((e._act_len for e in envs), default=1)
+        self._handles_arr = (ctypes.c_void_p * max(1, self._n))(*(e._handle for e in envs))
+        self._obs_flat = np.zeros((max(1, self._n), self._obs_stride), dtype=np.float32)
+        self._masks_flat = np.zeros((max(1, self._n), self._mask_stride), dtype=np.uint8)
+        self._rews = np.zeros(max(1, self._n), dtype=np.float32)
+        self._dones = np.zeros(max(1, self._n), dtype=np.uint8)
+        self._acts = np.zeros(max(1, self._n), dtype=np.int32)
+        self._ticks = envs[0]._ticks_per_step if envs else 15
+
+    def num_envs(self) -> int:
+        return self._n
+
+    def reset_all(self) -> tuple[list[list[float]], list[list[bool]]]:
+        if self._n == 0 or self._lib is None:
+            return [], []
+        self._lib.cpp_vec_env_reset_batch(
+            self._handles_arr,
+            self._n,
+            self._obs_stride,
+            self._mask_stride,
+            self._obs_flat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._masks_flat.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+            self._num_threads,
+        )
+        obs = [self._obs_flat[i, : self._envs[i]._obs_len].tolist() for i in range(self._n)]
+        masks = [self._masks_flat[i, : self._envs[i]._act_len].astype(bool).tolist() for i in range(self._n)]
+        return obs, masks
+
+    def step_all(
+        self, actions: Sequence[int]
+    ) -> tuple[list[list[float]], list[float], list[bool], list[list[bool]]]:
+        if len(actions) != self._n:
+            raise ValueError(f"actions len {len(actions)} != num_envs {self._n}")
+        if self._n == 0 or self._lib is None:
+            return [], [], [], []
+        self._acts[:] = [int(a) for a in actions]
+        self._lib.cpp_vec_env_step_batch(
+            self._handles_arr,
+            self._acts.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+            self._n,
+            self._ticks,
+            self._obs_stride,
+            self._mask_stride,
+            self._obs_flat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._rews.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._dones.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+            self._masks_flat.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+            self._num_threads,
+        )
+        obs = [self._obs_flat[i, : self._envs[i]._obs_len].tolist() for i in range(self._n)]
+        rews = [float(self._rews[i]) for i in range(self._n)]
+        dones = [bool(self._dones[i]) for i in range(self._n)]
+        masks = [self._masks_flat[i, : self._envs[i]._act_len].astype(bool).tolist() for i in range(self._n)]
+        return obs, rews, dones, masks
+
+    def close(self) -> None:
+        for env in self._envs:
+            env.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def make_cpp_rl_env(
+    stage: StageProfile,
+    placements: Sequence[TilePlacementHint],
+    *,
+    level_json: dict[str, Any] | None = None,
+    stage_repo: StageRepository | None = None,
+    roster: UserRoster | None = None,
+    challenge_mode: bool = False,
+    dt: float = 1.0 / 30.0,
+    ticks_per_step: int = 15,
+    _schedule: StageBattleSchedule | None = None,
+) -> CppBattleEnv:
+    """Create a step-based native C++ RL environment (`CppBattleEnv`)."""
+    from src.sim.battle_sim import _parse_stage_runes, apply_predefined_roster_overlay, extract_battle_schedule
+
+    lib = load_fast_sim_lib(auto_build=True)
+    if lib is None:
+        raise RuntimeError("C++ fast simulator library unavailable.")
+
+    if _schedule is not None:
+        schedule = _schedule
+    else:
+        if level_json is None and stage_repo is not None:
+            level_json = stage_repo.load_level_json_for_stage(stage.stage_id)
+        schedule = extract_battle_schedule(stage, level_json, challenge_mode=challenge_mode)
+
+    eff_roster = apply_predefined_roster_overlay(stage, roster)
+    runes = (
+        _parse_stage_runes(level_json, challenge_mode=challenge_mode, map_rows=stage.tiles.rows)
+        if (_schedule is not None and level_json is not None and schedule.runes == StageRuneModifiers())
+        else schedule.runes
+    )
+    packed = get_packed_stage(stage, schedule, runes, level_json, challenge_mode=challenge_mode)
+
+    range_cells_flat: list[int] = []
+    range_offsets_flat: list[CRangeOffset] = []
+    built = _build_episode_specs(
+        packed,
+        stage,
+        placements,
+        schedule=schedule,
+        runes=runes,
+        roster=eff_roster,
+        respect_input_order=True,
+        retreat_policies=None,
+        skill_timings=None,
+        redeploy_targets=None,
+        pre_deployed_rcs=None,
+        range_cells_flat=range_cells_flat,
+        range_offsets_flat=range_offsets_flat,
+        dt=dt,
+        snapshot_interval=9999.0,
+        record_frames=False,
+        force_cpp=True,
+    )
+    assert built is not None
+    _, _, ally_specs, cfg, _ = built
+    num_allies = len(ally_specs)
+    allies_arr = (CAllySpec * max(1, num_allies))(*ally_specs)
+    num_rc = len(range_cells_flat)
+    rc_arr = (ctypes.c_int32 * max(1, num_rc))(*range_cells_flat)
+    num_ro = len(range_offsets_flat)
+    ro_arr = (CRangeOffset * max(1, num_ro))(*range_offsets_flat)
+
+    handle = lib.cpp_env_create(
+        ctypes.byref(cfg),
+        *_stage_route_spawn_args(packed),
+        allies_arr,
+        num_allies,
+        rc_arr,
+        num_rc,
+        ro_arr,
+        num_ro,
+        *_stage_grid_args(packed),
+    )
+    if not handle:
+        raise RuntimeError("Failed to allocate native C++ RL environment handle.")
+    return CppBattleEnv(lib, packed, handle, num_allies, ticks_per_step)
+
+
+def make_cpp_vec_env(
+    stage: StageProfile,
+    placements_list: Sequence[Sequence[TilePlacementHint]],
+    *,
+    level_json: dict[str, Any] | None = None,
+    stage_repo: StageRepository | None = None,
+    roster: UserRoster | None = None,
+    challenge_mode: bool = False,
+    dt: float = 1.0 / 30.0,
+    ticks_per_step: int = 15,
+    num_threads: int = 0,
+    _schedule: StageBattleSchedule | None = None,
+) -> CppVecEnv:
+    """Create a multi-threaded vectorized C++ RL environment (`CppVecEnv`)."""
+    envs = [
+        make_cpp_rl_env(
+            stage,
+            pl,
+            level_json=level_json,
+            stage_repo=stage_repo,
+            roster=roster,
+            challenge_mode=challenge_mode,
+            dt=dt,
+            ticks_per_step=ticks_per_step,
+            _schedule=_schedule,
+        )
+        for pl in placements_list
+    ]
+    return CppVecEnv(envs, num_threads=num_threads)
