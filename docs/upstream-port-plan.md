@@ -212,14 +212,16 @@ Endgame: once PRs 1–3 land, `main` (lab) stops carrying model code — it keep
 | obs | flat `8 + 10K + 84` floats | zero-ID token set (meta/tile/unit/enemy) + 2D ALiBi |
 | reward | kill/lp/death + flat 15/8/−10 | 3★ cliff (+6.50 / +1.20 / +0.50), per-leak/death blame, complexity bonus |
 
-**Decision (default A):**
-- **A — extend the Rust env** (recommended, reviewer-friendly): add
-  `deploy_unit_at(uid, row, col, dir)`, `WAIT`/`HOLD`, tile+direction masks, 3★-cliff reward in
-  `rl_env.rs`; keep `src/ml/rl_model.py` unchanged; `rl_env.py` becomes a thin client.
-- **B — also ship `fast_sim.cpp`** (fallback if A stalls): working port in days, but upstream
-  just consolidated on Rust; expect "no second backend" pushback. Keep behind `RlEnv`, delete after A.
+**Decision (owner-approved 2026-12-21): A — extend the Rust env.**
+- **A — extend the Rust env** (chosen): add `deploy_unit_at(uid, row, col, dir)`, `WAIT`/`HOLD`,
+  tile+direction masks and the 3★-cliff reward in `rust/stonefish_sim/src/{engine,rl_env}.rs`;
+  keep `src/ml/rl_model.py` unchanged so `v8_*.pt` loads as-is; `src/sim/rl_env.py` becomes a thin
+  client over `NativeBattleEnv`.
+- **B — also ship `fast_sim.cpp`** (rejected as the default): working port in days, but upstream
+  consolidated on Rust; keep only as a local escape hatch if A blocks a slice.
 
-Record the chosen path here before writing PR 1; A and B produce different first PRs.
+Consequence for the PR series: PR 1 (`rl_model`) is policy-only and merges cleanly without the env;
+PR 2 (`rl-env`) carries the engine change and is the series' only Rust PR.
 
 ---
 
