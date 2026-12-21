@@ -1,0 +1,80 @@
+{
+  "v8_ctrl_xfmr_p1p2": {
+    "config": {
+      "arch": "transformer",
+      "d_model": 64,
+      "dim_ff": 128,
+      "dir_feat_dim": 9,
+      "enemy_dim": 22,
+      "enemy_spatial_bias": true,
+      "ffn_type": "swiglu",
+      "joint_unit_tile": false,
+      "meta_dim": 32,
+      "n_heads": 4,
+      "n_layers": 2,
+      "pair_tile_dim": 12,
+      "spatial_bias": true,
+      "temporal_wave": false,
+      "tile_dim": 26,
+      "unit_dim": 44,
+      "use_grid_cnn": false,
+      "use_lanes": false
+    },
+    "format": "stonefish-rl-transformer-v3",
+    "n_params": 155240,
+    "n_tensors": 56,
+    "signature_sha256": "4e94b101b4fb3d9352030a2d28ff29319f15781d6bc5ea5765a6b7fd9dcdb52d"
+  },
+  "v8_hyb_gnn_p1p2": {
+    "config": {
+      "arch": "hybrid_gnn_attn",
+      "d_model": 64,
+      "dim_ff": 128,
+      "dir_feat_dim": 9,
+      "enemy_dim": 22,
+      "enemy_spatial_bias": true,
+      "ffn_type": "swiglu",
+      "joint_unit_tile": true,
+      "meta_dim": 32,
+      "n_heads": 4,
+      "n_layers": 2,
+      "pair_tile_dim": 12,
+      "spatial_bias": true,
+      "temporal_wave": false,
+      "tile_dim": 26,
+      "unit_dim": 44,
+      "use_grid_cnn": false,
+      "use_lanes": false
+    },
+    "format": "stonefish-rl-transformer-v3",
+    "n_params": 192224,
+    "n_tensors": 68,
+    "signature_sha256": "7b74b653c078a87539335bd2f1b773910e4bda4dcb7ee60fc4f7e12da681a95b"
+  },
+  "v8_sj_small_p1p2": {
+    "config": {
+      "arch": "spatial_joint",
+      "d_model": 64,
+      "dim_ff": 128,
+      "dir_feat_dim": 9,
+      "enemy_dim": 22,
+      "enemy_spatial_bias": true,
+      "ffn_type": "swiglu",
+      "joint_unit_tile": false,
+      "meta_dim": 32,
+      "n_heads": 4,
+      "n_layers": 2,
+      "pair_tile_dim": 12,
+      "spatial_bias": true,
+      "temporal_wave": false,
+      "tile_dim": 26,
+      "unit_dim": 44,
+      "use_grid_cnn": false,
+      "use_lanes": false
+    },
+    "format": "stonefish-rl-transformer-v3",
+    "n_params": 187789,
+    "n_tensors": 81,
+    "signature_sha256": "cc465aa8bd2ce95c52376feb8fed103bea36bf75df3e5f610f2a6a70a7692e62"
+  }
+}
