@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "RI-2",
+  "danger_level": {
+    "phase": 0,
+    "level": 40
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "2178614",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v8_ctrl_xfmr_p1p2.best.pt",
+  "squad_arm": "p1_auto@v8_ctrl_xfmr_p1p2.best",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_4063_quartz",
+    "char_190_clour",
+    "char_4051_akkord",
+    "char_4100_caper"
+  ],
+  "clicks_before": 19,
+  "clicks_after": 13,
+  "clicks_breakdown": {
+    "initial_deploys": 9,
+    "redeploys": 0,
+    "skills": 1,
+    "retreats": 3
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 42,
+    "total_enemies": 42,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 221.0
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": 6,
+      "col": 9,
+      "direction": 3
+    },
+    {
+      "time_sec": 8.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 2,
+      "col": 3,
+      "direction": 0
+    },
+    {
+      "time_sec": 18.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S2/MANU)",
+      "row": 4,
+      "col": 9,
+      "direction": 2
+    },
+    {
+      "time_sec": 23.0,
+      "kind": "SKILL",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 25.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 4,
+      "col": 7,
+      "direction": 3
+    },
+    {
+      "time_sec": 29.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_181_flower",
+      "label": "Perfumer (4★ S2/MANU)",
+      "row": 4,
+      "col": 8,
+      "direction": 1
+    },
+    {
+      "time_sec": 36.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_298_susuro",
+      "label": "Sussurro (4★ S2/MANU)",
+      "row": 5,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 52.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 6,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 65.75,
+      "kind": "RETREAT",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 69.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": 6,
+      "col": 3,
+      "direction": 0
+    },
+    {
+      "time_sec": 88.0,
+      "kind": "RETREAT",
+      "pool_u_idx": 6,
+      "char_id": "char_127_estell",
+      "label": "Estelle (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 88.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_4051_akkord",
+      "label": "Akkord (4★ S1/AUTO)",
+      "row": 5,
+      "col": 5,
+      "direction": 0
+    },
+    {
+      "time_sec": 192.75,
+      "kind": "RETREAT",
+      "pool_u_idx": 10,
+      "char_id": "char_4051_akkord",
+      "label": "Akkord (4★ S1/AUTO)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    }
+  ],
+  "cert_sha256": "deeaeff8cf41b07f383370ddb66ec6d4f8e0432fd4a7371d74c242309db3642f"
+}

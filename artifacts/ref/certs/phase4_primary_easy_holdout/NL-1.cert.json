@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "NL-1",
+  "danger_level": {
+    "phase": 0,
+    "level": 20
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "2178614",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v8_hyb_gnn_p1p2.best.pt",
+  "squad_arm": "squad_xfmr_greedy",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_121_lava",
+    "char_500_noirc",
+    "char_122_beagle",
+    "char_212_ansel",
+    "char_120_hibisc",
+    "char_123_fang",
+    "char_502_nblade",
+    "char_124_kroos",
+    "char_503_rang",
+    "char_209_ardign",
+    "char_210_stward"
+  ],
+  "clicks_before": 18,
+  "clicks_after": 7,
+  "clicks_breakdown": {
+    "initial_deploys": 7,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 20,
+    "total_enemies": 20,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 176.8
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_503_rang",
+      "label": "Rangers (2★ S0/S0)",
+      "row": 2,
+      "col": 4,
+      "direction": 1
+    },
+    {
+      "time_sec": 4.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_502_nblade",
+      "label": "Yato (2★ S0/S0)",
+      "row": 2,
+      "col": 8,
+      "direction": 0
+    },
+    {
+      "time_sec": 20.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_124_kroos",
+      "label": "Kroos (3★ S1/AUTO)",
+      "row": 4,
+      "col": 4,
+      "direction": 3
+    },
+    {
+      "time_sec": 40.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 2,
+      "char_id": "char_500_noirc",
+      "label": "Noir Corne (2★ S0/S0)",
+      "row": 3,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 49.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_212_ansel",
+      "label": "Ansel (3★ S1/MANU)",
+      "row": 4,
+      "col": 5,
+      "direction": 3
+    },
+    {
+      "time_sec": 86.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_209_ardign",
+      "label": "Cardigan (3★ S1/MANU)",
+      "row": 5,
+      "col": 7,
+      "direction": 0
+    },
+    {
+      "time_sec": 116.25,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_121_lava",
+      "label": "Lava (3★ S1/MANU)",
+      "row": 4,
+      "col": 6,
+      "direction": 2
+    }
+  ],
+  "cert_sha256": "cfc0109ed5243c51138b1fdd54651f102e5bf46f2168ef57bdd5198e430a62c9"
+}

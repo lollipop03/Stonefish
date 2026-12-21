@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "NL-1",
+  "danger_level": {
+    "phase": 0,
+    "level": 20
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "2178614",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v8_sj_small_p1p2.best.pt",
+  "squad_arm": "squad_xfmr_greedy@v8_sj_small_p1p2.best",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_121_lava",
+    "char_500_noirc",
+    "char_122_beagle",
+    "char_212_ansel",
+    "char_120_hibisc",
+    "char_123_fang",
+    "char_502_nblade",
+    "char_124_kroos",
+    "char_503_rang",
+    "char_209_ardign",
+    "char_210_stward"
+  ],
+  "clicks_before": 17,
+  "clicks_after": 7,
+  "clicks_breakdown": {
+    "initial_deploys": 7,
+    "redeploys": 0,
+    "skills": 0,
+    "retreats": 0
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 3,
+    "max_life_points": 3,
+    "enemies_killed": 20,
+    "total_enemies": 20,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 231.0
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_124_kroos",
+      "label": "Kroos (3★ S1/AUTO)",
+      "row": 3,
+      "col": 8,
+      "direction": 2
+    },
+    {
+      "time_sec": 6.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_502_nblade",
+      "label": "Yato (2★ S0/S0)",
+      "row": 2,
+      "col": 8,
+      "direction": 2
+    },
+    {
+      "time_sec": 13.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_503_rang",
+      "label": "Rangers (2★ S0/S0)",
+      "row": 4,
+      "col": 4,
+      "direction": 3
+    },
+    {
+      "time_sec": 21.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 2,
+      "col": 6,
+      "direction": 2
+    },
+    {
+      "time_sec": 56.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_212_ansel",
+      "label": "Ansel (3★ S1/MANU)",
+      "row": 4,
+      "col": 5,
+      "direction": 3
+    },
+    {
+      "time_sec": 72.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 3,
+      "char_id": "char_122_beagle",
+      "label": "Beagle (3★ S1/MANU)",
+      "row": 4,
+      "col": 8,
+      "direction": 3
+    },
+    {
+      "time_sec": 75.5,
+      "kind": "DEPLOY",
+      "pool_u_idx": 11,
+      "char_id": "char_210_stward",
+      "label": "Steward (3★ S1/AUTO)",
+      "row": 2,
+      "col": 4,
+      "direction": 1
+    }
+  ],
+  "cert_sha256": "59452be30dd771ccf261dd9de6c28d8284d95c57ad3f25d9e3a60e2c2e7f8347"
+}

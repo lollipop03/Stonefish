@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "sim_backend": "python:battle_sim",
+  "dt": 0.25,
+  "spec": {
+    "max_rarity": 4,
+    "skill_level": 7,
+    "equip_level": 0,
+    "favor_percent": 100
+  },
+  "stage_code": "S2-8",
+  "danger_level": {
+    "phase": 0,
+    "level": 35
+  },
+  "danger_level_provenance": "direct",
+  "git_head": "2178614",
+  "backend_identity": {
+    "battle_sim_sha256": "c46206d18ca4",
+    "fast_sim_cpp_sha256": "c1dac6becf81",
+    "gamedata_commit": "50489b289cc4"
+  },
+  "policy_checkpoint": "checkpoints/v8_sj_small_p1p2.best.pt",
+  "squad_arm": "p1_auto@v8_sj_small_p1p2.best",
+  "squad_char_ids": [
+    "char_151_myrtle",
+    "char_149_scave",
+    "char_150_snakek",
+    "char_260_durnar",
+    "char_181_flower",
+    "char_298_susuro",
+    "char_127_estell",
+    "char_301_cutter",
+    "char_271_spikes",
+    "char_4100_caper",
+    "char_190_clour",
+    "char_328_cammou"
+  ],
+  "clicks_before": 18,
+  "clicks_after": 14,
+  "clicks_breakdown": {
+    "initial_deploys": 9,
+    "redeploys": 0,
+    "skills": 4,
+    "retreats": 1
+  },
+  "outcome": {
+    "cleared": true,
+    "stars": 3,
+    "life_points_left": 5,
+    "max_life_points": 5,
+    "enemies_killed": 36,
+    "total_enemies": 36,
+    "leaked_count": 0,
+    "ally_deaths": 0,
+    "duration_sec": 213.5
+  },
+  "timeline": [
+    {
+      "time_sec": 0.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 10,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S1/MANU)",
+      "row": 4,
+      "col": 2,
+      "direction": 3
+    },
+    {
+      "time_sec": 8.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": 3,
+      "col": 7,
+      "direction": 2
+    },
+    {
+      "time_sec": 18.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": 4,
+      "col": 4,
+      "direction": 3
+    },
+    {
+      "time_sec": 23.0,
+      "kind": "SKILL",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 25.75,
+      "kind": "DEPLOY",
+      "pool_u_idx": 9,
+      "char_id": "char_4100_caper",
+      "label": "Caper (4★ S1/AUTO)",
+      "row": 4,
+      "col": 3,
+      "direction": 3
+    },
+    {
+      "time_sec": 31.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 4,
+      "char_id": "char_181_flower",
+      "label": "Perfumer (4★ S2/MANU)",
+      "row": 3,
+      "col": 2,
+      "direction": 0
+    },
+    {
+      "time_sec": 37.0,
+      "kind": "SKILL",
+      "pool_u_idx": 1,
+      "char_id": "char_149_scave",
+      "label": "Scavenger (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 37.0,
+      "kind": "RETREAT",
+      "pool_u_idx": 0,
+      "char_id": "char_151_myrtle",
+      "label": "Myrtle (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 40.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 8,
+      "char_id": "char_271_spikes",
+      "label": "Arene (4★ S1/MANU)",
+      "row": 4,
+      "col": 1,
+      "direction": 0
+    },
+    {
+      "time_sec": 48.0,
+      "kind": "SKILL",
+      "pool_u_idx": 10,
+      "char_id": "char_190_clour",
+      "label": "Vermeil (4★ S1/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    },
+    {
+      "time_sec": 50.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 5,
+      "char_id": "char_298_susuro",
+      "label": "Sussurro (4★ S2/MANU)",
+      "row": 3,
+      "col": 3,
+      "direction": 1
+    },
+    {
+      "time_sec": 61.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 7,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": 3,
+      "col": 4,
+      "direction": 0
+    },
+    {
+      "time_sec": 76.0,
+      "kind": "DEPLOY",
+      "pool_u_idx": 2,
+      "char_id": "char_150_snakek",
+      "label": "Cuora (4★ S2/MANU)",
+      "row": 3,
+      "col": 5,
+      "direction": 0
+    },
+    {
+      "time_sec": 83.75,
+      "kind": "SKILL",
+      "pool_u_idx": 7,
+      "char_id": "char_301_cutter",
+      "label": "Cutter (4★ S2/MANU)",
+      "row": -1,
+      "col": -1,
+      "direction": 0
+    }
+  ],
+  "cert_sha256": "460e09f0d2614615c27a0bd3d82d41a44d138a1768e2b7c68a0daa8ff147fcdc"
+}
