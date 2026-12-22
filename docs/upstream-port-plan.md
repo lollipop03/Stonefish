@@ -131,8 +131,9 @@ Progress log (update here when a slice is ready; slices live on their own branch
 | #1 `level_policy` | `port/level-policy` | ✅ ready — 24 tests; table/provenance resolution + profile-first lookup |
 | #2 `rl_model` | `port/rl-model` | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
 | #3 `rl_adapter` | `port/rl-adapter` | ✅ ready — 7 tests; pinned 155/94 pool, investment, legal cells, placements (**stacked on #1**) |
-| #4 `rl_env` | — | decision A work: `deploy_unit_at` + `WAIT`/`HOLD` + masks + 3-star reward in `rust/` |
-| #5 `rl_train` | — | after #4 |
+| #4 `rl_env` | `port/rl-env` | ✅ ready — `deploy_unit_at` + `wait`/`hold` + `NativeTacticalEnv`; parity test on 1-7 (4 tests). Tile/dir masks + 3-star reward still open |
+| #5 `rl_train` | `port/rl-train` | ✅ runs — PPO + BC warm-start + 3-star selection. **Integration branch**: merges #1/#2/#4, so split into per-slice PRs or open after those merge |
+| #6 `certificates` | — | next — `click_pruner`/certificates + `FailDiag`, the parity gate for everything above |
 | #6 `certificates` | — | after #4 (`FailDiag` on the Rust side) |
 
 | # | fork file | upstream home | gap |
@@ -183,6 +184,12 @@ git switch -c port/rl-model port/upstream-model
 git push -u origin port/rl-model
 gh pr create --repo RedLios/Stonefish --base main --head lollipop03:port/rl-model
 ```
+
+### Sync log
+
+| date | upstream | effect on the port |
+|---|---|---|
+| 2026-12-21 | `48ced6e` → `7456367` (11 commits) | engine.rs +1214/−145, types.rs +650, physics.rs +146; `rl_env.rs` untouched, so `deploy_at`/`wait`/`hold` stay purely additive. New `skill_audit`/`enemy_audit` (parser side), Rust `run_batch_genes`, legacy PyQt5 GUI deleted. Merged into `port/rl-train` cleanly; rebuilt (1m43) and `test_native_rl_deploy_at.py` 4/4 green. Required one fix: `K` must come from the observation, because `ON_DEPLOY` tokens now add allies beyond the placements. Sim-to-real improved to `clear 0.4687 / 3★ 0.3215` (was `0.3885 / 0.2728`). |
 
 ### Phase 5 — steady state (weekly, ~15 min)
 ```bash
