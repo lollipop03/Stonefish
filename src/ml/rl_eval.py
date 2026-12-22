@@ -321,6 +321,7 @@ def build_report(
         "stages": list(stages),
         "seeds": list(seeds),
         "squad_size": squad_size,
+        "placement_source": placement_source,
         "elapsed_sec": round(time.perf_counter() - started, 1),
         "criteria": "upstream sim_to_real_report fields: clear_recall, star3_recall, avg_kill_ratio",
         "policies": {name: aggregate(values) for name, values in rows.items()},

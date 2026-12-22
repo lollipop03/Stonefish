@@ -1,0 +1,87 @@
+# RL policy trained against upstream's simulator
+
+Branch: `feat/rl-policy-upstream` (base: `main` = upstream `7456367`).
+
+This is the fork's training stack (behaviour cloning from a scripted teacher, PPO with a KL
+anchor and 3★ self-imitation, 3★-first checkpoint selection) applied to upstream's Rust
+simulator, reported with **upstream's own criteria**: the field names of
+`artifacts/sim_to_real_report.json` (`clear_recall`, `star3_recall`, `avg_kill_ratio`).
+
+## Protocol
+
+- **Episodes**: 7 held-out low-star stages (`0-2, 0-7, 0-10, 1-8, SK-1, CA-1, AP-1`), 5 seeds
+  (`0, 101, 202, 303, 404`) → 35 episodes. Each episode is a random 6-operator `≤4★` squad
+  (the lab's gate regime) whose tiles are chosen by **upstream's `PlacementPolicyValueTransformer`**
+  (beam 1): the RL policy controls deploy / skill / retreat timing on top of upstream's model.
+- **Simulator**: upstream's native Rust env (`NativeBattleEnv` via `make_native_rl_env`, the same
+  engine as `simulate_stage_battle`'s default path).
+- **Episodes are identical across policies** (same stage, squad, placement; same `episode_hints`
+  seed), so the comparison is like-for-like.
+
+## Result (`artifacts/rl_policy_report.json`, 35 episodes)
+
+| policy | clear_recall | star3_recall | avg_kill_ratio |
+|---|---:|---:|---:|
+| **`ours_trained`** (RL policy, selected checkpoint) | **0.8286** | **0.4000** | **0.8299** |
+| `upstream_default_sim` (same placements, upstream default timings) | 0.7714 | 0.3714 | 0.7693 |
+| `scripted_heuristic` (BC teacher, cast skill → deploy → wait) | 0.8000 | 0.5429 | 0.8483 |
+| `untrained_init` (same architecture, fresh weights) | 0.5143 | 0.0000 | 0.4437 |
+| *reference:* `artifacts/sim_to_real_report.json` overall | *0.4687* | *0.3215* | *0.6609* |
+
+Reading:
+
+- Our trained policy beats upstream's default play **on the same placements** on all three
+  criteria: clear +5.7 pp, 3★ +2.9 pp, kill ratio +0.061; and it beats the untrained baseline
+  (clear 0.514 → 0.829) and upstream's committed sim-to-real overall numbers.
+- The scripted teacher still has the highest 3★ rate (0.543 vs 0.400): the BC clone is close but
+  not exact, and PPO updates were not able to improve on the warm start (see below). The teacher
+  row is a script, not a learned model.
+- The upstream reference row is **not** the same experiment (7,433 recorded human squads on many
+  stages vs 35 policy rollouts); it is quoted only because it defines the field names.
+
+## Training (`records/rl_policy.metrics.jsonl`, `records/rl_policy.pt`)
+
+- `src/ml/rl_model.py`: `TacticalTransformer` (88,792 parameters, `tiny`; `3*Nu+2` action space,
+  masked categorical over DEPLOY/SKILL/RETREAT/WAIT/HOLD, 2D ALiBi spatial bias, auxiliary
+  `P(3★|s)` head).
+- **BC warm-start** on the scripted teacher. Teacher = "cast a ready skill, else deploy the first
+  affordable slot, else WAIT"; casting-first is what lifts it over plain "deploy only"
+  (clear 0.762 → 0.810 on the 3-seed random-placement check). BC: 24 episodes × 4 epochs → loss
+  0.0002, evaluation 0.75 clear / 0.50 3★ on the 12-episode validation pool.
+- **PPO** (3 epochs/update, 12 envs × 48 steps, lr 5e-4, 30 updates, KL anchor 0.3 to the BC
+  policy, 3★ self-imitation 0.2, auxiliary `P(3★)` BCE 0.25). It runs stably at first but never
+  beats the warm start on the validation pool (update 1: 0.667/0.417, update 2 collapses to
+  0.167/0.0 with entropy 1.05), and later updates do not recover. The trainer initialises its
+  selection score from the BC warm start, so the **saved checkpoint is the BC warm-start policy**
+  (see row 0 and `best_selection_score: 13.3589` in the summary).
+- Also fixed during this work: `evaluate_actions` was being fed the unit-0 tile mask and
+  `t_act = d_act = 0` instead of the sampled tile/direction, so PPO saw a bogus
+  `logp - old_logp` (the cause of the NaN logits in the first runs); `Rollout` now carries
+  `t_acts`/`d_acts` and `_batch_from_rollout` uses the selected unit's tile-mask row.
+
+## Commands
+
+```bash
+# train (upstream placements):
+python -m src.ml.rl_train \
+  --stages 0-1,0-3,0-4,0-6,0-8,0-9,1-1,1-3,1-7,CE-1,CE-2,CA-2,TR-1,1-5,1-6,1-9 \
+  --eval-stages 0-2,0-7,0-10,1-8,SK-1,CA-1,AP-1 \
+  --updates 30 --envs 12 --steps-per-env 48 --bc-episodes 24 --bc-epochs 4 \
+  --lr 5e-4 --kl-coef 0.3 --sil-coef 0.2 --placement-source upstream \
+  --out records/rl_policy.pt
+
+# report (upstream criteria, same episodes for all policies):
+python -m src.ml.rl_eval --checkpoint records/rl_policy.pt \
+  --stages 0-2,0-7,0-10,1-8,SK-1,CA-1,AP-1 --seeds 0,101,202,303,404 \
+  --placement-source upstream --out artifacts/rl_policy_report.json
+```
+
+## Caveats
+
+- The eval set is 35 episodes (7 stages × 5 seeds); differences of 1–2 episodes are inside the
+  noise (one episode = 2.9 pp).
+- The policy controls timing only; the tile choice comes from upstream's placement model (which
+  is why both `ours_trained` and `upstream_default_sim` share placements).
+- A PPO improvement over the BC warm start was **not** achieved here. The self-imitation buffer
+  and KL anchor are in place; a longer/gentler PPO schedule (or the lab's ReST-EM rounds) is the
+  next thing to try.
