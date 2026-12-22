@@ -15,6 +15,33 @@ Two code layouts exist and **never merge into each other**:
 
 ---
 
+## 0. Topology update — 2026-12-22
+
+The fork's branch layout was consolidated after the slices were built:
+
+| branch | role | tip |
+|---|---|---|
+| `main` | **mirrors `upstream/main`** (force-pushed, tracking `origin/main`) | `7456367` |
+| `lab/model-training` | the flat-layout lab trunk (RL model + training lab, Phase 1–4) | `f45d43c` |
+| `feat/cpp-fast-sim` | the C++ simulator engine work (superseded upstream by Rust, kept for reference) | `f14395f` |
+| `port/all` | **single combined port branch** — slices #1–#6 + this memo, 53 tests | `3c6015b` |
+
+What changed from the original plan below:
+
+- `main` is no longer the lab trunk — it is a clean mirror of upstream, so diffs against `main`
+  mean "what we add". The lab lives on `lab/model-training`; the lab's tags
+  (`lab-2026-12-21`, `co-lab-2026-12-21`) are unchanged.
+- the seven `port/*` slice branches (trunk + 6 slices) were merged into **`port/all`** and deleted;
+  the slice-splitting procedure in §4 stays the plan for the PR series if a reviewer asks to split
+  `port/all` back into per-slice PRs.
+- stale branches were removed: `fix/optimizer-rust-redeploy` (merged upstream), `review/upstream-rust`
+  (empty), `merge/upstream-sync-20260813` (superseded).
+- the worktrees are `~/Stonefish` (on `main`) and `~/stonefish-port` (on `port/all`).
+
+Everything below this box describes the slice methodology; branch names in it refer to the
+pre-consolidation layout (each slice can be recreated from `port/all` if needed).
+---
+
 ## 1. Branch topology
 
 ```
@@ -40,7 +67,13 @@ main (lab) ────────────────   fork trunk; flat l
 | `main` (lab) | — | **never** | forever |
 | `lab/<topic>` | `main` | optional | short |
 
-Worktrees: lab lives at `~/Stonefish`, port at `~/stonefish-port`.
+**Stacked slices:** when one slice needs another (`rl_adapter` consumes `level_policy`), branch it
+off that slice's branch, not off the base, and open its PR against that branch; retarget to `main`
+after the parent merges. Record the stack in the §3 progress table so a reviewer is never surprised by
+a parent's commits in the diff.
+
+Worktrees: lab lives at `~/Stonefish`, port at `~/stonefish-port`. Run port commands **only** from the
+port worktree — switching the lab worktree onto a `port/*` branch breaks the lab build.
 Port worktree needs `data/` (gitignored cache) symlinked; the lab `.venv` is reused read-only.
 
 ```bash
@@ -116,7 +149,20 @@ except as a cherry-pick that keeps it green, and campaign results are tagged
 - [x] `data/` symlinked, headless import smoke test green
 - [ ] push `port/upstream-model` to `origin` (tracking `origin/...`, not `upstream/main`)
 
-### Phase 2 — port in dependency order (next)
+### Phase 2 — port in dependency order (in progress)
+
+Progress log (update here when a slice is ready; slices live on their own branch):
+
+| slice | branch (tip rebased onto this base) | state |
+|---|---|---|
+| #1 `level_policy` | `port/level-policy` | ✅ ready — 24 tests; table/provenance resolution + profile-first lookup |
+| #2 `rl_model` | `port/rl-model` | ✅ ready — 9 tests; `v8_*.pt` signature pinned in `tests/fixtures/port/` |
+| #3 `rl_adapter` | `port/rl-adapter` | ✅ ready — 7 tests; pinned 155/94 pool, investment, legal cells, placements (**stacked on #1**) |
+| #4 `rl_env` | `port/rl-env` | ✅ ready — `deploy_unit_at` + `wait`/`hold` + `NativeTacticalEnv`; parity test on 1-7 (4 tests). Tile/dir masks + 3-star reward still open |
+| #5 `rl_train` | `port/rl-train` | ✅ runs — PPO + BC warm-start + 3-star selection. **Integration branch**: merges #1/#2/#4, so split into per-slice PRs or open after those merge |
+| #6 `certificates` | `port/certificates` | ✅ ready — 9 tests. `certify`/`verify` (Python-oracle replay, fail-closed) + `count_clicks` + `prune_clicks`. Complements upstream's `skill_audit`/`enemy_audit`: they audit parsing, this audits outcomes |
+| #7 `targeted_search` | — | next — `FailDiag` (Rust) + C1–C7 repair, adjudicated by #6's certificates |
+
 | # | fork file | upstream home | gap |
 |---|---|---|---|
 | 1 | `level_policy.py` | `src/core/level_policy.py` | trivial (`src/stage.py` → `src/sim/stage.py`) |
@@ -166,6 +212,12 @@ git push -u origin port/rl-model
 gh pr create --repo RedLios/Stonefish --base main --head lollipop03:port/rl-model
 ```
 
+### Sync log
+
+| date | upstream | effect on the port |
+|---|---|---|
+| 2026-12-21 | `48ced6e` → `7456367` (11 commits) | engine.rs +1214/−145, types.rs +650, physics.rs +146; `rl_env.rs` untouched, so `deploy_at`/`wait`/`hold` stay purely additive. New `skill_audit`/`enemy_audit` (parser side), Rust `run_batch_genes`, legacy PyQt5 GUI deleted. Merged into `port/rl-train` cleanly; rebuilt (1m43) and `test_native_rl_deploy_at.py` 4/4 green. Required one fix: `K` must come from the observation, because `ON_DEPLOY` tokens now add allies beyond the placements. Sim-to-real improved to `clear 0.4687 / 3★ 0.3215` (was `0.3885 / 0.2728`). |
+
 ### Phase 5 — steady state (weekly, ~15 min)
 ```bash
 cd ~/stonefish-port
@@ -212,14 +264,16 @@ Endgame: once PRs 1–3 land, `main` (lab) stops carrying model code — it keep
 | obs | flat `8 + 10K + 84` floats | zero-ID token set (meta/tile/unit/enemy) + 2D ALiBi |
 | reward | kill/lp/death + flat 15/8/−10 | 3★ cliff (+6.50 / +1.20 / +0.50), per-leak/death blame, complexity bonus |
 
-**Decision (default A):**
-- **A — extend the Rust env** (recommended, reviewer-friendly): add
-  `deploy_unit_at(uid, row, col, dir)`, `WAIT`/`HOLD`, tile+direction masks, 3★-cliff reward in
-  `rl_env.rs`; keep `src/ml/rl_model.py` unchanged; `rl_env.py` becomes a thin client.
-- **B — also ship `fast_sim.cpp`** (fallback if A stalls): working port in days, but upstream
-  just consolidated on Rust; expect "no second backend" pushback. Keep behind `RlEnv`, delete after A.
+**Decision (owner-approved 2026-12-21): A — extend the Rust env.**
+- **A — extend the Rust env** (chosen): add `deploy_unit_at(uid, row, col, dir)`, `WAIT`/`HOLD`,
+  tile+direction masks and the 3★-cliff reward in `rust/stonefish_sim/src/{engine,rl_env}.rs`;
+  keep `src/ml/rl_model.py` unchanged so `v8_*.pt` loads as-is; `src/sim/rl_env.py` becomes a thin
+  client over `NativeBattleEnv`.
+- **B — also ship `fast_sim.cpp`** (rejected as the default): working port in days, but upstream
+  consolidated on Rust; keep only as a local escape hatch if A blocks a slice.
 
-Record the chosen path here before writing PR 1; A and B produce different first PRs.
+Consequence for the PR series: PR 1 (`rl_model`) is policy-only and merges cleanly without the env;
+PR 2 (`rl-env`) carries the engine change and is the series' only Rust PR.
 
 ---
 
