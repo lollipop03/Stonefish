@@ -185,6 +185,12 @@ git push -u origin port/rl-model
 gh pr create --repo RedLios/Stonefish --base main --head lollipop03:port/rl-model
 ```
 
+### Sync log
+
+| date | upstream | effect on the port |
+|---|---|---|
+| 2026-12-21 | `48ced6e` → `7456367` (11 commits) | engine.rs +1214/−145, types.rs +650, physics.rs +146; `rl_env.rs` untouched, so `deploy_at`/`wait`/`hold` stay purely additive. New `skill_audit`/`enemy_audit` (parser side), Rust `run_batch_genes`, legacy PyQt5 GUI deleted. Merged into `port/rl-train` cleanly; rebuilt (1m43) and `test_native_rl_deploy_at.py` 4/4 green. Required one fix: `K` must come from the observation, because `ON_DEPLOY` tokens now add allies beyond the placements. Sim-to-real improved to `clear 0.4687 / 3★ 0.3215` (was `0.3885 / 0.2728`). |
+
 ### Phase 5 — steady state (weekly, ~15 min)
 ```bash
 cd ~/stonefish-port
