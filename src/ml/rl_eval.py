@@ -8,7 +8,9 @@ its outcome, next to same-episode baselines so the comparison is apples-to-apple
 Policies compared on the same episodes (same stage, same squad, same seed):
   - `ours_trained`               the RL policy checkpoint under test
   - `untrained_init`             the same architecture with fresh weights (no training)
-  - `scripted_heuristic`         "deploy the first affordable slot, else WAIT" (the BC teacher)
+  - `scripted_heuristic`         the BC teacher ("cast a ready skill, else deploy, else WAIT")
+  - `upstream_default_sim`       `simulate_stage_battle` on the *same* placements with upstream's
+        default timings (the control for the RL timing decisions)
   - `upstream_placement_transformer`  upstream's committed `PlacementPolicyValueTransformer`:
         it chooses the placements (beam 1), then `simulate_stage_battle` plays them with upstream's
         default timings — i.e. upstream's current pipeline end to end.
@@ -152,6 +154,32 @@ def rollout_heuristic(
     return _outcome_from_native(result, stage_code=str(stage.code), seed=seed, engineered="scripted_heuristic", steps=steps)
 
 
+def rollout_upstream_default_sim(
+    stage: Any,
+    hints: Sequence[Any],
+    *,
+    seed: int = 0,
+    dt: float = DEFAULT_DT,
+) -> Rollout:
+    """Upstream's simulator playing the *same* placements with its default timings."""
+    from src.sim.battle_sim import simulate_stage_battle
+
+    result = simulate_stage_battle(stage, hints, dt=dt)
+    return Rollout(
+        stage_code=str(stage.code),
+        seed=seed,
+        engineered="upstream_default_sim",
+        cleared=bool(result.cleared),
+        stars=int(result.stars),
+        enemies_killed=int(result.enemies_killed),
+        total_enemies=int(result.total_enemies),
+        leaked_count=int(result.leaked_count),
+        ally_deaths=int(result.ally_deaths),
+        duration_sec=float(getattr(result, "duration_sec", 0.0) or 0.0),
+        steps=int(getattr(result, "steps", 0) or 0),
+    )
+
+
 def rollout_upstream_placement(
     stage: Any,
     hints: Sequence[Any],
@@ -255,6 +283,7 @@ def build_report(
 
     rows: dict[str, list[Rollout]] = {"ours_trained": [], "untrained_init": [], "scripted_heuristic": []}
     if not skip_baselines:
+        rows["upstream_default_sim"] = []
         rows["upstream_placement_transformer"] = []
 
     started = time.perf_counter()
@@ -272,6 +301,9 @@ def build_report(
                 rollout_heuristic(stage, hints, seed=seed, dt=dt, ticks_per_step=ticks_per_step)
             )
             if not skip_baselines:
+                rows["upstream_default_sim"].append(
+                    rollout_upstream_default_sim(stage, hints, seed=seed, dt=dt)
+                )
                 rows["upstream_placement_transformer"].append(
                     rollout_upstream_placement(stage, hints, seed=seed, dt=dt)
                 )
