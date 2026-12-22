@@ -2441,6 +2441,74 @@ impl SimWorld {
     }
 
     /// Deploy an ally at its configured tile (used by both heuristic loop and RL actions!).
+    /// Deploy `uid` onto an explicit `(row, col, direction)` with caller-supplied range cells.
+    ///
+    /// Range geometry stays in Python (see `compile_episode_json`: `base_cells`/`skill_cells` are
+    /// absolute `(row, col)` tiles already rotated for this facing), so the engine never has to
+    /// re-derive range shapes. This is the same contract the planned `redeploy` relocation uses.
+    ///
+    /// Returns `false` and restores the previous tile/masks when the deploy is illegal.
+    pub fn deploy_unit_at(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        base_cells: &[(i32, i32)],
+        skill_cells: &[(i32, i32)],
+    ) -> bool {
+        if uid >= self.allies.len() {
+            return false;
+        }
+        let (prev_row, prev_col, prev_dir, prev_base, prev_skill, prev_obase, prev_oskill) = {
+            let a = &self.allies[uid];
+            (
+                a.row,
+                a.col,
+                a.direction,
+                a.base_mask.clone(),
+                a.skill_mask.clone(),
+                a.orig_base_mask.clone(),
+                a.orig_skill_mask.clone(),
+            )
+        };
+        let rows = self.stage.rows;
+        let cols = self.stage.cols;
+        {
+            let u = &mut self.allies[uid];
+            u.row = row;
+            u.col = col;
+            u.direction = direction;
+            // Empty cell lists mean "keep the range compiled for the original tile".
+            if !base_cells.is_empty() {
+                let bm = GridMask::from_cells(rows, cols, &base_cells.to_vec());
+                u.orig_base_mask = bm.clone();
+                u.base_mask = bm;
+            }
+            if !skill_cells.is_empty() {
+                let sm = GridMask::from_cells(rows, cols, &skill_cells.to_vec());
+                u.orig_skill_mask = sm.clone();
+                u.skill_mask = sm;
+            }
+        }
+        if self.deploy_unit(uid) {
+            // The new tile becomes the operator's home tile for later skills/redeploys.
+            let u = &mut self.allies[uid];
+            u.orig_row = row;
+            u.orig_col = col;
+            return true;
+        }
+        let u = &mut self.allies[uid];
+        u.row = prev_row;
+        u.col = prev_col;
+        u.direction = prev_dir;
+        u.base_mask = prev_base;
+        u.skill_mask = prev_skill;
+        u.orig_base_mask = prev_obase;
+        u.orig_skill_mask = prev_oskill;
+        false
+    }
+
     pub fn deploy_unit(&mut self, uid: usize) -> bool {
         let a = &self.allies[uid];
         if a.deployed || a.permanently_retired || a.cooldown_left > 0.0 || a.spec.excluded {
