@@ -38,6 +38,7 @@ import torch
 from src.ml.rl_model import TacticalTransformer, TransformerConfig
 from src.ml.rl_train import (
     MAX_STEPS_PER_EPISODE,
+    episode_hints,
     episode_placements,
     heuristic_action,
     infer_num_allies,
@@ -271,6 +272,7 @@ def build_report(
     dt: float = DEFAULT_DT,
     ticks_per_step: int = DEFAULT_TICKS_PER_STEP,
     skip_baselines: bool = False,
+    placement_source: str = "random",
 ) -> dict[str, Any]:
     from src.ml.evaluation import report_to_jsonable  # noqa: F401  (json helper present upstream)
     from src.sim.stage import StageRepository
@@ -284,13 +286,14 @@ def build_report(
     rows: dict[str, list[Rollout]] = {"ours_trained": [], "untrained_init": [], "scripted_heuristic": []}
     if not skip_baselines:
         rows["upstream_default_sim"] = []
-        rows["upstream_placement_transformer"] = []
+        if placement_source == "random":
+            rows["upstream_placement_transformer"] = []
 
     started = time.perf_counter()
     for code in stages:
         stage = repo.load_stage(code)
         for seed in seeds:
-            hints = episode_placements(stage, loadout_engine, squad_size, seed=seed)
+            hints = episode_hints(stage, loadout_engine, squad_size, seed=seed, source=placement_source)
             rows["ours_trained"].append(
                 rollout_model(model, stage, hints, seed=seed, dt=dt, ticks_per_step=ticks_per_step)
             )
@@ -304,9 +307,10 @@ def build_report(
                 rows["upstream_default_sim"].append(
                     rollout_upstream_default_sim(stage, hints, seed=seed, dt=dt)
                 )
-                rows["upstream_placement_transformer"].append(
-                    rollout_upstream_placement(stage, hints, seed=seed, dt=dt)
-                )
+                if placement_source == "random":
+                    rows["upstream_placement_transformer"].append(
+                        rollout_upstream_placement(stage, hints, seed=seed, dt=dt)
+                    )
         print(f"evaluated {code}", flush=True)
 
     report: dict[str, Any] = {
@@ -353,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dt", type=float, default=DEFAULT_DT)
     parser.add_argument("--ticks-per-step", type=int, default=DEFAULT_TICKS_PER_STEP)
     parser.add_argument("--skip-baselines", action="store_true")
+    parser.add_argument("--placement-source", choices=("random", "upstream"), default="random")
     parser.add_argument("--out", default="artifacts/rl_policy_report.json")
     args = parser.parse_args(argv)
 
@@ -366,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
         dt=args.dt,
         ticks_per_step=args.ticks_per_step,
         skip_baselines=args.skip_baselines,
+        placement_source=args.placement_source,
     )
     report["upstream_reference"] = upstream_reference()
     out = Path(args.out)

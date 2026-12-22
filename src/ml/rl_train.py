@@ -176,6 +176,7 @@ class PpoConfig:
     bc_epochs: int = 3
     kl_coef: float = 0.15
     sil_coef: float = 0.2
+    placement_source: str = "random"  # "random" | "upstream"
     sil_batch: int = 64
     sil_max_transitions: int = 4096
 
@@ -216,7 +217,7 @@ def collect_heuristic(stages, loadout_engine, *, episodes: int, cfg: PpoConfig) 
     actions_all: list[int] = []
     for index in range(episodes):
         stage = stages[index % len(stages)]
-        hints = episode_placements(stage, loadout_engine, cfg.squad_size, seed=5000 + index)
+        hints = episode_hints(stage, loadout_engine, cfg.squad_size, seed=5000 + index, source=cfg.placement_source)
         if not hints:
             continue
         env = make_native_rl_env(stage, hints, dt=cfg.dt, ticks_per_step=cfg.ticks_per_step)
@@ -288,13 +289,51 @@ def episode_placements(stage, loadout_engine, squad_size: int, seed: int):
     return hints
 
 
+def upstream_placed_episode(stage, loadout_engine, squad_size: int, seed: int):
+    """Same random <=4-star squad as `episode_placements`, but placed by upstream's model.
+
+    Upstream's `PlacementPolicyValueTransformer` chooses the tiles (beam 1); the RL policy then
+    controls timing on top of them. This is the "start from upstream's model" episode shape.
+    """
+    from src.ml.active_learner import RecommendedSquadMember, _classify_unit_role
+    from src.ml.placement_transformer import get_default_placement_manager
+
+    base = episode_placements(stage, loadout_engine, squad_size, seed=seed)
+    if not base:
+        return []
+    members = [
+        RecommendedSquadMember(
+            loadout=hint.loadout,
+            phase=int(hint.loadout.operator.max_phase),
+            level=int(hint.loadout.operator.max_level),
+            spec_cost=0.0,
+            primary_gate_idx=0,
+            primary_gate_name="",
+            synergy_scale=1.0,
+            role_tag=_classify_unit_role(hint.loadout),
+        )
+        for hint in base
+    ]
+    beams = get_default_placement_manager().generate_beam_operator_placements(
+        stage, members, beam_width=1
+    )
+    return list(beams[0].hints) if beams else base
+
+
+def episode_hints(stage, loadout_engine, squad_size: int, seed: int, *, source: str = "random"):
+    """Episode placements from `random` sampling or `upstream`'s PlacementTransformer."""
+    if source == "upstream":
+        return upstream_placed_episode(stage, loadout_engine, squad_size, seed=seed)
+    return episode_placements(stage, loadout_engine, squad_size, seed)
+
+
 def evaluate(model, stages, loadout_engine, *, episodes: int, cfg: PpoConfig) -> dict:
     from src.sim.native_bridge import make_native_rl_env
 
     rewards, clears, star3 = [], [], []
     for index in range(episodes):
         stage = stages[index % len(stages)]
-        hints = episode_placements(stage, loadout_engine, cfg.squad_size, seed=1000 + index)
+        hints = episode_hints(stage, loadout_engine, cfg.squad_size, seed=1000 + index, source=cfg.placement_source)
         if not hints:
             continue
         env = make_native_rl_env(stage, hints, dt=cfg.dt, ticks_per_step=cfg.ticks_per_step)
@@ -404,7 +443,7 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
         live = []
         for e in range(cfg.envs):
             stage = stages[(update + e) % len(stages)]
-            hints = episode_placements(stage, loadout_engine, cfg.squad_size, seed=cfg.seed + update * 31 + e)
+            hints = episode_hints(stage, loadout_engine, cfg.squad_size, seed=cfg.seed + update * 31 + e, source=cfg.placement_source)
             if not hints:
                 continue
             env = make_native_rl_env(stage, hints, dt=cfg.dt, ticks_per_step=cfg.ticks_per_step)
@@ -563,6 +602,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kl-coef", type=float, default=0.15)
     parser.add_argument("--sil-coef", type=float, default=0.2)
     parser.add_argument("--sil-batch", type=int, default=64)
+    parser.add_argument("--placement-source", choices=("random", "upstream"), default="random")
     parser.add_argument("--out", default="checkpoints/port_rl_policy.pt")
     args = parser.parse_args(argv)
 
@@ -581,6 +621,7 @@ def main(argv: list[str] | None = None) -> int:
         kl_coef=args.kl_coef,
         sil_coef=args.sil_coef,
         sil_batch=args.sil_batch,
+        placement_source=args.placement_source,
     )
     summary = train(
         args.stages.split(","),
