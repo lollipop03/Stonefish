@@ -30,15 +30,13 @@ Stonefish는 비디오게임 **명일방주(Arknights)**의 오퍼레이터 성�
 
 ---
 
-## GUI 구성 및 전환 안내
+## GUI 구성
 
-현재 Stonefish는 **Web / Electron 통합 GUI**로의 전환을 진행하고 있습니다.
-PyQt5 데스크톱 GUI가 프로젝트 내에 존재하나, Deprecated될 예정입니다.
+Stonefish는 **Web / Electron 통합 GUI**(`frontend/` + `src/api/api_server.py`)를 단일 공식 인터페이스로 제공합니다.
 
-| 인터페이스 | 상태 | 설명 | 실행 방법 |
-|---|---|---|---|
-| **Web / Electron 통합 GUI** (`frontend/` + `src/api_server.py`) | **메인 (권장)** | 8개 통합 탭(전술 맵·시뮬, 시너지 랩, 오퍼·전투 계산기, 육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터, 클리어 기록·Copilot)을 제공하는 단일 앱 | `run_web_gui.bat` 또는 `npm run electron:start` |
-| **PyQt5 데스크톱 GUI** (`src/gui.py`, `src/map_viewer_app.py`, `src/live_monitor_app.py`) | **레거시 (전환 중 · 추후 Deprecated 예정)** | 모든 기능의 Web/Electron GUI 이식이 완료되기 전까지 임시 유지되며, 이식 완료 후 단계적으로 제거(Deprecated)될 예정입니다 | `run_gui.bat`, `run_map_viewer.bat`, `run_live_monitor.bat` |
+| 인터페이스 | 설명 | 실행 방법 |
+|---|---|---|
+| **Web / Electron 통합 GUI** | 전술 맵·시뮬레이터(3모드 진화탐색 포함), 시너지 랩, 오퍼·전투·육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터(이미지·영상·클립보드 스캔), 클리어 기록·Copilot 통합 앱 | `run_web_gui.bat` (Electron) 또는 `run_web_dev.bat` (브라우저 개발 모드) |
 
 ---
 
@@ -62,8 +60,7 @@ Stonefish-main/
 │   ├── roguelike.py / roguelike_copilot.py # 통합전략(IS2~6) 스케일링·유물 집계·드래프트 코파일럿
 │   ├── clear_records.py / copilot.py / roster.py # 클리어 기록 샤드·신뢰 관리·MAA Copilot·로스터 저장소
 │   ├── live_monitor.py / roster_scanner.py / battle_vision.py / ocr_backend.py # 읽기 전용 화면 모니터·OCR·스캐너
-│   ├── api_server.py               # Web / Electron GUI용 로컬 Safe REST API 서버 (stdlib ThreadingHTTPServer)
-│   ├── gui*.py / map_viewer_*.py / live_monitor_app.py # [레거시·Deprecated 예정] PyQt5 데스크톱 GUI
+│   ├── api/                        # Web / Electron GUI용 로컬 Safe REST API 서버 (stdlib ThreadingHTTPServer)
 │   └── main.py                     # 통합 CLI 진입점
 ├── frontend/                       # React + TypeScript + Vite + Electron 통합 GUI (Safe Web/Electron UI)
 ├── addons/autoplay/                # [선택 애드온] ADB 기반 에뮬레이터 자동 실행기 (Safe Core와 완전 분리)
@@ -82,7 +79,7 @@ Stonefish-main/
 # 핵심 엔진·데이터 파이프라인·API 서버·테스트만 사용 시 (Headless Safe Core)
 pip install -r requirements-data.txt
 
-# 화면 캡처·로스터 스캐너·레거시 PyQt5 GUI까지 모두 사용 시
+# 화면 캡처·로스터 스캐너(이미지/영상 OCR)까지 모두 사용 시
 pip install -r requirements.txt
 ```
 
@@ -119,17 +116,11 @@ cd frontend
 npm install
 npm run electron:start
 
-# 방법 C: 브라우저 개발 모드 (터미널 2개)
+# 방법 C: 브라우저 개발 모드 (원클릭 또는 터미널 2개)
+run_web_dev.bat
+# 또는 수동 실행:
 python -m src.main api --host 127.0.0.1 --port 8765
 cd frontend && npm run dev    # http://localhost:5173
-```
-
-### 4. 레거시 PyQt5 데스크톱 GUI 실행 (이식 완료 전 임시 유지)
-
-```bash
-python -m src.main gui       # 또는 run_gui.bat
-python -m src.main map 7-18  # 또는 run_map_viewer.bat
-python -m src.main monitor   # 또는 run_live_monitor.bat
 ```
 
 ---

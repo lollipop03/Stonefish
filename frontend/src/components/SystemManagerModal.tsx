@@ -137,12 +137,13 @@ export const SystemManagerModal: React.FC<Props> = ({
 
               <div className="mgmt-card">
                 <div>
-                  <b style={{ color: "var(--text-primary)" }}>다국어 이름맵 · 초상화 캐시</b>
+                  <b style={{ color: "var(--text-primary)" }}>다국어 이름맵 · 초상화 캐시 · OCR 초상화 DB</b>
                   <div className="panel-sub" style={{ marginTop: 3 }}>
-                    Copilot 다국어 매칭 이름맵 갱신 및 오퍼레이터 초상화 DB(`data/avatars`) 동기화
+                    Copilot 다국어 이름맵, UI 아이콘(`data/avatars`), 로스터 스캔용 시각 매칭 초상화 DB
+                    {health?.portrait_index_count ? ` (${health.portrait_index_count}종 인덱싱됨)` : ""}
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <button
                     className="sf-btn sm"
                     style={{ flex: 1 }}
@@ -161,13 +162,30 @@ export const SystemManagerModal: React.FC<Props> = ({
                     style={{ flex: 1 }}
                     disabled={disabled}
                     onClick={() =>
-                      runTask("avatars", "오퍼레이터 초상화 DB 동기화 중...", async () => {
+                      runTask("avatars", "오퍼레이터 UI 아이콘 동기화 중...", async () => {
                         const res = await api.syncAvatars();
-                        return `초상화 동기화 완료: 신규 ${res.downloaded} · 기존 ${res.skipped} · 실패 ${res.failed}`;
+                        return `아이콘 동기화 완료: 신규 ${res.downloaded} · 기존 ${res.skipped} · 실패 ${res.failed}`;
                       })
                     }
                   >
-                    {busyKey === "avatars" ? "동기화 중..." : "초상화 동기화"}
+                    {busyKey === "avatars" ? "동기화 중..." : "아이콘 동기화"}
+                  </button>
+                  <button
+                    className="sf-btn sm"
+                    style={{ flex: 1 }}
+                    disabled={disabled}
+                    onClick={() =>
+                      runTask(
+                        "portraits",
+                        "로스터 스캔용 시각 매칭 초상화 DB 동기화 중... (최초 1회 수십 초 소요)",
+                        async () => {
+                          const res = await api.syncPortraits();
+                          return `시각 초상화 DB 완료: 총 ${res.indexed_count}종 (신규 ${res.newly_downloaded} · 재사용 ${res.reused_count})`;
+                        }
+                      )
+                    }
+                  >
+                    {busyKey === "portraits" ? "인덱싱 중..." : "초상화 DB 동기화"}
                   </button>
                 </div>
               </div>

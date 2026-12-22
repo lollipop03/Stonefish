@@ -9,6 +9,7 @@ from __future__ import annotations
 import heapq
 import json
 import math
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -236,6 +237,7 @@ class StageEnemyEntry(BaseModel):
     dmg_red_only_unblocked: bool = False
     grants_blocker_block: bool = False
     death_spawn_count: int = Field(default=0, ge=0, le=4)
+    self_destruct_on_attack: bool = False
     # Full data-driven enemy attributes, stances, elemental/cold/heal/bind/summon skills
     attack_speed: float = Field(default=100.0, gt=0.0)
     not_count_in_total: bool = False
@@ -303,6 +305,9 @@ class StageEnemyEntry(BaseModel):
     summon_count: int = Field(default=0, ge=0, le=6)
     summon_cooldown: float = Field(default=0.0, ge=0.0)
     summon_init_cd: float = Field(default=0.0, ge=0.0)
+    can_devour_blocker: bool = False
+    devour_def_bonus: float = Field(default=0.0, ge=0.0)
+    devour_move_speed_delta: float = Field(default=0.0)
     abilities: list[EnemyAbilityItem] = Field(default_factory=list)
     gimmick_tags: list[str] = Field(default_factory=list)
 
@@ -634,6 +639,7 @@ def _find_ground_path(
     goal_xy: tuple[int, int],
     *,
     allow_diagonal: bool = True,
+    extra_blocked: frozenset[tuple[int, int]] | set[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
     """Compute Arknights-faithful shortest walkable path `(col, row)` avoiding highlands & holes.
 
@@ -655,8 +661,15 @@ def _find_ground_path(
     walkable = [
         [_is_ground_walkable(tile_grid[r][c]) for c in range(cols)] for r in range(rows)
     ]
+    if extra_blocked:
+        for br, bc in extra_blocked:
+            if 0 <= br < rows and 0 <= bc < cols:
+                walkable[br][bc] = False
     is_hole = [
         [tile_grid[r][c].tile_key == "tile_hole" for c in range(cols)] for r in range(rows)
+    ]
+    is_endpoint = [
+        [tile_grid[r][c].tile_key in ("tile_start", "tile_end") for c in range(cols)] for r in range(rows)
     ]
     penalties = [
         [_tile_step_penalty(tile_grid[r][c]) for c in range(cols)] for r in range(rows)
@@ -698,6 +711,8 @@ def _find_ground_path(
                 if not (walkable[r + dr][c] and walkable[r][c + dc]):
                     continue
                 if is_hole[r + dr][c] or is_hole[r][c + dc] or is_hole[nr][nc]:
+                    continue
+                if is_endpoint[r + dr][c] or is_endpoint[r][c + dc]:
                     continue
                 d_idx = 4 + j
                 turn_pen = 0.002 if (prev_d != -1 and prev_d != d_idx) else 0.0
@@ -1155,14 +1170,32 @@ def _resolve_stage_enemy_entry(
         "sotidm" in eid.lower()
         or ("충격파" in ability_text and "대미지를 받지 않" in ability_text and "마법" in ability_text)
     )
-    deals_arts = (
-        "MAGIC" in dmg_types
-        or (
-            not altar_immune_and_arts
-            and any(k in combined_text for k in ("마법 대미지", "마법 피해", "마법 공격"))
+    # Official handbook `damageType` (`MAGIC` vs `PHYSIC` vs `NO_DAMAGE`) is the primary truth;
+    # only fall back to Korean text when handbook `damageType` is absent, and NEVER match incoming-damage resistance text!
+    if "MAGIC" in dmg_types:
+        deals_arts = True
+    elif dmg_types or altar_immune_and_arts:
+        deals_arts = False
+    else:
+        cleaned_arts_txt = re.sub(
+            r"(?:받는\s*(?:물리\s*및\s*)?마법\s*(?:대미지|피해)|마법\s*(?:대미지|피해)를\s*받)",
+            "",
+            combined_text,
+        )
+        deals_arts = any(k in cleaned_arts_txt for k in ("마법 대미지", "마법 피해", "마법 공격"))
+
+    cleaned_true_txt = re.sub(
+        r"(?:받는\s*트루\s*(?:대미지|피해)|트루\s*(?:대미지|피해)를?\s*(?:받|100%\s*차단|\d+회\s*피격)|자신(?:은|에게)[^.。\n]{0,20}트루\s*(?:대미지|피해))",
+        "",
+        ability_text,
+    )
+    deals_true = bool(
+        ("부활 단계" in cleaned_true_txt and "트루 대미지" in cleaned_true_txt)
+        or re.search(
+            r"(?:공격으로|공격\s*시|경로상의\s*모든\s*아군[^.。\n]{0,16}|목표에|주변(?:의)?\s*아군[^.。\n]{0,16}|아군\s*유닛(?:에게|에)[^.。\n]{0,20})트루\s*(?:대미지|피해)",
+            cleaned_true_txt,
         )
     )
-    deals_true = any(k in ability_text for k in ("트루 대미지", "트루 피해"))
 
     # Elemental damage (Nervous Impairment / Corrosion / Burn / Necrosis)
     elem_type = ""
@@ -1187,10 +1220,11 @@ def _resolve_stage_enemy_entry(
         ep_ratio = 0.25  # Conservative Arknights baseline when handbook specifies elemental without explicit ratio
 
     # Phase 2 revive & Phase 1 / Phase 2 / Half-HP stat stances
-    has_revive = (
-        any(k in ability_text for k in ("부활", "HP가 0이 되면", "두 번째 형태", "2단계", "섬멸 모드"))
-        or any("reborn" in k or "revive" in k for k in bb_keys)
-    )
+    # Note: NORMAL enemies with `Revive`/`reborn` blackboard keys for sleep-wake or track-respawn (e.g. Hornbeast, Cargo Cart)
+    # must NOT be treated as 2-phase reviving bosses unless their ability text explicitly describes resurrection!
+    has_revive_text = any(k in ability_text for k in ("부활", "HP가 0이 되면", "두 번째 형태", "2단계", "섬멸 모드"))
+    has_revive_bb = any("reborn" in k or "revive" in k for k in bb_keys)
+    has_revive = has_revive_text or (e_type != "NORMAL" and has_revive_bb)
     phase_revive_duration = 0.0
     phase_revive_atk_bonus = 0.25
     phase2_hp_ratio = 1.0
@@ -1250,14 +1284,24 @@ def _resolve_stage_enemy_entry(
         else:
             phase_revive_duration = 5.0
 
-    # Allied-enemy global buff aura (Patriot `strength.atk=+20%`, `strength.def=+200`) vs Altar-enhanced guerrilla units
+    # Allied-enemy global buff aura (Patriot `strength.atk=+20%`, `strength.def=+200`; Guerrilla Herald `enemy_1080_sotidp` +10% ATK / +100 DEF) vs Altar-enhanced guerrilla units
     ally_enemy_atk_buff_pct = 0.0
     ally_enemy_def_buff_flat = 0.0
     altar_buff_atk_pct = 0.0
     altar_buff_aspd = 0.0
     altar_buff_move_speed = 0.0
     altar_buff_extra_targets = 0
-    if e_type == "BOSS" and ("적의 공격력과 방어력" in ability_text or "patrt" in eid.lower()):
+    is_global_enemy_buffer = (
+        (e_type == "BOSS" and ("적의 공격력과 방어력" in ability_text or "patrt" in eid.lower()))
+        or ("sotidp" in eid.lower())
+        or (
+            any(k in ability_text for k in ("모든 적", "다른 적", "적의 공격력과 방어력"))
+            and "공격력" in ability_text
+            and "방어력" in ability_text
+            and float(bb_map.get("strength.def") or 0.0) > 0.0
+        )
+    )
+    if is_global_enemy_buffer:
         if float(bb_map.get("strength.atk") or 0.0) > 0.0:
             ally_enemy_atk_buff_pct = min(1.5, float(bb_map["strength.atk"]))
         if float(bb_map.get("strength.def") or 0.0) > 0.0:
@@ -1344,12 +1388,14 @@ def _resolve_stage_enemy_entry(
         if res_ignore_flat <= 0.0:
             res_ignore_flat = 20.0
 
+    # Authentic multi-hit basic attacks only — NEVER confuse counter-based CC ("2회 공격 후, 다음 공격 시 기절") with 2x basic hits!
+    cleaned_hit_txt = re.sub(r"[2-4]회\s*공격\s*(?:후|할\s*때마다|마다)", "", ability_text)
     hit_count = 1
-    if "4연타" in ability_text or "연속 4회" in ability_text or "4회 공격" in ability_text:
+    if any(k in cleaned_hit_txt for k in ("4연타", "4연 공격", "연속 4회 공격")):
         hit_count = 4
-    elif "3연타" in ability_text or "연속 3회" in ability_text or "3회 공격" in ability_text:
+    elif any(k in cleaned_hit_txt for k in ("3연타", "3연 공격", "연속 3회 공격")):
         hit_count = 3
-    elif "2연타" in ability_text or "연속 2회" in ability_text or "2회 공격" in ability_text or "두 번" in ability_text:
+    elif any(k in cleaned_hit_txt for k in ("2연타", "2연 공격", "연속 2회 공격", "두 번 공격")):
         hit_count = 2
 
     enrage_hp_ratio = 0.0
@@ -1463,7 +1509,11 @@ def _resolve_stage_enemy_entry(
                 death_boom_radius = max(death_boom_radius, float(s_bb["range_radius"]))
             if float(s_bb.get("freeze") or 0.0) > 0.0:
                 freeze_on_death_sec = max(freeze_on_death_sec, min(5.0, float(s_bb["freeze"])))
-        if "charge" in pkey:
+        if "charge" in pkey and (
+            float(s_bb.get("move_speed") or 0.0) > 0.0
+            or float(s_bb.get("atk_scale") or 0.0) > 1.0
+            or any(k in ability_text for k in ("돌진", "가속", "충돌"))
+        ):
             charge_speed_bonus = max(charge_speed_bonus, float(s_bb.get("move_speed") or 0.6))
             charge_atk_scale = max(charge_atk_scale, float(s_bb.get("atk_scale") or 1.6))
         if "heal" in pkey or float(s_bb.get("heal_scale") or 0.0) > 0.0:
@@ -1560,6 +1610,15 @@ def _resolve_stage_enemy_entry(
     phys_hitrate = max(0.15, min(1.0, (raw_p_hit if 0.0 < raw_p_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
     arts_hitrate = max(0.15, min(1.0, (raw_m_hit if 0.0 < raw_m_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
 
+    # Devour-blocker enemies (e.g., Sarkaz Rot Eater `enemy_1271_nhkodo`: swallows first blocker, gains +DEF & -move_speed until killed)
+    can_devour_blocker = (
+        any("devour" in str(sk.get("prefabKey") or "").lower() for sk in (merged.get("skills") or []))
+        or ("삼켜버리고" in ability_text)
+        or ("삼킨다" in ability_text)
+    )
+    devour_def_bonus = max(0.0, min(3000.0, float(bb_map.get("stronger.def") or 0.0))) if can_devour_blocker else 0.0
+    devour_move_speed_delta = max(-0.85, min(1.0, float(bb_map.get("stronger.move_speed") or 0.0))) if can_devour_blocker else 0.0
+
     # Block cost: 0 = unblockable (Wraiths), 2 or 3 = heavy multi-block enemies
     block_cost = 1
     if any(k in ability_text for k in ("저지 불가", "저지할 수 없", "저지되지 않")):
@@ -1570,10 +1629,9 @@ def _resolve_stage_enemy_entry(
         block_cost = 2
 
     if multi_target_count == 1:
-        if "동시에 3명" in ability_text or "최대 3명" in ability_text:
-            multi_target_count = 3
-        elif "동시에 2명" in ability_text or "최대 2명" in ability_text:
-            multi_target_count = 2
+        m_mt = re.search(r"(?:동시에|최대)\s*([2-6])\s*(?:명|개의?\s*목표)", ability_text)
+        if m_mt:
+            multi_target_count = int(m_mt.group(1))
 
     e_barrier_hp = max(0.0, float(bb_map.get("shield.dynamic") or 0.0))
     if enemy_shield_stacks == 0 and float(bb_map.get("rechargeshield.shield") or 0.0) >= 1.0:
@@ -1582,7 +1640,16 @@ def _resolve_stage_enemy_entry(
     if reflect_scale <= 0.0 and "반사" in ability_text:
         reflect_scale = 0.25
 
-    aura_dps = 0.0 if (is_self_hp_drain and "aura.range_radius" not in bb_map) else max(0.0, float(bb_map.get("periodic_damage.damage") or 0.0))
+    # Only interpret `periodic_damage.damage` as an ally-damaging AoE aura when it truly is an aura
+    # (NOT self-HP-draining units like Possessed mobs or Musbeast Supply Carriers `musqrl`!)
+    has_ally_aura_cue = ("aura.range_radius" in bb_map) or any(
+        k in combined_text for k in ("주변 아군", "주변의 아군", "주위 아군", "범위 내 아군")
+    )
+    aura_dps = (
+        max(0.0, float(bb_map.get("periodic_damage.damage") or 0.0))
+        if ((not is_self_hp_drain) and "musqrl" not in eid.lower() and has_ally_aura_cue)
+        else 0.0
+    )
     aura_radius = max(0.0, float(bb_map.get("aura.range_radius") or (1.5 if aura_dps > 0.0 else 0.0)))
     # Patriot Phase 2 & Revive burning aura (`immo_trigger[rage].interval` + `Immo[Rage]` atk_scale=0.0521 -> ~125 True DPS)
     if aura_dps <= 0.0 and "immo_trigger[rage].interval" in bb_map:
@@ -1600,21 +1667,42 @@ def _resolve_stage_enemy_entry(
         aura_radius = 1.6
     refraction_res = max(0.0, float(bb_map.get("refracting.magic_resistance") or 0.0))
     grants_blocker_block = float(bb_map.get("buff_to_blocker.block_cnt") or 0.0) > 0.0
-    dmg_red_only_unblocked = grants_blocker_block
+    dmg_red_only_unblocked = grants_blocker_block or ("저지당하고 있지 않을 시" in ability_text)
     dmg_red = min(0.80, max(0.0, float(bb_map.get("weakness.damage_resistance") or 0.0)))
     for bk, bv in bb_map.items():
         if bk.endswith(".damage_resistance") and 0.0 < bv < 0.95:
             cap_dr = 0.90 if dmg_red_only_unblocked else 0.80
             dmg_red = max(dmg_red, min(cap_dr, bv))
+    if (
+        not dmg_red_only_unblocked
+        and dmg_red > 0.50
+        and any(k in ability_text for k in ("무효화", "특정 방향", "방화벽", "휴식 상태"))
+    ):
+        dmg_red = 0.40
 
     death_spawn_enemy_id = (
         bb_str_map.get("deadspawn.enemy_key")
         or bb_str_map.get("deathrattle.enemy_key")
         or ""
     )
-    death_spawn_cnt = min(4, max(0, int(round(float(bb_map.get("deadspawn.cnt") or 0.0)))))
+    death_spawn_cnt = min(
+        4,
+        max(
+            0,
+            int(round(float(bb_map.get("deadspawn.cnt") or bb_map.get("deathrattle.cnt") or 0.0))),
+        ),
+    )
     if death_spawn_cnt == 0 and death_spawn_enemy_id:
-        death_spawn_cnt = 2 if "deathrattle.enemy_key" in bb_str_map else 1
+        m_dc = re.search(r"([2-4])\s*(?:마리|체|기|개)", ability_text)
+        death_spawn_cnt = int(m_dc.group(1)) if m_dc else 1
+    self_destruct_on_attack = (
+        "접근 시 자폭" in ability_text
+        or "접촉 시 자폭" in ability_text
+        or (
+            "자폭하여" in ability_text
+            and not any(k in ability_text for k in ("쓰러질 때", "사망 시", "처치 시", "격파 시"))
+        )
+    )
     if charge_speed_bonus > 0.0 and charge_atk_scale <= 1.0:
         charge_atk_scale = 1.65
 
@@ -1725,6 +1813,7 @@ def _resolve_stage_enemy_entry(
         dmg_red_only_unblocked=dmg_red_only_unblocked,
         grants_blocker_block=grants_blocker_block,
         death_spawn_count=death_spawn_cnt,
+        self_destruct_on_attack=self_destruct_on_attack,
         attack_speed=round(e_aspd, 1),
         not_count_in_total=not_count,
         elemental_type=elem_type,
@@ -1790,6 +1879,9 @@ def _resolve_stage_enemy_entry(
         summon_count=summon_count,
         summon_cooldown=round(summon_cooldown, 1),
         summon_init_cd=round(summon_init_cd, 1),
+        can_devour_blocker=can_devour_blocker,
+        devour_def_bonus=round(devour_def_bonus, 1),
+        devour_move_speed_delta=round(devour_move_speed_delta, 3),
         abilities=abilities,
         gimmick_tags=g_tags,
     )

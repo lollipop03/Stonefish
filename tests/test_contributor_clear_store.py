@@ -215,32 +215,3 @@ def test_contributor_quarantine_block_purge_and_clean_model_rollback(tmp_path: P
     rep_blocked = store.import_bundle(troll_bundle)
     assert rep_blocked.imported_count == 0
     assert rep_blocked.rejected_blocked == 2
-
-
-def test_ai_panel_contributor_trust_and_quarantine_ui(tmp_path: Path) -> None:
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-    from src.legacy_qt.map_viewer_ai_panel import MapAiCoachPanel
-
-    app = QApplication.instance() or QApplication([])
-    repo = StageRepository()
-    store = ClearRecordStore(tmp_path / "ui_records")
-    panel = MapAiCoachPanel(repo, clear_store=store)
-    panel.clear_store.add(_make_record(contributor_id="alice", contributor_name="Alice"))
-    panel.clear_store.add(_make_record(stage_code="3-8", stage_id="main_03-08", contributor_id="bob", contributor_name="Bob"))
-    panel._refresh_records_table()
-    app.processEvents()
-
-    assert panel.contrib_table.rowCount() == 2
-    assert panel.rec_table.rowCount() == 2
-
-    # Quarantine Bob via trust store & verify UI flags excluded record cleanly
-    panel.clear_store.quarantine_contributor("bob", reason="테스트 격리")
-    panel._refresh_records_table()
-    app.processEvents()
-
-    statuses = [panel.contrib_table.item(r, 1).text() for r in range(panel.contrib_table.rowCount())]
-    assert "격리(제외)" in statuses
-    res_texts = [panel.rec_table.item(r, 1).text() for r in range(panel.rec_table.rowCount())]
-    assert any("[제외]" in t for t in res_texts)

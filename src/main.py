@@ -1202,42 +1202,6 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_gui(_args: argparse.Namespace) -> int:
-    try:
-        from src.legacy_qt.gui import launch_gui
-    except ImportError as exc:
-        print(
-            f"오류: PyQt5 GUI를 불러올 수 없습니다 ({exc}). `pip install PyQt5`로 설치하세요.",
-            file=sys.stderr,
-        )
-        return 1
-    return launch_gui([])
-
-
-def _cmd_map(args: argparse.Namespace) -> int:
-    try:
-        from src.legacy_qt.map_viewer_app import launch_map_viewer
-    except ImportError as exc:
-        print(
-            f"오류: PyQt5 맵 뷰어를 불러올 수 없습니다 ({exc}). `pip install PyQt5`로 설치하세요.",
-            file=sys.stderr,
-        )
-        return 1
-    return launch_map_viewer([], initial_stage=args.stage)
-
-
-def _cmd_monitor(args: argparse.Namespace) -> int:
-    try:
-        from src.legacy_qt.live_monitor_app import launch_live_monitor_app
-    except ImportError as exc:
-        print(
-            f"오류: 실시간 모니터 GUI를 불러올 수 없습니다 ({exc}). `pip install PyQt5`로 설치하세요.",
-            file=sys.stderr,
-        )
-        return 1
-    return launch_live_monitor_app()
-
-
 def _cmd_sync_portraits(args: argparse.Namespace) -> int:
     from src.vision.portrait_matcher import sync_portrait_index
 
@@ -2198,16 +2162,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_info = sub.add_parser("info", help="현재 Lock 파일 및 벡터 아티팩트 상태 확인")
     p_info.set_defaults(func=_cmd_info)
-
-    p_gui = sub.add_parser("gui", help="[레거시 PyQt5 · 이식 완료 후 제거 예정] 오퍼레이터 유사도/전투 데스크톱 GUI 실행")
-    p_gui.set_defaults(func=_cmd_gui)
-
-    p_map = sub.add_parser("map", help="[레거시 PyQt5 · 이식 완료 후 제거 예정] 스테이지 맵 뷰어 GUI 바로 열기")
-    p_map.add_argument("stage", nargs="?", default=None, help="바로 열 스테이지 코드 또는 ID (예: 7-18, 1-7)")
-    p_map.set_defaults(func=_cmd_map)
-
-    p_mon = sub.add_parser("monitor", help="[레거시 PyQt5 · 이식 완료 후 제거 예정] 실시간 명일방주 화면 모니터 데스크톱 GUI 실행")
-    p_mon.set_defaults(func=_cmd_monitor)
 
     p_port = sub.add_parser(
         "sync-portraits",

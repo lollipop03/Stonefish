@@ -29,7 +29,6 @@ jobs:
       - name: Fetch pinned gamedata
         run: python -m src.main sync
 
-      # PyQt5 is intentionally not installed: GUI tests skip themselves.
       - name: Run tests
         run: python -m pytest -q
 

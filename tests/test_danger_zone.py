@@ -127,31 +127,3 @@ def _ca5_danger_setup():
 def test_ca5_static_wait_zones_and_dynamic_per_frame_danger_zones() -> None:
     _ca5_danger_setup()
 
-
-def test_ca5_danger_zone_headless_qt_render_smoke() -> None:
-    pytest.importorskip("PyQt5")
-    import os
-
-    st, dmap, pl, active_frames = _ca5_danger_setup()
-
-    # Headless Qt render smoke test: live ally ranges + dynamic danger zones render cleanly during sim
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-
-    from src.legacy_qt.gui_map_renderer import InteractiveMapCanvas
-    from src.legacy_qt.map_viewer_ai_panel import placements_to_canvas_tuples
-
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
-    canvas = InteractiveMapCanvas()
-    canvas.resize(640, 420)
-    canvas.set_stage(st)
-    canvas.set_ai_placements(placements_to_canvas_tuples(pl))
-    canvas.set_danger_map(dmap)
-    canvas.set_show_danger_zones(True)
-    canvas.set_range_display_mode("smart")
-    canvas.set_sim_frame(active_frames[len(active_frames) // 2])
-    pix = canvas.grab()
-    assert not pix.isNull()
-    canvas.close()
-

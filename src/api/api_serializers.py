@@ -7,7 +7,7 @@ from typing import Any
 from src.ml.active_learner import TilePlacementHint
 
 
-def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
+def serialize_sim_result(res: Any, *, max_frames: int = 640, max_events: int = 500) -> dict[str, Any]:
     """Serialize a `BattleSimResult` into a compact JSON-ready dictionary."""
     frames = list(res.frames or ())
     stride = max(1, len(frames) // max(1, max_frames)) if len(frames) > max_frames else 1
@@ -26,7 +26,11 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
         "leaked_count": int(res.leaked_count),
         "ally_deaths": int(res.ally_deaths),
         "duration_sec": round(float(res.duration_sec), 2),
+        "peak_dp_wait_sec": round(float(getattr(res, "peak_dp_wait_sec", 0.0)), 2),
         "retreats": int(res.retreats),
+        "deploy_order_labels": list(getattr(res, "deploy_order_labels", ()) or ()),
+        "unkilled_damage_progress": round(float(getattr(res, "unkilled_damage_progress", 0.0)), 3),
+        "boss_damage_progress": round(float(getattr(res, "boss_damage_progress", 0.0)), 3),
         "bottleneck_summary_kr": str(res.bottleneck_summary_kr),
         "events": [
             {
@@ -36,7 +40,7 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
                 "pos": [int(ev.pos[0]), int(ev.pos[1])],
                 "detail": ev.detail,
             }
-            for ev in (res.events or ())[:120]
+            for ev in (res.events or ())[:max_events]
         ],
         "frames": [
             {
@@ -47,6 +51,17 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
                 "total_enemies": int(fr.total_enemies),
                 "deploy_used": int(fr.deploy_used),
                 "deploy_limit": int(fr.deploy_limit),
+                "next_deploy_label": str(getattr(fr, "next_deploy_label", "") or ""),
+                "next_deploy_cost": int(getattr(fr, "next_deploy_cost", 0)),
+                "retreat_count": int(getattr(fr, "retreat_count", 0)),
+                "cooldowns": [
+                    [str(lbl), round(float(sec), 1)]
+                    for lbl, sec in (getattr(fr, "cooldowns", ()) or ())
+                ],
+                "danger_cells": [
+                    [int(r), int(c), round(float(th), 3), round(float(ex), 3)]
+                    for r, c, th, ex in (getattr(fr, "danger_cells", ()) or ())
+                ],
                 "enemies": [
                     {
                         "uid": int(getattr(e, "uid", -1)),
@@ -57,6 +72,7 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
                         "is_fly": bool(e.is_fly),
                         "is_boss": bool(e.is_boss),
                         "is_stealth": bool(e.is_stealth),
+                        "is_reviving": bool(getattr(e, "is_reviving", False)),
                         "name": e.name,
                     }
                     for e in fr.enemies
@@ -77,6 +93,15 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
                         "is_token": bool(a.is_token),
                         "label": a.label,
                         "direction": int(a.direction),
+                        "role_tag": str(getattr(a, "role_tag", "") or ""),
+                        "deploy_order": int(getattr(a, "deploy_order", 0)),
+                        "owner_rc": (
+                            [int(a.owner_rc[0]), int(a.owner_rc[1])]
+                            if getattr(a, "owner_rc", None) is not None
+                            else None
+                        ),
+                        "shield_stacks": int(getattr(a, "shield_stacks", 0)),
+                        "barrier_ratio": round(float(getattr(a, "barrier_ratio", 0.0)), 3),
                         "icon_id": str(getattr(a, "icon_id", "") or ""),
                     }
                     for a in fr.allies
@@ -88,6 +113,7 @@ def serialize_sim_result(res: Any, *, max_frames: int = 640) -> dict[str, Any]:
                         "radius": round(float(b.radius), 2),
                         "is_arts": bool(b.is_arts),
                         "actor": b.actor,
+                        "shape": str(getattr(b, "shape", "circle") or "circle"),
                     }
                     for b in fr.blasts
                 ],

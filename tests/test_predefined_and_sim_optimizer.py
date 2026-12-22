@@ -84,25 +84,16 @@ def test_predefined_stage_sim_optimizer_achieves_3_star_clear_on_1_2_and_tr_s_1(
     assert rec_tr1.sim_verified_stars == 3
 
 
-def test_predefined_stage_ui_autoloads_fixed_squad_and_opt_button() -> None:
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-    from src.legacy_qt.map_viewer_ai_panel import MapAiCoachPanel
+def test_predefined_stage_api_returns_fixed_squad_and_placements() -> None:
+    from src.api.api_server import StonefishApiService
 
-    app = QApplication.instance() or QApplication([])
-    repo = StageRepository()
-    panel = MapAiCoachPanel(repo)
-    st12 = repo.load_stage("1-2")
-    panel.set_stage(st12, auto_recommend=False)
-    app.processEvents()
-
-    assert len(panel._custom_squad) == 8
-    assert panel.btn_opt_sim.isEnabled() is True
-    assert panel.btn_run_sim.isEnabled() is True
-    eff_r = panel._effective_sim_roster()
-    assert eff_r.entries["char_123_fang"].phase == 0
-    assert eff_r.entries["char_123_fang"].level == 10
+    svc = StonefishApiService()
+    detail = svc.get_stage_detail("1-2")
+    assert detail["is_predefined"] is True
+    assert len(detail["predefined_squad"]) == 8
+    by_cid = {u["char_id"]: u for u in detail["predefined_squad"]}
+    assert by_cid["char_123_fang"]["phase"] == 0
+    assert by_cid["char_123_fang"]["level"] == 10
 
 
 def test_post_clear_alternative_search_and_clear_speed_bonus() -> None:
@@ -681,22 +672,6 @@ def test_full_deploy_ai_recommendation_utilizes_stage_limit_and_clears_3_star() 
     )
     assert max(fr.deploy_used for fr in sim718.frames) <= st718.character_limit
     assert sim718.stars == 3
-
-
-def test_full_deploy_ai_panel_default_preset_ui() -> None:
-    """UI default preset is full 12-op comfort mode (`fill_deploy_limit=True`)."""
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-    from src.legacy_qt.map_viewer_ai_panel import MapAiCoachPanel
-
-    repo = StageRepository()
-    app = QApplication.instance() or QApplication([])
-    panel = MapAiCoachPanel(repo)
-    pdata = panel.preset_combo.currentData()
-    assert isinstance(pdata, tuple) and len(pdata) == 4
-    assert pdata[2] == "comfort_full" and pdata[3] is True
-    app.processEvents()
 
 
 def test_dynamic_multi_tile_redeploy_and_least_needed_deploy_cap_retreat() -> None:

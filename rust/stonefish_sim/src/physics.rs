@@ -1,4 +1,7 @@
-use crate::types::{DamageType, BLOCK_ENGAGE_RADIUS, BLOCK_STOP_OFFSET};
+use crate::engine::GridMask;
+use crate::types::{DamageType, TileCellSpec, BLOCK_ENGAGE_RADIUS, BLOCK_STOP_OFFSET};
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 pub const SHIFT_DIR_VECTORS: [(f64, f64); 4] = [
     (1.0, 0.0),  // 0: RIGHT (+col)
@@ -104,4 +107,145 @@ pub fn segment_circle_entry(
         return Some((u, hx, hy));
     }
     None
+}
+
+#[derive(Clone, Copy)]
+struct PathNode {
+    cost: f64,
+    r: i32,
+    c: i32,
+}
+
+impl PartialEq for PathNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.cost == other.cost && self.r == other.r && self.c == other.c
+    }
+}
+impl Eq for PathNode {}
+impl PartialOrd for PathNode {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PathNode {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.cost.total_cmp(&self.cost)
+    }
+}
+
+/// Shortest ground walkable path `(col, row)` avoiding walls, highlands, holes (+1000), and dynamic Crates.
+pub fn find_ground_path_rs(
+    tiles: &[TileCellSpec],
+    rows: i32,
+    cols: i32,
+    crate_mask: &GridMask,
+    start_xy: (i32, i32),
+    goal_xy: (i32, i32),
+) -> Option<Vec<(i32, i32)>> {
+    let (sc, sr) = start_xy;
+    let (gc, gr) = goal_xy;
+    if rows <= 0 || cols <= 0 || sr < 0 || sr >= rows || sc < 0 || sc >= cols || gr < 0 || gr >= rows || gc < 0 || gc >= cols {
+        return None;
+    }
+    if start_xy == goal_xy {
+        return Some(vec![start_xy]);
+    }
+    let n = (rows * cols) as usize;
+    let idx = |r: i32, c: i32| -> usize { (r * cols + c) as usize };
+    let mut walkable = vec![false; n];
+    let mut is_hole = vec![false; n];
+    let mut is_endpoint = vec![false; n];
+    for r in 0..rows {
+        for c in 0..cols {
+            let i = idx(r, c);
+            let cell = &tiles[i];
+            let ok = !cell.is_wall && !cell.is_highland && !cell.is_fly_only && !cell.is_forbidden && !crate_mask.contains(r, c);
+            walkable[i] = ok;
+            is_hole[i] = cell.is_hole;
+            is_endpoint[i] = cell.is_endpoint;
+        }
+    }
+    walkable[idx(sr, sc)] = true;
+    walkable[idx(gr, gc)] = true;
+
+    let mut dist = vec![f64::INFINITY; n];
+    let mut parent = vec![-1_i32; n];
+    let mut pq = BinaryHeap::new();
+    let s_idx = idx(sr, sc);
+    let g_idx = idx(gr, gc);
+    dist[s_idx] = 0.0;
+    pq.push(PathNode { cost: 0.0, r: sr, c: sc });
+
+    let ortho = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let diag = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+    let diag_cost = std::f64::consts::SQRT_2;
+
+    while let Some(PathNode { cost, r, c }) = pq.pop() {
+        let cur = idx(r, c);
+        if cost > dist[cur] + 1e-9 {
+            continue;
+        }
+        if cur == g_idx {
+            break;
+        }
+        for (dr, dc) in ortho {
+            let nr = r + dr;
+            let nc = c + dc;
+            if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+                continue;
+            }
+            let ni = idx(nr, nc);
+            if !walkable[ni] {
+                continue;
+            }
+            let step_c = 1.0 + if is_hole[ni] { 1000.0 } else { 0.0 };
+            let nd = cost + step_c;
+            if nd + 1e-9 < dist[ni] {
+                dist[ni] = nd;
+                parent[ni] = cur as i32;
+                pq.push(PathNode { cost: nd, r: nr, c: nc });
+            }
+        }
+        for (dr, dc) in diag {
+            let nr = r + dr;
+            let nc = c + dc;
+            if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+                continue;
+            }
+            let ni = idx(nr, nc);
+            let a1 = idx(r + dr, c);
+            let a2 = idx(r, c + dc);
+            if !walkable[ni]
+                || !walkable[a1]
+                || !walkable[a2]
+                || is_hole[ni]
+                || is_hole[a1]
+                || is_hole[a2]
+                || is_endpoint[a1]
+                || is_endpoint[a2]
+            {
+                continue;
+            }
+            let nd = cost + diag_cost;
+            if nd + 1e-9 < dist[ni] {
+                dist[ni] = nd;
+                parent[ni] = cur as i32;
+                pq.push(PathNode { cost: nd, r: nr, c: nc });
+            }
+        }
+    }
+
+    if !dist[g_idx].is_finite() {
+        return None;
+    }
+    let mut rev = Vec::new();
+    let mut cur = g_idx as i32;
+    while cur >= 0 {
+        let r = cur / cols;
+        let c = cur % cols;
+        rev.push((c, r));
+        cur = parent[cur as usize];
+    }
+    rev.reverse();
+    Some(rev)
 }

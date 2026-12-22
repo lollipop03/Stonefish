@@ -276,3 +276,166 @@ def test_difficulty_assessment_monotonicity() -> None:
     assert trivial.grade == "TRIVIAL"
     assert extreme_2star.grade == "EXTREME"
     assert impossible.grade == "IMPOSSIBLE"
+
+
+def test_squad_and_spec_evolution_modes_zero_json() -> None:
+    from src.api.api_server import StonefishApiService
+
+    svc = StonefishApiService()
+    eng = svc.loadout_engine
+    repo = svc._stage_repo
+    stage = repo.load_stage("1-7")
+
+    base_los = [eng.resolve_loadout(q)[1] for q in ("실버애쉬#S3", "사리아#S1")]
+    cand_los = [
+        eng.resolve_loadout(q)[1]
+        for q in (
+            "실버애쉬#S3",
+            "사리아#S1",
+            "엑시아#S3",
+            "에이야퍄들라#S3",
+            "마운틴#S2",
+            "머드락#S2",
+            "쏜즈#S3",
+            "블레이즈#S2",
+        )
+    ]
+
+    # 1) "squad" mode: evolves operators from candidate_loadouts while pinning required_char_ids
+    res_sq = evolve_placements_with_simulator(
+        stage,
+        base_los,
+        stage_repo=repo,
+        evolution_mode="squad",
+        candidate_loadouts=cand_los,
+        required_char_ids=["char_172_svrash"],
+        population_size=36,
+        elite_count=6,
+        offspring_per_elite=5,
+        max_generations=4,
+        seed=7,
+    )
+    assert res_sq.evolution_mode == "squad"
+    assert res_sq.sim_result.cleared
+    assert any(p.loadout.operator.char_id == "char_172_svrash" for p in res_sq.placements)
+    assert res_sq.total_evals > 0
+
+    # 2) "spec" mode: evolves (phase, level, favor_percent) downward while keeping 3★ clear
+    res_sp = evolve_placements_with_simulator(
+        stage,
+        base_los,
+        stage_repo=repo,
+        evolution_mode="spec",
+        spec_optimize_direction="minimize",
+        population_size=40,
+        elite_count=8,
+        offspring_per_elite=4,
+        max_generations=5,
+        target_clear_ratio=0.95,
+        seed=11,
+    )
+    assert res_sp.evolution_mode == "spec"
+    assert res_sp.sim_result.cleared
+    assert res_sp.sim_result.stars == 3
+    assert len(res_sp.unit_specs) >= 2
+    assert 0.0 <= res_sp.spec_footprint < 0.95
+    for cid, sp in res_sp.unit_specs.items():
+        assert 0 <= sp["phase"] <= 2
+        assert sp["level"] >= 1
+        assert 0 <= sp["favor_percent"] <= 100
+
+
+def test_squad_evolution_and_sim_never_spawn_orphan_summons() -> None:
+    """Summons (e.g. Skadi Alter's Seaborn / Kal'tsit's Mon3tr) MUST strictly bind to their real owner."""
+    from src.api.api_server import StonefishApiService
+    from src.ml.active_learner import TilePlacementHint, create_manual_placement_hint
+    from src.sim.battle_sim import simulate_stage_battle
+
+    svc = StonefishApiService()
+    eng = svc.loadout_engine
+    repo = svc._stage_repo
+    stage = repo.load_stage("1-7")
+    lvl = repo.load_level_json_for_stage("1-7")
+
+    lo_skadi = eng.resolve_loadout("스카디 더 커럽팅 하트#S2")[1]
+    lo_kal = eng.resolve_loadout("켈시#S3")[1]
+    lo_sa = eng.resolve_loadout("실버애쉬#S3")[1]
+    lo_mtn = eng.resolve_loadout("마운틴#S2")[1]
+    lo_exu = eng.resolve_loadout("엑시아#S3")[1]
+    lo_eyja = eng.resolve_loadout("에이야퍄들라#S3")[1]
+
+    # 1) Hard engine invariant: even if a Seaborn token hint points owner_rc to SilverAsh (no Skadi in squad!),
+    #    neither Rust nor Python simulator may bind or deploy Seaborn!
+    melee_rc = next((c.row, c.col) for row in stage.tile_grid for c in row if c.buildable_type == "MELEE")
+    ranged_rc = next((c.row, c.col) for row in stage.tile_grid for c in row if c.buildable_type == "RANGED")
+    h_sa = create_manual_placement_hint(stage, lo_sa, melee_rc[0], melee_rc[1], 0)
+    h_orphan_seaborn = TilePlacementHint(
+        row=ranged_rc[0],
+        col=ranged_rc[1],
+        direction=0,
+        loadout=lo_skadi,
+        role_tag="소환수",
+        reason="corrupted orphan seaborn",
+        base_range_cells=(ranged_rc,),
+        skill_range_cells=(ranged_rc,),
+        is_token=True,
+        token_name="시본",
+        token_index=1,
+        token_total=1,
+        uses_deploy_limit=False,
+        owner_rc=melee_rc,  # Deliberately points at SilverAsh!
+    )
+    for use_native in (False, True):
+        sim_res = simulate_stage_battle(
+            stage,
+            [h_sa, h_orphan_seaborn],
+            level_json=lvl,
+            respect_input_order=True,
+            snapshot_interval=1.0,
+            use_native=use_native,
+        )
+        deployed_tokens = [
+            a.label for fr in sim_res.frames for a in fr.allies if a.is_token
+        ]
+        assert not deployed_tokens, f"Orphan summon deployed with use_native={use_native}: {deployed_tokens}"
+
+    # 2) Squad evolution starting with summoners (Skadi Alter + Kal'tsit) swapping against non-summoners:
+    #    every token in final placements & every discovered clear MUST have its true owner in the squad!
+    evo = evolve_placements_with_simulator(
+        stage,
+        [lo_skadi, lo_kal],
+        level_json=lvl,
+        stage_repo=repo,
+        evolution_mode="squad",
+        candidate_loadouts=[lo_skadi, lo_kal, lo_sa, lo_mtn, lo_exu, lo_eyja],
+        population_size=36,
+        elite_count=6,
+        offspring_per_elite=5,
+        max_generations=4,
+        seed=19,
+    )
+
+    def _assert_no_orphan_tokens(hints: list[TilePlacementHint], sim_r) -> None:
+        stage_cards = {"trap_012_mine", "trap_018_bomb"}
+        owner_rc_by_cid = {
+            h.loadout.operator.char_id: (h.row, h.col)
+            for h in hints
+            if not h.is_token
+        }
+        for h in hints:
+            if not h.is_token or h.loadout.operator.char_id in stage_cards:
+                continue
+            cid = h.loadout.operator.char_id
+            assert cid in owner_rc_by_cid, f"Orphan token {h.token_name} ({cid}) without owner in {list(owner_rc_by_cid)}"
+            assert h.owner_rc == owner_rc_by_cid[cid]
+        # Verify in rendered frames too: if Skadi Alter isn't in the squad, Seaborn never appears
+        if lo_skadi.operator.char_id not in owner_rc_by_cid:
+            assert all(
+                "시본" not in a.label for fr in sim_r.frames for a in fr.allies
+            )
+
+    _assert_no_orphan_tokens(evo.placements, evo.sim_result)
+    for variant in evo.discovered_clears:
+        _assert_no_orphan_tokens(variant.placements, variant.sim_result)
+
+

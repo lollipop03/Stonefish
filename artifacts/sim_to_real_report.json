@@ -1,9 +1,9 @@
 {
   "engine": "rust_stonefish_sim",
   "dt": 0.2,
-  "elapsed_total_sec": 82.51,
-  "elapsed_sim_sec": 17.36,
-  "sim_eps_per_sec": 428.2,
+  "elapsed_total_sec": 93.07,
+  "elapsed_sim_sec": 22.67,
+  "sim_eps_per_sec": 327.8,
   "stages_evaluated": 641,
   "skipped": {
     "no_placements": 96,
@@ -14,287 +14,287 @@
   },
   "overall": {
     "count": 7433,
-    "cleared": 2888,
-    "star3": 2028,
-    "clear_recall": 0.3885,
-    "star3_recall": 0.2728,
-    "avg_kill_ratio": 0.6098
+    "cleared": 3484,
+    "star3": 2390,
+    "clear_recall": 0.4687,
+    "star3_recall": 0.3215,
+    "avg_kill_ratio": 0.6609
   },
   "non_annihilation": {
     "count": 6971,
-    "cleared": 2759,
-    "star3": 1971,
-    "clear_recall": 0.3958,
-    "star3_recall": 0.2827,
-    "avg_kill_ratio": 0.6047
+    "cleared": 3295,
+    "star3": 2321,
+    "clear_recall": 0.4727,
+    "star3_recall": 0.333,
+    "avg_kill_ratio": 0.6563
   },
   "annihilation_camp": {
     "count": 462,
-    "cleared": 129,
-    "star3": 57,
-    "clear_recall": 0.2792,
-    "star3_recall": 0.1234,
-    "avg_kill_ratio": 0.6859
+    "cleared": 189,
+    "star3": 69,
+    "clear_recall": 0.4091,
+    "star3_recall": 0.1494,
+    "avg_kill_ratio": 0.7299
   },
   "clean_all_non_camp": {
-    "count": 2956,
-    "cleared": 1497,
-    "star3": 1072,
-    "clear_recall": 0.5064,
-    "star3_recall": 0.3627,
-    "avg_kill_ratio": 0.6915
+    "count": 3407,
+    "cleared": 1911,
+    "star3": 1363,
+    "clear_recall": 0.5609,
+    "star3_recall": 0.4001,
+    "avg_kill_ratio": 0.7181
   },
   "gimmick_all_non_camp": {
-    "count": 4015,
-    "cleared": 1262,
-    "star3": 899,
-    "clear_recall": 0.3143,
-    "star3_recall": 0.2239,
-    "avg_kill_ratio": 0.5408
+    "count": 3564,
+    "cleared": 1384,
+    "star3": 958,
+    "clear_recall": 0.3883,
+    "star3_recall": 0.2688,
+    "avg_kill_ratio": 0.5972
   },
   "clean_static_core": {
-    "count": 2631,
-    "cleared": 1399,
-    "star3": 1038,
-    "clear_recall": 0.5317,
-    "star3_recall": 0.3945,
-    "avg_kill_ratio": 0.7081
+    "count": 3003,
+    "cleared": 1769,
+    "star3": 1310,
+    "clear_recall": 0.5891,
+    "star3_recall": 0.4362,
+    "avg_kill_ratio": 0.7385
   },
   "clean_static_normal": {
-    "count": 2045,
-    "cleared": 1202,
-    "star3": 874,
-    "clear_recall": 0.5878,
-    "star3_recall": 0.4274,
-    "avg_kill_ratio": 0.752
+    "count": 2362,
+    "cleared": 1460,
+    "star3": 1050,
+    "clear_recall": 0.6181,
+    "star3_recall": 0.4445,
+    "avg_kill_ratio": 0.759
   },
   "clean_static_challenge": {
-    "count": 586,
-    "cleared": 197,
-    "star3": 164,
-    "clear_recall": 0.3362,
-    "star3_recall": 0.2799,
-    "avg_kill_ratio": 0.5551
+    "count": 641,
+    "cleared": 309,
+    "star3": 260,
+    "clear_recall": 0.4821,
+    "star3_recall": 0.4056,
+    "avg_kill_ratio": 0.6629
   },
   "failure_modes_all": {
-    "cleared": 2888,
-    "dps_or_block_leak": 312,
-    "early_dp_or_rush": 474,
-    "redeploy_script": 178,
-    "timeout": 212,
-    "frontline_collapse": 495,
-    "unsupported_gimmick": 2874
+    "cleared": 3484,
+    "early_dp_or_rush": 524,
+    "dps_or_block_leak": 392,
+    "frontline_collapse": 417,
+    "redeploy_script": 207,
+    "unsupported_gimmick": 2388,
+    "timeout": 21
   },
   "failure_modes_non_camp": {
-    "cleared": 2759,
-    "dps_or_block_leak": 299,
-    "early_dp_or_rush": 466,
-    "redeploy_script": 174,
-    "timeout": 175,
-    "frontline_collapse": 470,
-    "unsupported_gimmick": 2628
+    "cleared": 3295,
+    "early_dp_or_rush": 519,
+    "dps_or_block_leak": 381,
+    "frontline_collapse": 390,
+    "redeploy_script": 200,
+    "unsupported_gimmick": 2167,
+    "timeout": 19
   },
   "failure_modes_clean_static": {
-    "cleared": 1399,
-    "dps_or_block_leak": 287,
-    "early_dp_or_rush": 448,
-    "timeout": 40,
-    "frontline_collapse": 457
+    "cleared": 1769,
+    "dps_or_block_leak": 370,
+    "early_dp_or_rush": 488,
+    "frontline_collapse": 371,
+    "timeout": 5
   },
   "by_prefix": {
     "main": {
       "count": 2628,
-      "cleared": 1143,
-      "star3": 858,
-      "clear_recall": 0.4349,
-      "star3_recall": 0.3265,
-      "avg_kill_ratio": 0.6367
+      "cleared": 1255,
+      "star3": 939,
+      "clear_recall": 0.4775,
+      "star3_recall": 0.3573,
+      "avg_kill_ratio": 0.6736
     },
     "tough": {
       "count": 1510,
-      "cleared": 509,
-      "star3": 367,
-      "clear_recall": 0.3371,
-      "star3_recall": 0.243,
-      "avg_kill_ratio": 0.5392
+      "cleared": 716,
+      "star3": 509,
+      "clear_recall": 0.4742,
+      "star3_recall": 0.3371,
+      "avg_kill_ratio": 0.626
     },
     "hard": {
       "count": 750,
-      "cleared": 107,
-      "star3": 51,
-      "clear_recall": 0.1427,
-      "star3_recall": 0.068,
-      "avg_kill_ratio": 0.4361
+      "cleared": 219,
+      "star3": 97,
+      "clear_recall": 0.292,
+      "star3_recall": 0.1293,
+      "avg_kill_ratio": 0.5462
     },
     "sub": {
       "count": 544,
-      "cleared": 302,
-      "star3": 217,
-      "clear_recall": 0.5551,
-      "star3_recall": 0.3989,
-      "avg_kill_ratio": 0.7107
+      "cleared": 322,
+      "star3": 222,
+      "clear_recall": 0.5919,
+      "star3_recall": 0.4081,
+      "avg_kill_ratio": 0.7308
     },
     "camp": {
       "count": 462,
-      "cleared": 129,
-      "star3": 57,
-      "clear_recall": 0.2792,
-      "star3_recall": 0.1234,
-      "avg_kill_ratio": 0.6859
+      "cleared": 189,
+      "star3": 69,
+      "clear_recall": 0.4091,
+      "star3_recall": 0.1494,
+      "avg_kill_ratio": 0.7299
     },
     "act11d0": {
       "count": 238,
-      "cleared": 103,
-      "star3": 55,
-      "clear_recall": 0.4328,
-      "star3_recall": 0.2311,
-      "avg_kill_ratio": 0.7244
+      "cleared": 122,
+      "star3": 71,
+      "clear_recall": 0.5126,
+      "star3_recall": 0.2983,
+      "avg_kill_ratio": 0.7439
     },
     "act12side": {
       "count": 236,
-      "cleared": 29,
-      "star3": 17,
-      "clear_recall": 0.1229,
-      "star3_recall": 0.072,
-      "avg_kill_ratio": 0.443
+      "cleared": 40,
+      "star3": 18,
+      "clear_recall": 0.1695,
+      "star3_recall": 0.0763,
+      "avg_kill_ratio": 0.4854
     },
     "act12d0": {
       "count": 175,
-      "cleared": 101,
-      "star3": 78,
-      "clear_recall": 0.5771,
-      "star3_recall": 0.4457,
-      "avg_kill_ratio": 0.7566
+      "cleared": 118,
+      "star3": 98,
+      "clear_recall": 0.6743,
+      "star3_recall": 0.56,
+      "avg_kill_ratio": 0.7806
     },
     "a001": {
       "count": 148,
-      "cleared": 94,
-      "star3": 58,
-      "clear_recall": 0.6351,
-      "star3_recall": 0.3919,
-      "avg_kill_ratio": 0.7373
+      "cleared": 97,
+      "star3": 63,
+      "clear_recall": 0.6554,
+      "star3_recall": 0.4257,
+      "avg_kill_ratio": 0.7405
     },
     "pro": {
       "count": 140,
-      "cleared": 82,
-      "star3": 57,
-      "clear_recall": 0.5857,
-      "star3_recall": 0.4071,
-      "avg_kill_ratio": 0.6944
+      "cleared": 84,
+      "star3": 60,
+      "clear_recall": 0.6,
+      "star3_recall": 0.4286,
+      "avg_kill_ratio": 0.7067
     },
     "a003": {
       "count": 133,
-      "cleared": 57,
-      "star3": 36,
-      "clear_recall": 0.4286,
-      "star3_recall": 0.2707,
-      "avg_kill_ratio": 0.6668
+      "cleared": 65,
+      "star3": 39,
+      "clear_recall": 0.4887,
+      "star3_recall": 0.2932,
+      "avg_kill_ratio": 0.7089
     },
     "act13d5": {
       "count": 122,
-      "cleared": 56,
-      "star3": 43,
-      "clear_recall": 0.459,
-      "star3_recall": 0.3525,
-      "avg_kill_ratio": 0.6133
+      "cleared": 59,
+      "star3": 47,
+      "clear_recall": 0.4836,
+      "star3_recall": 0.3852,
+      "avg_kill_ratio": 0.6311
     },
     "wk": {
       "count": 106,
-      "cleared": 50,
-      "star3": 34,
-      "clear_recall": 0.4717,
-      "star3_recall": 0.3208,
-      "avg_kill_ratio": 0.7352
+      "cleared": 62,
+      "star3": 42,
+      "clear_recall": 0.5849,
+      "star3_recall": 0.3962,
+      "avg_kill_ratio": 0.7633
     },
     "act29side": {
       "count": 23,
-      "cleared": 16,
-      "star3": 13,
-      "clear_recall": 0.6957,
-      "star3_recall": 0.5652,
-      "avg_kill_ratio": 0.7295
+      "cleared": 18,
+      "star3": 16,
+      "clear_recall": 0.7826,
+      "star3_recall": 0.6957,
+      "avg_kill_ratio": 0.808
     },
     "act27side": {
       "count": 22,
-      "cleared": 14,
+      "cleared": 16,
       "star3": 13,
-      "clear_recall": 0.6364,
+      "clear_recall": 0.7273,
       "star3_recall": 0.5909,
-      "avg_kill_ratio": 0.7914
+      "avg_kill_ratio": 0.8108
     }
   },
   "by_chapter": {
     "hard_05": {
       "count": 64,
-      "cleared": 28,
-      "star3": 8,
-      "clear_recall": 0.4375,
-      "star3_recall": 0.125,
-      "avg_kill_ratio": 0.5827
+      "cleared": 43,
+      "star3": 14,
+      "clear_recall": 0.6719,
+      "star3_recall": 0.2188,
+      "avg_kill_ratio": 0.8177
     },
     "hard_06": {
       "count": 63,
-      "cleared": 12,
-      "star3": 1,
-      "clear_recall": 0.1905,
-      "star3_recall": 0.0159,
-      "avg_kill_ratio": 0.5485
+      "cleared": 18,
+      "star3": 2,
+      "clear_recall": 0.2857,
+      "star3_recall": 0.0317,
+      "avg_kill_ratio": 0.6426
     },
     "hard_07": {
       "count": 40,
-      "cleared": 10,
-      "star3": 8,
-      "clear_recall": 0.25,
-      "star3_recall": 0.2,
-      "avg_kill_ratio": 0.547
+      "cleared": 14,
+      "star3": 7,
+      "clear_recall": 0.35,
+      "star3_recall": 0.175,
+      "avg_kill_ratio": 0.5872
     },
     "hard_08": {
       "count": 75,
-      "cleared": 6,
-      "star3": 0,
-      "clear_recall": 0.08,
-      "star3_recall": 0.0,
-      "avg_kill_ratio": 0.5098
+      "cleared": 12,
+      "star3": 4,
+      "clear_recall": 0.16,
+      "star3_recall": 0.0533,
+      "avg_kill_ratio": 0.546
     },
     "hard_09": {
       "count": 107,
-      "cleared": 0,
-      "star3": 0,
-      "clear_recall": 0.0,
-      "star3_recall": 0.0,
-      "avg_kill_ratio": 0.2515
+      "cleared": 20,
+      "star3": 10,
+      "clear_recall": 0.1869,
+      "star3_recall": 0.0935,
+      "avg_kill_ratio": 0.3441
     },
     "hard_10": {
       "count": 51,
-      "cleared": 0,
-      "star3": 0,
-      "clear_recall": 0.0,
-      "star3_recall": 0.0,
-      "avg_kill_ratio": 0.3837
+      "cleared": 33,
+      "star3": 14,
+      "clear_recall": 0.6471,
+      "star3_recall": 0.2745,
+      "avg_kill_ratio": 0.8466
     },
     "hard_11": {
       "count": 80,
-      "cleared": 13,
-      "star3": 0,
-      "clear_recall": 0.1625,
-      "star3_recall": 0.0,
-      "avg_kill_ratio": 0.4213
+      "cleared": 19,
+      "star3": 6,
+      "clear_recall": 0.2375,
+      "star3_recall": 0.075,
+      "avg_kill_ratio": 0.4648
     },
     "hard_12": {
       "count": 20,
-      "cleared": 4,
-      "star3": 1,
-      "clear_recall": 0.2,
-      "star3_recall": 0.05,
-      "avg_kill_ratio": 0.7652
+      "cleared": 2,
+      "star3": 2,
+      "clear_recall": 0.1,
+      "star3_recall": 0.1,
+      "avg_kill_ratio": 0.7304
     },
     "hard_13": {
       "count": 80,
-      "cleared": 32,
-      "star3": 31,
-      "clear_recall": 0.4,
-      "star3_recall": 0.3875,
-      "avg_kill_ratio": 0.6669
+      "cleared": 54,
+      "star3": 36,
+      "clear_recall": 0.675,
+      "star3_recall": 0.45,
+      "avg_kill_ratio": 0.8621
     },
     "hard_14": {
       "count": 36,
@@ -302,7 +302,7 @@
       "star3": 0,
       "clear_recall": 0.0,
       "star3_recall": 0.0,
-      "avg_kill_ratio": 0.0205
+      "avg_kill_ratio": 0.0244
     },
     "hard_15": {
       "count": 70,
@@ -310,15 +310,15 @@
       "star3": 0,
       "clear_recall": 0.0,
       "star3_recall": 0.0,
-      "avg_kill_ratio": 0.4122
+      "avg_kill_ratio": 0.4614
     },
     "hard_16": {
       "count": 49,
-      "cleared": 0,
+      "cleared": 2,
       "star3": 0,
-      "clear_recall": 0.0,
+      "clear_recall": 0.0408,
       "star3_recall": 0.0,
-      "avg_kill_ratio": 0.262
+      "avg_kill_ratio": 0.2613
     },
     "hard_17": {
       "count": 15,
@@ -326,127 +326,127 @@
       "star3": 2,
       "clear_recall": 0.1333,
       "star3_recall": 0.1333,
-      "avg_kill_ratio": 0.2575
+      "avg_kill_ratio": 0.3755
     },
     "main_00": {
       "count": 86,
-      "cleared": 73,
-      "star3": 63,
-      "clear_recall": 0.8488,
-      "star3_recall": 0.7326,
-      "avg_kill_ratio": 0.8782
+      "cleared": 74,
+      "star3": 64,
+      "clear_recall": 0.8605,
+      "star3_recall": 0.7442,
+      "avg_kill_ratio": 0.9087
     },
     "main_01": {
       "count": 133,
-      "cleared": 113,
-      "star3": 86,
-      "clear_recall": 0.8496,
-      "star3_recall": 0.6466,
-      "avg_kill_ratio": 0.8761
+      "cleared": 114,
+      "star3": 88,
+      "clear_recall": 0.8571,
+      "star3_recall": 0.6617,
+      "avg_kill_ratio": 0.879
     },
     "main_02": {
       "count": 137,
-      "cleared": 97,
+      "cleared": 98,
       "star3": 80,
-      "clear_recall": 0.708,
+      "clear_recall": 0.7153,
       "star3_recall": 0.5839,
-      "avg_kill_ratio": 0.8467
+      "avg_kill_ratio": 0.8559
     },
     "main_03": {
       "count": 151,
-      "cleared": 103,
-      "star3": 88,
-      "clear_recall": 0.6821,
-      "star3_recall": 0.5828,
-      "avg_kill_ratio": 0.7408
+      "cleared": 101,
+      "star3": 87,
+      "clear_recall": 0.6689,
+      "star3_recall": 0.5762,
+      "avg_kill_ratio": 0.7381
     },
     "main_04": {
       "count": 158,
       "cleared": 88,
-      "star3": 70,
+      "star3": 72,
       "clear_recall": 0.557,
-      "star3_recall": 0.443,
-      "avg_kill_ratio": 0.7508
+      "star3_recall": 0.4557,
+      "avg_kill_ratio": 0.7527
     },
     "main_05": {
       "count": 169,
-      "cleared": 58,
-      "star3": 41,
-      "clear_recall": 0.3432,
-      "star3_recall": 0.2426,
-      "avg_kill_ratio": 0.5998
+      "cleared": 80,
+      "star3": 58,
+      "clear_recall": 0.4734,
+      "star3_recall": 0.3432,
+      "avg_kill_ratio": 0.718
     },
     "main_06": {
       "count": 196,
-      "cleared": 80,
-      "star3": 54,
-      "clear_recall": 0.4082,
-      "star3_recall": 0.2755,
-      "avg_kill_ratio": 0.6071
+      "cleared": 86,
+      "star3": 60,
+      "clear_recall": 0.4388,
+      "star3_recall": 0.3061,
+      "avg_kill_ratio": 0.6369
     },
     "main_07": {
       "count": 289,
-      "cleared": 140,
-      "star3": 101,
-      "clear_recall": 0.4844,
-      "star3_recall": 0.3495,
-      "avg_kill_ratio": 0.6582
+      "cleared": 146,
+      "star3": 107,
+      "clear_recall": 0.5052,
+      "star3_recall": 0.3702,
+      "avg_kill_ratio": 0.6777
     },
     "main_08": {
       "count": 241,
-      "cleared": 64,
-      "star3": 39,
-      "clear_recall": 0.2656,
-      "star3_recall": 0.1618,
-      "avg_kill_ratio": 0.4718
+      "cleared": 78,
+      "star3": 42,
+      "clear_recall": 0.3237,
+      "star3_recall": 0.1743,
+      "avg_kill_ratio": 0.4931
     },
     "main_09": {
       "count": 266,
-      "cleared": 131,
-      "star3": 113,
-      "clear_recall": 0.4925,
-      "star3_recall": 0.4248,
-      "avg_kill_ratio": 0.651
+      "cleared": 137,
+      "star3": 118,
+      "clear_recall": 0.515,
+      "star3_recall": 0.4436,
+      "avg_kill_ratio": 0.6595
     },
     "main_10": {
       "count": 62,
-      "cleared": 10,
-      "star3": 6,
-      "clear_recall": 0.1613,
-      "star3_recall": 0.0968,
-      "avg_kill_ratio": 0.5136
+      "cleared": 31,
+      "star3": 23,
+      "clear_recall": 0.5,
+      "star3_recall": 0.371,
+      "avg_kill_ratio": 0.685
     },
     "main_11": {
       "count": 92,
-      "cleared": 20,
-      "star3": 13,
-      "clear_recall": 0.2174,
-      "star3_recall": 0.1413,
-      "avg_kill_ratio": 0.4527
+      "cleared": 32,
+      "star3": 24,
+      "clear_recall": 0.3478,
+      "star3_recall": 0.2609,
+      "avg_kill_ratio": 0.5438
     },
     "main_12": {
       "count": 46,
-      "cleared": 28,
-      "star3": 18,
-      "clear_recall": 0.6087,
-      "star3_recall": 0.3913,
-      "avg_kill_ratio": 0.6578
+      "cleared": 29,
+      "star3": 20,
+      "clear_recall": 0.6304,
+      "star3_recall": 0.4348,
+      "avg_kill_ratio": 0.6783
     },
     "main_13": {
       "count": 25,
-      "cleared": 11,
+      "cleared": 13,
       "star3": 11,
-      "clear_recall": 0.44,
+      "clear_recall": 0.52,
       "star3_recall": 0.44,
-      "avg_kill_ratio": 0.5948
+      "avg_kill_ratio": 0.649
     },
     "main_14": {
       "count": 36,
-      "cleared": 7,
-      "star3": 3,
-      "clear_recall": 0.1944,
-      "star3_recall": 0.0833,
-      "avg_kill_ratio": 0.456
+      "cleared": 9,
+      "star3": 2,
+      "clear_recall": 0.25,
+      "star3_recall": 0.0556,
+      "avg_kill_ratio": 0.4995
     },
     "main_15": {
       "count": 299,
@@ -454,157 +454,79 @@
       "star3": 16,
       "clear_recall": 0.0602,
       "star3_recall": 0.0535,
-      "avg_kill_ratio": 0.5865
+      "avg_kill_ratio": 0.6495
     },
     "main_16": {
       "count": 193,
-      "cleared": 70,
-      "star3": 32,
-      "clear_recall": 0.3627,
-      "star3_recall": 0.1658,
-      "avg_kill_ratio": 0.4593
+      "cleared": 84,
+      "star3": 42,
+      "clear_recall": 0.4352,
+      "star3_recall": 0.2176,
+      "avg_kill_ratio": 0.5066
     },
     "main_17": {
       "count": 49,
-      "cleared": 32,
-      "star3": 24,
-      "clear_recall": 0.6531,
-      "star3_recall": 0.4898,
-      "avg_kill_ratio": 0.7822
+      "cleared": 37,
+      "star3": 25,
+      "clear_recall": 0.7551,
+      "star3_recall": 0.5102,
+      "avg_kill_ratio": 0.8442
     },
     "tough_10": {
       "count": 271,
-      "cleared": 87,
-      "star3": 75,
-      "clear_recall": 0.321,
-      "star3_recall": 0.2768,
-      "avg_kill_ratio": 0.5071
+      "cleared": 172,
+      "star3": 147,
+      "clear_recall": 0.6347,
+      "star3_recall": 0.5424,
+      "avg_kill_ratio": 0.7501
     },
     "tough_11": {
       "count": 290,
-      "cleared": 55,
-      "star3": 34,
-      "clear_recall": 0.1897,
-      "star3_recall": 0.1172,
-      "avg_kill_ratio": 0.4592
+      "cleared": 103,
+      "star3": 66,
+      "clear_recall": 0.3552,
+      "star3_recall": 0.2276,
+      "avg_kill_ratio": 0.5331
     },
     "tough_12": {
       "count": 316,
-      "cleared": 160,
-      "star3": 107,
-      "clear_recall": 0.5063,
-      "star3_recall": 0.3386,
-      "avg_kill_ratio": 0.6266
+      "cleared": 162,
+      "star3": 109,
+      "clear_recall": 0.5127,
+      "star3_recall": 0.3449,
+      "avg_kill_ratio": 0.6419
     },
     "tough_13": {
       "count": 331,
-      "cleared": 160,
-      "star3": 133,
-      "clear_recall": 0.4834,
-      "star3_recall": 0.4018,
-      "avg_kill_ratio": 0.7123
+      "cleared": 216,
+      "star3": 166,
+      "clear_recall": 0.6526,
+      "star3_recall": 0.5015,
+      "avg_kill_ratio": 0.8011
     },
     "tough_14": {
       "count": 302,
-      "cleared": 47,
-      "star3": 18,
-      "clear_recall": 0.1556,
-      "star3_recall": 0.0596,
-      "avg_kill_ratio": 0.3638
+      "cleared": 63,
+      "star3": 21,
+      "clear_recall": 0.2086,
+      "star3_recall": 0.0695,
+      "avg_kill_ratio": 0.3951
     }
   },
   "top_failing_clean_stages": [
-    {
-      "stage": "H8-2 (hard_08-02)",
-      "total": 19,
-      "fails": 19,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.148,
-      "top_leaker": [
-        [
-          "우르수스 맹글러 어미",
-          17
-        ]
-      ],
-      "failure_modes": {
-        "timeout": 2,
-        "early_dp_or_rush": 13,
-        "frontline_collapse": 4
-      }
-    },
-    {
-      "stage": "14-21 (tough_14-19)",
-      "total": 19,
-      "fails": 19,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.091,
-      "top_leaker": [
-        [
-          "테레시아",
-          19
-        ]
-      ],
-      "failure_modes": {
-        "early_dp_or_rush": 19
-      }
-    },
-    {
-      "stage": "H9-1 (hard_09-01)",
-      "total": 18,
-      "fails": 18,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.659,
-      "top_leaker": [
-        [
-          "더블린 팔랑크스 지휘관",
-          6
-        ],
-        [
-          "더블린 정찰병 리더",
-          1
-        ]
-      ],
-      "failure_modes": {
-        "dps_or_block_leak": 4,
-        "timeout": 12,
-        "early_dp_or_rush": 2
-      }
-    },
-    {
-      "stage": "H11-3 (hard_11-03)",
-      "total": 18,
-      "fails": 18,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.231,
-      "top_leaker": [
-        [
-          "살카즈 부패의 흡수자",
-          10
-        ],
-        [
-          "부패의 씨앗",
-          6
-        ]
-      ],
-      "failure_modes": {
-        "early_dp_or_rush": 1,
-        "frontline_collapse": 16,
-        "dps_or_block_leak": 1
-      }
-    },
     {
       "stage": "H14-4 (hard_14-04)",
       "total": 18,
       "fails": 18,
       "clear_recall": 0.0,
-      "avg_kill_ratio": 0.035,
+      "avg_kill_ratio": 0.041,
       "top_leaker": [
         [
           "살카즈 부패의 개척 선봉",
           14
         ],
         [
-          "살카즈 부패의 불굴 호위병",
+          "영혼의 소용돌이",
           2
         ]
       ],
@@ -615,24 +537,57 @@
       }
     },
     {
-      "stage": "H11-1 (hard_11-01)",
-      "total": 18,
-      "fails": 16,
-      "clear_recall": 0.111,
-      "avg_kill_ratio": 0.338,
+      "stage": "14-21 (tough_14-19)",
+      "total": 19,
+      "fails": 18,
+      "clear_recall": 0.053,
+      "avg_kill_ratio": 0.158,
       "top_leaker": [
         [
-          "살카즈 왕정군 정예 캐스터",
-          11
-        ],
-        [
-          "살카즈 부패의 흡수자",
-          3
+          "영혼의 소용돌이",
+          18
         ]
       ],
       "failure_modes": {
-        "frontline_collapse": 14,
-        "dps_or_block_leak": 2
+        "early_dp_or_rush": 18
+      }
+    },
+    {
+      "stage": "H8-2 (hard_08-02)",
+      "total": 19,
+      "fails": 17,
+      "clear_recall": 0.105,
+      "avg_kill_ratio": 0.063,
+      "top_leaker": [
+        [
+          "우르수스 맹글러 어미",
+          17
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 13,
+        "frontline_collapse": 4
+      }
+    },
+    {
+      "stage": "H11-3 (hard_11-03)",
+      "total": 18,
+      "fails": 16,
+      "clear_recall": 0.111,
+      "avg_kill_ratio": 0.534,
+      "top_leaker": [
+        [
+          "살카즈 부패의 흡수자",
+          13
+        ],
+        [
+          "극온 증기전차",
+          2
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 8,
+        "frontline_collapse": 8
       }
     },
     {
@@ -640,7 +595,7 @@
       "total": 21,
       "fails": 16,
       "clear_recall": 0.238,
-      "avg_kill_ratio": 0.327,
+      "avg_kill_ratio": 0.334,
       "top_leaker": [
         [
           "유격대 사냥개",
@@ -657,24 +612,23 @@
       }
     },
     {
-      "stage": "10-7 (tough_10-06)",
-      "total": 15,
+      "stage": "H11-1 (hard_11-01)",
+      "total": 18,
       "fails": 15,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.273,
+      "clear_recall": 0.167,
+      "avg_kill_ratio": 0.248,
       "top_leaker": [
         [
-          "생귀나르의 손길",
-          10
+          "살카즈 왕정군 정예 캐스터",
+          9
         ],
         [
-          "살카즈 후예 전사",
+          "살카즈 부패의 전사 리더",
           3
         ]
       ],
       "failure_modes": {
-        "frontline_collapse": 14,
-        "early_dp_or_rush": 1
+        "frontline_collapse": 15
       }
     },
     {
@@ -682,7 +636,7 @@
       "total": 23,
       "fails": 15,
       "clear_recall": 0.348,
-      "avg_kill_ratio": 0.252,
+      "avg_kill_ratio": 0.246,
       "top_leaker": [
         [
           "폭주한 숙주 투척병",
@@ -704,7 +658,7 @@
       "total": 14,
       "fails": 14,
       "clear_recall": 0.0,
-      "avg_kill_ratio": 0.824,
+      "avg_kill_ratio": 0.844,
       "top_leaker": [
         [
           "마법 거대 석상",
@@ -721,112 +675,47 @@
       }
     },
     {
-      "stage": "13-4 (tough_13-03)",
-      "total": 14,
-      "fails": 14,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.465,
-      "top_leaker": [
-        [
-          "살카즈 후예 전사",
-          7
-        ],
-        [
-          "생귀나르의 손길",
-          5
-        ]
-      ],
-      "failure_modes": {
-        "frontline_collapse": 13,
-        "early_dp_or_rush": 1
-      }
-    },
-    {
-      "stage": "TW-7 (act11d0_07)",
-      "total": 15,
-      "fails": 14,
-      "clear_recall": 0.067,
-      "avg_kill_ratio": 0.716,
-      "top_leaker": [
-        [
-          "윈터위습 사냥개",
-          6
-        ],
-        [
-          "머드락의 거대 석상",
-          5
-        ]
-      ],
-      "failure_modes": {
-        "frontline_collapse": 7,
-        "early_dp_or_rush": 5,
-        "dps_or_block_leak": 1,
-        "timeout": 1
-      }
-    },
-    {
       "stage": "11-3 (tough_11-03)",
       "total": 16,
       "fails": 14,
       "clear_recall": 0.125,
-      "avg_kill_ratio": 0.527,
+      "avg_kill_ratio": 0.578,
       "top_leaker": [
         [
           "살카즈 부패의 전사",
           5
         ],
         [
-          "살카즈 왕정군 정예 전사",
-          4
+          "증기전차",
+          5
         ]
       ],
       "failure_modes": {
-        "dps_or_block_leak": 7,
-        "frontline_collapse": 6,
+        "dps_or_block_leak": 6,
+        "frontline_collapse": 7,
         "early_dp_or_rush": 1
       }
     },
     {
-      "stage": "4-9 (main_04-09)",
+      "stage": "14-17 (tough_14-15)",
       "total": 17,
       "fails": 14,
       "clear_recall": 0.176,
-      "avg_kill_ratio": 0.697,
+      "avg_kill_ratio": 0.749,
       "top_leaker": [
         [
-          "흉폭한 사냥개 Pro",
-          4
+          "영혼의 소용돌이",
+          12
         ],
         [
-          "살카즈 대검사",
-          3
+          "희생하는 영혼의 성배",
+          2
         ]
       ],
       "failure_modes": {
-        "frontline_collapse": 6,
-        "early_dp_or_rush": 3,
-        "dps_or_block_leak": 5
-      }
-    },
-    {
-      "stage": "10-10 (tough_10-09)",
-      "total": 18,
-      "fails": 14,
-      "clear_recall": 0.222,
-      "avg_kill_ratio": 0.163,
-      "top_leaker": [
-        [
-          "생귀나르의 손길",
-          10
-        ],
-        [
-          "살카즈 후예 전사",
-          3
-        ]
-      ],
-      "failure_modes": {
-        "early_dp_or_rush": 12,
-        "frontline_collapse": 2
+        "early_dp_or_rush": 7,
+        "dps_or_block_leak": 1,
+        "frontline_collapse": 6
       }
     },
     {
@@ -834,7 +723,7 @@
       "total": 19,
       "fails": 14,
       "clear_recall": 0.263,
-      "avg_kill_ratio": 0.245,
+      "avg_kill_ratio": 0.249,
       "top_leaker": [
         [
           "흉폭한 사냥개 Pro",
@@ -848,27 +737,6 @@
       "failure_modes": {
         "frontline_collapse": 11,
         "early_dp_or_rush": 3
-      }
-    },
-    {
-      "stage": "10-14 (tough_10-12)",
-      "total": 13,
-      "fails": 13,
-      "clear_recall": 0.0,
-      "avg_kill_ratio": 0.305,
-      "top_leaker": [
-        [
-          "살카즈 후예 전사",
-          8
-        ],
-        [
-          "생귀나르의 축복",
-          4
-        ]
-      ],
-      "failure_modes": {
-        "early_dp_or_rush": 7,
-        "frontline_collapse": 6
       }
     },
     {
@@ -888,149 +756,271 @@
       }
     },
     {
-      "stage": "13-5 (tough_13-04)",
-      "total": 16,
+      "stage": "CA-5 (wk_fly_5)",
+      "total": 19,
       "fails": 13,
-      "clear_recall": 0.188,
-      "avg_kill_ratio": 0.448,
+      "clear_recall": 0.316,
+      "avg_kill_ratio": 0.595,
       "top_leaker": [
         [
-          "살카즈 후예 전사",
-          9
+          "요마",
+          8
         ],
         [
-          "살카즈 후예 기술자",
-          3
+          "공수부대병 리더",
+          4
         ]
       ],
       "failure_modes": {
-        "dps_or_block_leak": 6,
-        "frontline_collapse": 6,
-        "early_dp_or_rush": 1
+        "dps_or_block_leak": 8,
+        "early_dp_or_rush": 3,
+        "frontline_collapse": 2
       }
     },
     {
-      "stage": "10-4 (tough_10-03)",
-      "total": 17,
+      "stage": "7-5 (main_07-04)",
+      "total": 24,
       "fails": 13,
-      "clear_recall": 0.235,
-      "avg_kill_ratio": 0.484,
+      "clear_recall": 0.458,
+      "avg_kill_ratio": 0.471,
       "top_leaker": [
         [
-          "생귀나르의 손길",
-          11
+          "유격대 사냥개",
+          5
         ],
         [
-          "살카즈 후예 전사",
+          "유격대 전사",
+          4
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 3,
+        "early_dp_or_rush": 2,
+        "dps_or_block_leak": 8
+      }
+    },
+    {
+      "stage": "9-14 (main_09-12)",
+      "total": 12,
+      "fails": 12,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.131,
+      "top_leaker": [
+        [
+          "더블린 정찰견",
+          10
+        ],
+        [
+          "무덤지기 석상",
           1
         ]
       ],
       "failure_modes": {
-        "frontline_collapse": 13
+        "frontline_collapse": 1,
+        "early_dp_or_rush": 10,
+        "dps_or_block_leak": 1
+      }
+    },
+    {
+      "stage": "6-11 (main_06-10)",
+      "total": 14,
+      "fails": 12,
+      "clear_recall": 0.143,
+      "avg_kill_ratio": 0.291,
+      "top_leaker": [
+        [
+          "프로스트팽",
+          4
+        ],
+        [
+          "눈의 악마 소대",
+          4
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 4,
+        "dps_or_block_leak": 7,
+        "early_dp_or_rush": 1
+      }
+    },
+    {
+      "stage": "10-2 (tough_10-01)",
+      "total": 15,
+      "fails": 12,
+      "clear_recall": 0.2,
+      "avg_kill_ratio": 0.0,
+      "top_leaker": [
+        [
+          "더블린 정찰견",
+          12
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 12
+      }
+    },
+    {
+      "stage": "H9-4 (hard_09-04)",
+      "total": 17,
+      "fails": 12,
+      "clear_recall": 0.294,
+      "avg_kill_ratio": 0.267,
+      "top_leaker": [
+        [
+          "더블린 정찰견 Pro",
+          7
+        ],
+        [
+          "더블린 비행부대 리더",
+          5
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 2,
+        "dps_or_block_leak": 5,
+        "early_dp_or_rush": 5
+      }
+    },
+    {
+      "stage": "H9-2 (hard_09-02)",
+      "total": 11,
+      "fails": 11,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.088,
+      "top_leaker": [
+        [
+          "더블린 정찰견 Pro",
+          10
+        ],
+        [
+          "더블린 소각자 리더",
+          1
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 2,
+        "early_dp_or_rush": 9
+      }
+    },
+    {
+      "stage": "S5-5 (sub_05-3-1)",
+      "total": 11,
+      "fails": 11,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.085,
+      "top_leaker": [
+        [
+          "숙주 병사",
+          8
+        ],
+        [
+          "숙주 병사 리더",
+          3
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 7,
+        "frontline_collapse": 4
       }
     }
   ],
   "top_leaking_enemies_clean": [
     [
-      "생귀나르의 손길",
-      75
+      "흉폭한 사냥개 Pro",
+      47
+    ],
+    [
+      "유격대 사냥개",
+      47
+    ],
+    [
+      "유격대 전사",
+      46
     ],
     [
       "살카즈 후예 전사",
-      65
-    ],
-    [
-      "흉폭한 사냥개 Pro",
-      49
+      41
     ],
     [
       "병사",
-      39
+      38
     ],
     [
       "특수작전병",
       37
     ],
     [
-      "마법 거대 석상",
-      30
+      "영혼의 소용돌이",
+      37
     ],
     [
-      "프로스트팽",
-      30
-    ],
-    [
-      "자비의 손길",
+      "더블린 정찰견",
       29
     ],
     [
-      "원석충 β",
-      28
+      "프로스트팽",
+      26
     ],
     [
-      "살카즈 왕정군 전사",
-      27
-    ],
-    [
-      "유격대 사냥개",
+      "요마",
       25
     ],
     [
-      "숙주 병사",
-      24
+      "살카즈 왕정군 전사",
+      25
+    ],
+    [
+      "원석충 β",
+      23
+    ],
+    [
+      "더블린 정찰견 Pro",
+      23
+    ],
+    [
+      "눈의 악마 소대",
+      22
     ],
     [
       "살카즈 부패의 전사",
       22
     ],
     [
-      "폭도",
-      20
+      "라이타니엔 폭도",
+      21
     ],
     [
-      "테레시아",
-      20
-    ],
-    [
-      "원석충",
-      19
-    ],
-    [
-      "영혼의 소용돌이",
-      19
+      "마법 거대 석상",
+      21
     ],
     [
       "사냥개 Pro",
-      18
+      19
     ],
     [
-      "라이타니엔 폭도",
-      18
+      "숙주 병사",
+      19
     ],
     [
-      "눈의 악마 소대",
+      "폭도",
       18
     ]
   ],
   "top_downed_allies_clean": [
     [
       "블레이즈 S2",
-      59
+      32
     ],
     [
       "팽 S1",
-      43
-    ],
-    [
-      "야토",
-      26
-    ],
-    [
-      "머틀 S1",
       24
     ],
     [
-      "울피아누스 S2",
+      "나란투야 S1",
+      22
+    ],
+    [
+      "크루스 S1",
       22
     ],
     [
@@ -1039,223 +1029,227 @@
     ],
     [
       "느와르 코르네",
-      20
-    ],
-    [
-      "호시구마 S2",
-      20
-    ],
-    [
-      "비글 S1",
-      19
-    ],
-    [
-      "크루스 S1",
-      18
-    ],
-    [
-      "머드락 S2",
       17
     ],
     [
-      "나란투야 S1",
+      "야토",
+      17
+    ],
+    [
+      "머틀 S1",
+      17
+    ],
+    [
+      "에이야퍄들라 S2",
+      16
+    ],
+    [
+      "비글 S1",
       15
     ],
     [
-      "마운틴 S2",
+      "울피아누스 S2",
+      13
+    ],
+    [
+      "라플란드 S2",
+      13
+    ],
+    [
+      "링 S3",
       12
     ],
     [
-      "글래디아 S1",
+      "안셀 S1",
       11
     ],
     [
-      "텍사스 S1",
+      "히비스커스 S1",
       11
     ]
   ],
   "lowest_recall_loadouts_clean": [
     {
       "loadout": "char_2023_ling#S3(링)",
-      "appearances": 140,
-      "fails": 138,
-      "clear_recall": 0.014
-    },
-    {
-      "loadout": "char_1044_hsgma2#S2(호시구마 더 브리처)",
-      "appearances": 20,
-      "fails": 18,
-      "clear_recall": 0.1
+      "appearances": 161,
+      "fails": 158,
+      "clear_recall": 0.019
     },
     {
       "loadout": "char_003_kalts#S3(켈시)",
       "appearances": 17,
-      "fails": 15,
-      "clear_recall": 0.118
+      "fails": 14,
+      "clear_recall": 0.176
     },
     {
-      "loadout": "char_1013_chen2#S3(첸 더 홀룽데이)",
-      "appearances": 15,
-      "fails": 12,
-      "clear_recall": 0.2
-    },
-    {
-      "loadout": "char_1035_wisdel#S1(위셔델)",
-      "appearances": 19,
-      "fails": 15,
-      "clear_recall": 0.211
+      "loadout": "char_4133_logos#S3(로고스)",
+      "appearances": 21,
+      "fails": 14,
+      "clear_recall": 0.333
     },
     {
       "loadout": "char_4087_ines#S1(이네스)",
-      "appearances": 20,
-      "fails": 15,
-      "clear_recall": 0.25
-    },
-    {
-      "loadout": "char_4042_lumen#S1(루멘)",
-      "appearances": 24,
-      "fails": 17,
-      "clear_recall": 0.292
-    },
-    {
-      "loadout": "char_350_surtr#S3(수르트)",
-      "appearances": 33,
-      "fails": 23,
-      "clear_recall": 0.303
-    },
-    {
-      "loadout": "char_1012_skadi2#S2(스카디 더 커럽팅 하트)",
-      "appearances": 117,
-      "fails": 81,
-      "clear_recall": 0.308
-    },
-    {
-      "loadout": "char_1046_sbell2#S2(프라마닉스 더 프레리타)",
-      "appearances": 175,
-      "fails": 121,
-      "clear_recall": 0.309
-    },
-    {
-      "loadout": "char_474_glady#S1(글래디아)",
-      "appearances": 64,
-      "fails": 44,
-      "clear_recall": 0.312
-    },
-    {
-      "loadout": "char_4064_mlynar#S3(무에나)",
-      "appearances": 38,
-      "fails": 26,
-      "clear_recall": 0.316
-    },
-    {
-      "loadout": "char_4132_ascln#S1(아스카론)",
-      "appearances": 33,
-      "fails": 22,
-      "clear_recall": 0.333
-    },
-    {
-      "loadout": "char_358_lisa#S2(스즈란)",
-      "appearances": 24,
-      "fails": 16,
-      "clear_recall": 0.333
-    },
-    {
-      "loadout": "char_179_cgbird#S2(나이팅게일)",
-      "appearances": 192,
-      "fails": 126,
-      "clear_recall": 0.344
-    },
-    {
-      "loadout": "char_136_hsguma#S2(호시구마)",
-      "appearances": 92,
-      "fails": 60,
-      "clear_recall": 0.348
+      "appearances": 22,
+      "fails": 14,
+      "clear_recall": 0.364
     },
     {
       "loadout": "char_332_archet#S1(아르케토)",
-      "appearances": 17,
-      "fails": 11,
-      "clear_recall": 0.353
+      "appearances": 19,
+      "fails": 12,
+      "clear_recall": 0.368
     },
     {
-      "loadout": "char_245_cello#S1(비르투오사)",
+      "loadout": "char_358_lisa#S2(스즈란)",
       "appearances": 31,
-      "fails": 20,
-      "clear_recall": 0.355
+      "fails": 19,
+      "clear_recall": 0.387
     },
     {
-      "loadout": "char_171_bldsk#S1(와파린)",
+      "loadout": "char_4064_mlynar#S3(무에나)",
+      "appearances": 41,
+      "fails": 25,
+      "clear_recall": 0.39
+    },
+    {
+      "loadout": "char_350_surtr#S3(수르트)",
+      "appearances": 38,
+      "fails": 22,
+      "clear_recall": 0.421
+    },
+    {
+      "loadout": "char_4042_lumen#S1(루멘)",
+      "appearances": 26,
+      "fails": 15,
+      "clear_recall": 0.423
+    },
+    {
+      "loadout": "char_2012_typhon#S2(티폰)",
       "appearances": 46,
-      "fails": 29,
-      "clear_recall": 0.37
+      "fails": 26,
+      "clear_recall": 0.435
+    },
+    {
+      "loadout": "char_103_angel#S3(엑시아)",
+      "appearances": 282,
+      "fails": 155,
+      "clear_recall": 0.45
     },
     {
       "loadout": "char_172_svrash#S3(실버애쉬)",
-      "appearances": 75,
-      "fails": 47,
-      "clear_recall": 0.373
+      "appearances": 91,
+      "fails": 50,
+      "clear_recall": 0.451
+    },
+    {
+      "loadout": "char_1012_skadi2#S2(스카디 더 커럽팅 하트)",
+      "appearances": 124,
+      "fails": 68,
+      "clear_recall": 0.452
+    },
+    {
+      "loadout": "char_180_amgoat#S2(에이야퍄들라)",
+      "appearances": 361,
+      "fails": 196,
+      "clear_recall": 0.457
+    },
+    {
+      "loadout": "char_449_glider#S1(허니베리)",
+      "appearances": 48,
+      "fails": 26,
+      "clear_recall": 0.458
+    },
+    {
+      "loadout": "char_179_cgbird#S2(나이팅게일)",
+      "appearances": 217,
+      "fails": 117,
+      "clear_recall": 0.461
+    },
+    {
+      "loadout": "char_1044_hsgma2#S2(호시구마 더 브리처)",
+      "appearances": 26,
+      "fails": 14,
+      "clear_recall": 0.462
+    },
+    {
+      "loadout": "char_134_ifrit#S2(이프리트)",
+      "appearances": 219,
+      "fails": 117,
+      "clear_recall": 0.466
+    },
+    {
+      "loadout": "char_377_gdglow#S2(골든글로우)",
+      "appearances": 62,
+      "fails": 33,
+      "clear_recall": 0.468
+    },
+    {
+      "loadout": "char_298_susuro#S1(수수로)",
+      "appearances": 32,
+      "fails": 17,
+      "clear_recall": 0.469
     }
   ],
   "highest_recall_loadouts_clean": [
     {
-      "loadout": "char_452_bstalk#S2(빈스토크)",
-      "appearances": 16,
-      "fails": 2,
-      "clear_recall": 0.875
-    },
-    {
       "loadout": "char_277_sqrrel#S1(쇼)",
-      "appearances": 36,
-      "fails": 5,
-      "clear_recall": 0.861
+      "appearances": 38,
+      "fails": 3,
+      "clear_recall": 0.921
     },
     {
       "loadout": "char_1044_hsgma2#S1(호시구마 더 브리처)",
       "appearances": 21,
-      "fails": 3,
-      "clear_recall": 0.857
+      "fails": 2,
+      "clear_recall": 0.905
     },
     {
-      "loadout": "char_503_rang#S0(레인저)",
-      "appearances": 78,
-      "fails": 12,
-      "clear_recall": 0.846
-    },
-    {
-      "loadout": "char_235_jesica#S1(제시카)",
-      "appearances": 93,
-      "fails": 15,
-      "clear_recall": 0.839
+      "loadout": "char_452_bstalk#S2(빈스토크)",
+      "appearances": 17,
+      "fails": 2,
+      "clear_recall": 0.882
     },
     {
       "loadout": "char_009_12fce#S0(12F)",
-      "appearances": 69,
-      "fails": 12,
-      "clear_recall": 0.826
-    },
-    {
-      "loadout": "char_211_adnach#S1(아드나키엘)",
-      "appearances": 62,
+      "appearances": 73,
       "fails": 11,
-      "clear_recall": 0.823
+      "clear_recall": 0.849
     },
     {
-      "loadout": "char_192_falco#S1(플룸)",
-      "appearances": 78,
+      "loadout": "char_235_jesica#S1(제시카)",
+      "appearances": 97,
+      "fails": 15,
+      "clear_recall": 0.845
+    },
+    {
+      "loadout": "char_198_blackd#S1(쿠리어)",
+      "appearances": 62,
+      "fails": 10,
+      "clear_recall": 0.839
+    },
+    {
+      "loadout": "char_503_rang#S0(레인저)",
+      "appearances": 84,
       "fails": 14,
-      "clear_recall": 0.821
+      "clear_recall": 0.833
+    },
+    {
+      "loadout": "char_172_svrash#S1(실버애쉬)",
+      "appearances": 51,
+      "fails": 9,
+      "clear_recall": 0.824
+    },
+    {
+      "loadout": "char_121_lava#S1(라바)",
+      "appearances": 86,
+      "fails": 16,
+      "clear_recall": 0.814
     },
     {
       "loadout": "char_501_durin#S0(두린)",
-      "appearances": 33,
+      "appearances": 35,
       "fails": 7,
-      "clear_recall": 0.788
-    },
-    {
-      "loadout": "char_208_melan#S1(멜란사)",
-      "appearances": 89,
-      "fails": 19,
-      "clear_recall": 0.787
+      "clear_recall": 0.8
     }
   ],
   "top_unsupported_gimmick_impact": {
@@ -1265,28 +1259,24 @@
         337
       ],
       [
-        "tile_empty",
-        152
-      ],
-      [
         "tile_deepsea",
-        103
+        97
       ],
       [
         "tile_rcm_crate",
-        69
-      ],
-      [
-        "tile_wooden_wall",
-        69
+        68
       ],
       [
         "tile_deepwater",
-        57
+        52
+      ],
+      [
+        "tile_wooden_wall",
+        52
       ],
       [
         "tile_pollution_roadf",
-        29
+        26
       ],
       [
         "tile_cnvfuse",
@@ -1319,68 +1309,72 @@
       [
         "tile_woodrd",
         8
+      ],
+      [
+        "tile_yinyang_road",
+        5
       ]
     ],
     "devices": [
       [
         "trap_087_allady",
-        257
-      ],
-      [
-        "trap_043_dupilr",
-        221
-      ],
-      [
-        "trap_046_oxygen",
-        207
-      ],
-      [
-        "trap_042_tidectrl",
-        204
-      ],
-      [
-        "trap_162_lrctrl",
         202
       ],
       [
-        "trap_126_outset",
-        168
+        "trap_162_lrctrl",
+        201
+      ],
+      [
+        "trap_046_oxygen",
+        196
+      ],
+      [
+        "trap_042_tidectrl",
+        193
       ],
       [
         "trap_270_spawnp",
-        154
+        142
       ],
       [
         "trap_125_bonore",
-        152
+        111
       ],
       [
         "trap_271_fowstn",
-        121
+        111
       ],
       [
-        "trap_086_larva",
+        "trap_126_outset",
         108
-      ],
-      [
-        "trap_272_nomstn",
-        101
-      ],
-      [
-        "trap_111_wdfarm",
-        101
       ],
       [
         "trap_227_mpweak",
         98
       ],
       [
-        "trap_040_canoe",
+        "trap_230_mpcatab",
         96
       ],
       [
-        "trap_230_mpcatab",
-        96
+        "trap_040_canoe",
+        90
+      ],
+      [
+        "trap_020_roadblock",
+        90
+      ],
+      [
+        "trap_272_nomstn",
+        90
+      ],
+      [
+        "trap_086_larva",
+        89
+      ],
+      [
+        "trap_010_frosts",
+        79
       ]
     ],
     "enemies": [
@@ -1389,66 +1383,62 @@
         337
       ],
       [
-        "enemy_1367_dseed(블러드 앰버)",
-        183
-      ],
-      [
-        "enemy_1369_bmbcar1(대주술 위상 폭탄)",
-        168
-      ],
-      [
-        "enemy_1370_bmbcar2(대주술 위상 폭탄)",
-        168
-      ],
-      [
         "enemy_1313_wdfmr(노포트 평민)",
-        152
+        157
       ],
       [
         "enemy_1420_lrmm(활성 오리지늄 폭풍)",
-        136
+        138
+      ],
+      [
+        "enemy_1367_dseed(블러드 앰버)",
+        116
       ],
       [
         "enemy_1266_nhapos(나흐체러르 추종자)",
-        131
+        112
       ],
       [
-        "enemy_1080_sotidp(유격대 전령병)",
-        109
+        "enemy_1369_bmbcar1(대주술 위상 폭탄)",
+        108
+      ],
+      [
+        "enemy_1370_bmbcar2(대주술 위상 폭탄)",
+        108
       ],
       [
         "enemy_3001_upeopl(우르수스 평민)",
-        77
-      ],
-      [
-        "enemy_1508_faust(파우스트)",
-        41
+        73
       ],
       [
         "enemy_10211_murad(누출원)",
-        30
+        25
       ],
       [
         "enemy_1314_wdnjd(길 찾는 밀정)",
-        15
+        12
+      ],
+      [
+        "enemy_1508_faust(파우스트)",
+        8
       ],
       [
         "enemy_1504_cqbw(W)",
-        2
+        1
       ]
     ],
     "runes": [
       [
         "env_system_new",
-        805
+        769
       ],
       [
         "cbuff_max_cost",
-        190
+        189
       ],
       [
         "env_gbuff_new",
-        186
+        169
       ],
       [
         "env_gbuff_new_with_verify",

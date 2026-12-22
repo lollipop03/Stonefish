@@ -66,6 +66,7 @@ export interface HealthResponse {
   simplex_last_accuracy?: number;
   synergy_trained_samples: number;
   placement_trained_samples?: number;
+  portrait_index_count?: number;
 }
 
 export interface SwitchServerResponse {
@@ -129,6 +130,8 @@ export interface OperatorSkillItem {
   skill_type: string;
   sp_type: string;
   description: string;
+  sim_summary?: string;
+  sim_audit_issues?: { severity: string; code: string; message: string }[];
 }
 
 export interface OperatorItem {
@@ -156,6 +159,14 @@ export interface OperatorItem {
   basic_damage_type: string;
   skills: OperatorSkillItem[];
   talents: { name: string; description: string }[];
+  modules?: {
+    count: number;
+    module_count?: number;
+    equip_ids: string[];
+    names: string[];
+    module_names?: string[];
+    type_names: string[];
+  };
   avatar_url: string | null;
 }
 
@@ -175,8 +186,12 @@ export interface OperatorDetail extends OperatorItem {
     block_cnt: number;
   }[];
   modules: {
+    count: number;
     module_count: number;
+    equip_ids: string[];
+    names: string[];
     module_names: string[];
+    type_names: string[];
     bonus_hp: number;
     bonus_atk: number;
     bonus_def: number;
@@ -417,17 +432,87 @@ export interface StageTokenCard {
   description: string;
 }
 
+export interface StageDangerHotspot {
+  row: number;
+  col: number;
+  threat: number;
+  exposure: number;
+  combined: number;
+  dominant_enemies: string[];
+  reason_kr: string;
+}
+
+export interface StageRuneModifiersDto {
+  forbid_locations: [number, number][];
+  excluded_char_ids: string[];
+  excluded_professions: string[];
+  global_lifepoint: number | null;
+  cost_recovery_mul: number;
+  global_initial_cost_add: number;
+  global_max_cost: number | null;
+  global_placable_delta: number;
+  char_hp_mul: number;
+  char_atk_mul: number;
+  char_def_mul: number;
+  char_respawn_mul: number;
+  global_periodic_true_dps: number;
+  global_kill_dp_gain: number;
+  disable_natural_dp: boolean;
+  enemy_mul?: Record<string, Record<string, number>>;
+}
+
+export interface StagePredefinedUnitDto {
+  char_id: string;
+  name: string;
+  phase: number;
+  level: number;
+  skill_slot: number;
+  main_skill_lvl: number;
+  potential_rank: number;
+  favor_percent: number;
+  equip_id: string;
+  equip_level: number;
+  pre_deployed: boolean;
+  row: number;
+  col: number;
+  direction: number;
+  hidden: boolean;
+}
+
+export interface StageGimmickAuditDto {
+  is_clean: boolean;
+  unsupported_tiles: string[];
+  unsupported_runes: string[];
+  unsupported_enemies: string[];
+  unsupported_devices: string[];
+}
+
 export interface StageDetailResponse {
   stage_id: string;
   code: string;
   name: string;
   danger_level: string;
+  challenge_mode?: boolean;
+  is_predefined?: boolean;
   character_limit: number;
   max_life_point: number;
   initial_cost: number;
   rows: number;
   cols: number;
   roguelike_context?: RoguelikeStageContext | null;
+  predefined_units?: StagePredefinedUnitDto[];
+  predefined_squad?: {
+    char_id: string;
+    name: string;
+    skill_slot: number;
+    rarity: number;
+    phase: number;
+    level: number;
+  }[];
+  predefined_placements?: PlacementHint[];
+  danger_hotspots?: StageDangerHotspot[];
+  runes?: StageRuneModifiersDto;
+  gimmick_audit?: StageGimmickAuditDto;
   tile_grid: TileCell[][];
   routes_preview: { motion_mode: string; points: [number, number][] }[];
   devices: StageDevice[];
@@ -544,6 +629,8 @@ export interface PatternOnlyResponse {
   placements: PlacementHint[];
 }
 
+export type MineTimingValue = number | [number, number];
+
 export interface SimFrameEnemy {
   uid?: number;
   enemy_id?: string;
@@ -553,6 +640,7 @@ export interface SimFrameEnemy {
   is_fly: boolean;
   is_boss: boolean;
   is_stealth: boolean;
+  is_reviving?: boolean;
   name: string;
 }
 
@@ -571,6 +659,11 @@ export interface SimFrameAlly {
   is_token: boolean;
   label: string;
   direction: number;
+  role_tag?: string;
+  deploy_order?: number;
+  owner_rc?: [number, number] | null;
+  shield_stacks?: number;
+  barrier_ratio?: number;
   icon_id?: string;
 }
 
@@ -580,6 +673,7 @@ export interface SimFrameBlast {
   radius: number;
   is_arts: boolean;
   actor: string;
+  shape?: "circle" | "diamond" | "square";
 }
 
 export interface SimFrameProjectile {
@@ -604,6 +698,11 @@ export interface SimFrame {
   total_enemies: number;
   deploy_used: number;
   deploy_limit: number;
+  next_deploy_label?: string;
+  next_deploy_cost?: number;
+  retreat_count?: number;
+  cooldowns?: [string, number][];
+  danger_cells?: [number, number, number, number][];
   enemies: SimFrameEnemy[];
   allies: SimFrameAlly[];
   blasts?: SimFrameBlast[];
@@ -622,7 +721,11 @@ export interface BattleSimResult {
   leaked_count: number;
   ally_deaths: number;
   duration_sec: number;
+  peak_dp_wait_sec?: number;
   retreats: number;
+  deploy_order_labels?: string[];
+  unkilled_damage_progress?: number;
+  boss_damage_progress?: number;
   bottleneck_summary_kr: string;
   events: {
     time_sec: number;
@@ -638,8 +741,18 @@ export interface BattleOptimizeResponse {
   improved: boolean;
   initial_stars: number;
   final_stars: number;
+  initial_leaks?: number;
+  final_leaks?: number;
+  initial_duration_sec?: number;
+  final_duration_sec?: number;
+  speed_bonus?: number;
+  total_score?: number;
+  clear_variants_found?: number;
   evals_used: number;
   summary_kr: string;
+  retreat_policies?: Record<string, string>;
+  skill_timings?: Record<string, string>;
+  redeploy_targets?: Record<string, PlacementHint>;
   placements: PlacementHint[];
   sim: BattleSimResult;
 }
@@ -695,6 +808,14 @@ export interface RedeploySpec {
   new_direction: number;
 }
 
+export type EvolutionMode = "placement" | "squad" | "spec";
+
+export interface UnitSpecOverride {
+  phase: number;
+  level: number;
+  favor_percent: number;
+}
+
 export interface DiscoveredClearVariant {
   rank: number;
   discovered_gen: number;
@@ -702,12 +823,15 @@ export interface DiscoveredClearVariant {
   skill_timings: Record<string, string>;
   retreat_policies: Record<string, string>;
   redeploy_specs?: Record<string, RedeploySpec>;
-  mine_timings?: Record<string, number>;
+  mine_timings?: Record<string, MineTimingValue>;
+  unit_specs?: Record<string, UnitSpecOverride>;
+  spec_footprint?: number;
   placements: PlacementHint[];
   sim: BattleSimResult;
 }
 
 export interface BattleEvolutionResponse {
+  evolution_mode?: EvolutionMode;
   generations_run: number;
   total_evals: number;
   cache_hits: number;
@@ -721,7 +845,9 @@ export interface BattleEvolutionResponse {
   skill_timings: Record<string, string>;
   retreat_policies: Record<string, string>;
   redeploy_specs?: Record<string, RedeploySpec>;
-  mine_timings?: Record<string, number>;
+  mine_timings?: Record<string, MineTimingValue>;
+  unit_specs?: Record<string, UnitSpecOverride>;
+  spec_footprint?: number;
   sim_dt?: number;
   discovered_clears?: DiscoveredClearVariant[];
   history: EvolutionGenerationStat[];
@@ -870,6 +996,12 @@ export interface RosterEntry {
   owned: boolean;
   phase: number;
   level: number;
+  favor_percent?: number;
+  skill_level?: number | null;
+  potential_rank?: number;
+  equip_id?: string;
+  equip_level?: number;
+  skill_slot_override?: number | null;
 }
 
 export interface RosterResponse {
@@ -1102,12 +1234,13 @@ export const api = {
     ),
   stageDetail: (
     stageId: string,
-    isOpts?: { grade?: number; relicIds?: string[]; ingots?: number }
+    isOpts?: { grade?: number; relicIds?: string[]; ingots?: number; challengeMode?: boolean }
   ) => {
     const params = new URLSearchParams();
     if (isOpts?.grade) params.set("grade", String(isOpts.grade));
     if (isOpts?.relicIds?.length) params.set("relics", isOpts.relicIds.join(","));
     if (isOpts?.ingots) params.set("ingots", String(isOpts.ingots));
+    if (isOpts?.challengeMode) params.set("challenge_mode", "1");
     const qs = params.toString();
     return requestJson<StageDetailResponse>(
       `/api/stages/${encodeURIComponent(stageId)}${qs ? `?${qs}` : ""}`
@@ -1207,6 +1340,7 @@ export const api = {
       role_tag?: string;
       uses_deploy_limit?: boolean;
       owner_rc?: [number, number] | null;
+      pre_deployed?: boolean;
       base_range_cells?: [number, number][];
       skill_range_cells?: [number, number][];
     }[],
@@ -1217,8 +1351,11 @@ export const api = {
       skill_timings?: Record<string, string>;
       retreat_policies?: Record<string, string>;
       redeploy_specs?: Record<string, RedeploySpec>;
-      mine_timings?: Record<string, number>;
+      mine_timings?: Record<string, MineTimingValue>;
+      unit_specs?: Record<string, UnitSpecOverride>;
       dt?: number;
+      snapshot_interval?: number;
+      use_native?: boolean | null;
     }
   ) =>
     requestJson<BattleSimResult>("/api/sim/run", {
@@ -1232,7 +1369,10 @@ export const api = {
         retreat_policies: tacticOpts?.retreat_policies || undefined,
         redeploy_specs: tacticOpts?.redeploy_specs || undefined,
         mine_timings: tacticOpts?.mine_timings || undefined,
+        unit_specs: tacticOpts?.unit_specs || undefined,
         dt: tacticOpts?.dt,
+        snapshot_interval: tacticOpts?.snapshot_interval,
+        use_native: tacticOpts?.use_native,
         roguelike_grade: isOpts?.grade || 0,
         roguelike_relic_ids: isOpts?.relicIds || [],
         roguelike_ingots: isOpts?.ingots || 0,
@@ -1253,11 +1393,18 @@ export const api = {
       role_tag?: string;
       uses_deploy_limit?: boolean;
       owner_rc?: [number, number] | null;
+      pre_deployed?: boolean;
       base_range_cells?: [number, number][];
       skill_range_cells?: [number, number][];
     }[],
     maxEvals = 24,
-    isOpts?: { grade?: number; relicIds?: string[]; ingots?: number }
+    isOpts?: { grade?: number; relicIds?: string[]; ingots?: number },
+    optOpts?: {
+      skill_timings?: Record<string, string>;
+      retreat_policies?: Record<string, string>;
+      locked_rcs?: [number, number][];
+      use_placement_transformer?: boolean;
+    }
   ) =>
     requestJson<BattleOptimizeResponse>("/api/sim/optimize", {
       method: "POST",
@@ -1265,6 +1412,10 @@ export const api = {
         stage_id: stageId,
         placements,
         max_evals: maxEvals,
+        skill_timings: optOpts?.skill_timings || undefined,
+        retreat_policies: optOpts?.retreat_policies || undefined,
+        locked_rcs: optOpts?.locked_rcs || undefined,
+        use_placement_transformer: optOpts?.use_placement_transformer,
         roguelike_grade: isOpts?.grade || 0,
         roguelike_relic_ids: isOpts?.relicIds || [],
         roguelike_ingots: isOpts?.ingots || 0,
@@ -1274,6 +1425,21 @@ export const api = {
     stageId: string,
     squad: { char_id: string; skill_slot?: number }[],
     opts?: {
+      placements?: {
+        char_id: string;
+        skill_slot?: number;
+        row: number;
+        col: number;
+        direction: number;
+        is_token?: boolean;
+        token_name?: string;
+        pre_deployed?: boolean;
+      }[];
+      lockedRcs?: [number, number][];
+      evolutionMode?: EvolutionMode;
+      candidatePoolSize?: number;
+      requiredCharIds?: string[];
+      specOptimizeDirection?: "minimize" | "free";
       populationSize?: number;
       eliteCount?: number;
       offspringPerElite?: number;
@@ -1294,6 +1460,12 @@ export const api = {
       body: JSON.stringify({
         stage_id: stageId,
         squad,
+        placements: opts?.placements || undefined,
+        locked_rcs: opts?.lockedRcs || undefined,
+        evolution_mode: opts?.evolutionMode ?? "placement",
+        candidate_pool_size: opts?.candidatePoolSize ?? 48,
+        required_char_ids: opts?.requiredCharIds || undefined,
+        spec_optimize_direction: opts?.specOptimizeDirection ?? "minimize",
         population_size: opts?.populationSize ?? 100,
         elite_count: opts?.eliteCount ?? 10,
         offspring_per_elite: opts?.offspringPerElite ?? 9,
@@ -1491,6 +1663,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ images }),
     }),
+  scanRosterMediaFile: (file: File) =>
+    requestJson<RosterScanResponse>(
+      `/api/roster/scan-media?filename=${encodeURIComponent(file.name)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Filename": encodeURIComponent(file.name),
+        },
+        body: file,
+      }
+    ),
   applyScannedRoster: (
     items: { char_id: string; phase: number; level: number; confidence?: number }[],
     replaceOwned = false,
@@ -1512,6 +1696,15 @@ export const api = {
       "/api/avatars/sync",
       { method: "POST", body: JSON.stringify({}) }
     ),
+  syncPortraits: () =>
+    requestJson<{
+      ok: boolean;
+      total_available: number;
+      indexed_count: number;
+      newly_downloaded: number;
+      reused_count: number;
+      failed_count: number;
+    }>("/api/portraits/sync", { method: "POST", body: JSON.stringify({}) }),
 
   // Roguelike (IS2~6)
   roguelikeTopics: () =>

@@ -202,9 +202,10 @@ class AutoSpawnTokenSpec:
     """Rules for non-player-deployable tokens spawned automatically at runtime by skills/attacks/kills."""
 
     token: TokenSummary
-    trigger: str  # "RETURN_MARKER" | "ON_SKILL_CAST" | "ON_SKILL_ATTACK" | "ON_KILL_IN_RANGE"
+    trigger: str  # "RETURN_MARKER" | "ON_SKILL_CAST" | "ON_SKILL_ATTACK" | "ON_KILL_IN_RANGE" | "ON_DEPLOY"
     spawn_count: int = 1
     max_active: int = 1
+    spawn_on_deploy_count: int = 0
     in_owner_range: bool = True
     adjacent_only: bool = False
     prefer_adjacent: bool = False
@@ -234,6 +235,10 @@ def resolve_auto_spawn_token_spec(lo: OperatorLoadout) -> AutoSpawnTokenSpec | N
     """Return dynamic runtime auto-spawn rules if `lo`'s token is NOT manually placed by the player."""
     op = lo.operator
     tok = op.token_for_skill(lo.skill_slot)
+    if tok is None and op.tokens:
+        tal_txt_auto = " ".join(t.description or "" for t in op.talents)
+        if "배치 즉시" in tal_txt_auto and "소환" in tal_txt_auto:
+            tok = op.tokens[0]
     if tok is None:
         return None
 
@@ -298,13 +303,14 @@ def resolve_auto_spawn_token_spec(lo: OperatorLoadout) -> AutoSpawnTokenSpec | N
             role_tag="소환수",
         )
 
-    # 4) Wis'adel S3 (레버넌트의 그림자): spawns 2 on S3 cast (max 3), persists after skill, prefers adjacent!
+    # 4) Wis'adel (레버넌트의 그림자): T2 spawns 1 on deploy (all skills); S3 also spawns 2 on cast (max 3), prefers adjacent!
     if op.char_id == "char_1035_wisdel" or tok.token_id == "token_10035_wisdel_wward":
         return AutoSpawnTokenSpec(
             token=tok,
-            trigger="ON_SKILL_CAST",
+            trigger="ON_SKILL_CAST" if lo.skill_slot == 3 else "ON_DEPLOY",
             spawn_count=2 if lo.skill_slot == 3 else 1,
             max_active=3,
+            spawn_on_deploy_count=1,
             in_owner_range=True,
             prefer_adjacent=True,
             persist_after_skill=True,
@@ -370,6 +376,10 @@ def resolve_token_deploy_spec(lo: OperatorLoadout) -> TokenDeploySpec | None:
     """Return deployment rules & exact range grid for `lo`'s player-deployable token, or None if auto-spawned/not placeable."""
     op = lo.operator
     tok = op.token_for_skill(lo.skill_slot)
+    if tok is None and op.tokens:
+        tal_txt_auto = " ".join(t.description or "" for t in op.talents)
+        if "배치 즉시" in tal_txt_auto and "소환" in tal_txt_auto:
+            tok = op.tokens[0]
     if tok is None:
         return None
 

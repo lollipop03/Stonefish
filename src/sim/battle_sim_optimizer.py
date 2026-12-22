@@ -242,7 +242,8 @@ def optimize_placements_with_simulator(
             respect_input_order=True,
             retreat_policies=rp_use,
             skill_timings=st_use,
-            redeploy_targets=rd_use,
+            # Empty -> None so simulate_stage_battle keeps using the Rust kernel.
+            redeploy_targets=rd_use or None,
             dt=0.20,
             snapshot_interval=999.0,
             _schedule=schedule,
@@ -1456,7 +1457,7 @@ def optimize_placements_with_simulator(
         respect_input_order=True,
         retreat_policies=final_ret_pols,
         skill_timings=final_sk_timings,
-        redeploy_targets=final_redep_targets,
+        redeploy_targets=final_redep_targets or None,
         dt=0.20,
         snapshot_interval=0.60,
         _schedule=schedule,

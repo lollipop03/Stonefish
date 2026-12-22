@@ -58,6 +58,11 @@ _RETREAT_POLICY_TO_ENGINE: dict[str, str] = {
 }
 
 
+EVOLUTION_MODE_OPTIONS: tuple[str, ...] = ("placement", "squad", "spec")
+SPEC_LEVEL_PRESETS: tuple[int, ...] = (1, 20, 30, 40, 50, 60, 70, 80, 90)
+SPEC_FAVOR_PRESETS: tuple[int, ...] = (0, 25, 50, 75, 100)
+
+
 @dataclass(frozen=True)
 class UnitGene:
     """Mutable tactical gene for one operator, token/summon, or timed stage mine."""
@@ -73,6 +78,11 @@ class UnitGene:
     redeploy_col: int = -1
     redeploy_dir: int = 0
     redeploy_at_sec: float = 0.0
+    # Extended genes for "squad" (operator swap) and "spec" (level/trust tuning) modes
+    loadout_idx: int = -1
+    phase: int = -1
+    level: int = -1
+    favor_percent: int = -1
 
 
 @dataclass(frozen=True)
@@ -98,6 +108,10 @@ class PlacementGenome:
                     g.redeploy_col,
                     g.redeploy_dir,
                     g.redeploy_at_sec,
+                    g.loadout_idx,
+                    g.phase,
+                    g.level,
+                    g.favor_percent,
                 )
                 for g in self.genes
             ),
@@ -173,6 +187,8 @@ class DiscoveredClearVariant:
     skill_timings: dict[tuple[int, int], str] = field(default_factory=dict)
     redeploy_specs: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
     mine_timings: dict[tuple[int, int], tuple[float, int]] = field(default_factory=dict)
+    unit_specs: dict[str, dict[str, int]] = field(default_factory=dict)
+    spec_footprint: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -185,6 +201,9 @@ class EvolutionaryPlacementResult:
     skill_timings: dict[tuple[int, int], str] = field(default_factory=dict)
     redeploy_specs: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
     mine_timings: dict[tuple[int, int], tuple[float, int]] = field(default_factory=dict)
+    unit_specs: dict[str, dict[str, int]] = field(default_factory=dict)
+    spec_footprint: float = 0.0
+    evolution_mode: str = "placement"
     sim_dt: float = 0.20
     discovered_clears: list[DiscoveredClearVariant] = field(default_factory=list)
     generations_run: int = 0
@@ -378,6 +397,7 @@ def _build_templates(
     seed_placements: Sequence[TilePlacementHint] | None = None,
     locked_rcs: set[tuple[int, int]] | None = None,
     enemy_route_tiles: set[tuple[int, int]] | None = None,
+    include_static_tokens: bool = True,
 ) -> list[_UnitTemplate]:
     """Construct immutable operator + summon templates with legal tile pools."""
     grid = stage.tile_grid
@@ -464,7 +484,8 @@ def _build_templates(
         )
 
         # Attach summon/token slots if this loadout spawns active combat summons/devices
-        ts = resolve_token_deploy_spec(lo)
+        # (In 'squad' mode, tokens are bound dynamically to each slot's active candidate loadout!)
+        ts = resolve_token_deploy_spec(lo) if include_static_tokens else None
         if ts is not None and ts.max_active_count >= 1:
             tok_pos = str(getattr(ts.token, "position", "MELEE") or "MELEE").upper()
             if tok_pos == "RANGED":
@@ -572,6 +593,76 @@ def _token_allowed_tiles(
     return constrained if constrained else tpl.legal_tiles
 
 
+def _random_spec_for_loadout(
+    lo: OperatorLoadout,
+    rng: random.Random,
+    *,
+    anchor_high: bool = False,
+) -> tuple[int, int, int]:
+    """Sample a legal `(phase, level, favor_percent)` for `lo` in `'spec'` evolution mode."""
+    valid_phs = _valid_phases_for_loadout(lo)
+    if anchor_high:
+        ph = valid_phs[-1]
+        max_lv = _phase_max_level(lo, ph)
+        lv = max_lv if rng.random() < 0.5 else max(1, int(round(max_lv * rng.uniform(0.65, 1.0))))
+        fav = 100 if rng.random() < 0.5 else rng.choice((50, 75, 100))
+        return ph, lv, fav
+    ph = rng.choice(valid_phs)
+    max_lv = _phase_max_level(lo, ph)
+    cands_lv = [lv for lv in SPEC_LEVEL_PRESETS if lv <= max_lv]
+    if max_lv not in cands_lv:
+        cands_lv.append(max_lv)
+    lv = rng.choice(cands_lv) if rng.random() < 0.7 else rng.randint(1, max_lv)
+    fav = rng.choice(SPEC_FAVOR_PRESETS) if rng.random() < 0.75 else rng.randint(0, 100)
+    return ph, lv, fav
+
+
+def _mutate_spec_for_loadout(
+    lo: OperatorLoadout,
+    cur_phase: int,
+    cur_level: int,
+    cur_favor: int,
+    rng: random.Random,
+    *,
+    local_only: bool,
+    bias_minimize: bool = True,
+) -> tuple[int, int, int]:
+    valid_phs = _valid_phases_for_loadout(lo)
+    ph = cur_phase if cur_phase in valid_phs else valid_phs[-1]
+    max_lv = _phase_max_level(lo, ph)
+    lv = max(1, min(max_lv, cur_level if cur_level >= 1 else max_lv))
+    fav = max(0, min(100, cur_favor if cur_favor >= 0 else 100))
+
+    r = rng.random()
+    if len(valid_phs) > 1 and r < (0.18 if local_only else 0.30):
+        idx = valid_phs.index(ph)
+        if bias_minimize and idx > 0 and rng.random() < 0.65:
+            ph = valid_phs[idx - 1]
+        else:
+            ph = rng.choice([p for p in valid_phs if p != ph])
+        max_lv = _phase_max_level(lo, ph)
+        lv = max(1, min(max_lv, lv))
+    elif r < (0.70 if local_only else 0.78):
+        if local_only:
+            step = rng.choice((-20, -10, -5, -5, 5, 10) if bias_minimize else (-10, -5, 5, 10))
+            lv = max(1, min(max_lv, lv + step))
+        else:
+            if bias_minimize and rng.random() < 0.55:
+                lv = max(1, min(max_lv, int(round(lv * rng.uniform(0.35, 0.90)))))
+            else:
+                cands_lv = [x for x in SPEC_LEVEL_PRESETS if x <= max_lv]
+                if max_lv not in cands_lv:
+                    cands_lv.append(max_lv)
+                lv = rng.choice(cands_lv)
+    else:
+        if local_only:
+            fstep = rng.choice((-25, -15, -10, 10, 20) if bias_minimize else (-20, -10, 10, 20))
+            fav = max(0, min(100, fav + fstep))
+        else:
+            fav = rng.choice((0, 0, 25, 50, 75, 100) if bias_minimize else SPEC_FAVOR_PRESETS)
+    return ph, lv, fav
+
+
 def _random_genome(
     templates: Sequence[_UnitTemplate],
     rng: random.Random,
@@ -579,29 +670,74 @@ def _random_genome(
     rows: int,
     cols: int,
     prefer_safe_prob: float = 0.85,
+    evolution_mode: str = "placement",
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
+    required_char_ids: frozenset[str] = frozenset(),
+    anchor_high_spec: bool = False,
 ) -> PlacementGenome:
     """Create one completely random legal placement genome."""
     occupied: set[tuple[int, int]] = set()
+    used_cids: set[str] = set()
     genes: list[UnitGene | None] = [None] * len(templates)
 
-    # First reserve locked placements
+    slot_lo_idx: dict[int, int] = {}
+    if evolution_mode == "squad" and candidate_pool:
+        cid_to_indices: dict[str, list[int]] = {}
+        for idx_c, (c_lo, _, _) in enumerate(candidate_pool):
+            cid_to_indices.setdefault(c_lo.operator.char_id, []).append(idx_c)
+        for tpl in templates:
+            if tpl.is_token or tpl.is_stage_card:
+                continue
+            cid = tpl.loadout.operator.char_id
+            if tpl.locked_rc is not None or cid in required_char_ids:
+                orig_idx = next(
+                    (i for i, (clo, _, _) in enumerate(candidate_pool) if clo.loadout_id == tpl.loadout.loadout_id),
+                    cid_to_indices.get(cid, [0])[0],
+                )
+                slot_lo_idx[tpl.slot_idx] = orig_idx
+                used_cids.add(candidate_pool[orig_idx][0].operator.char_id)
+        for tpl in templates:
+            if tpl.is_token or tpl.is_stage_card or tpl.slot_idx in slot_lo_idx:
+                continue
+            avail = [i for i, (clo, l_t, _) in enumerate(candidate_pool) if l_t and clo.operator.char_id not in used_cids]
+            if avail:
+                pick_i = rng.choice(avail)
+                slot_lo_idx[tpl.slot_idx] = pick_i
+                used_cids.add(candidate_pool[pick_i][0].operator.char_id)
+            else:
+                orig_idx = next(
+                    (i for i, (clo, _, _) in enumerate(candidate_pool) if clo.loadout_id == tpl.loadout.loadout_id),
+                    0,
+                )
+                slot_lo_idx[tpl.slot_idx] = orig_idx
+                used_cids.add(candidate_pool[orig_idx][0].operator.char_id)
+
     for tpl in templates:
         if tpl.locked_rc is not None:
             occupied.add(tpl.locked_rc)
+            l_idx = slot_lo_idx.get(tpl.slot_idx, -1)
+            eff_lo = candidate_pool[l_idx][0] if (candidate_pool and l_idx >= 0) else tpl.loadout
+            ph, lv, fav = (
+                _random_spec_for_loadout(eff_lo, rng, anchor_high=anchor_high_spec)
+                if (evolution_mode == "spec" and not tpl.is_token and not tpl.is_stage_card)
+                else (-1, -1, -1)
+            )
             genes[tpl.slot_idx] = UnitGene(
                 slot_idx=tpl.slot_idx,
                 row=tpl.locked_rc[0],
                 col=tpl.locked_rc[1],
                 direction=tpl.locked_dir if tpl.locked_dir is not None else 0,
+                loadout_idx=l_idx,
+                phase=ph,
+                level=lv,
+                favor_percent=fav,
             )
 
-    # Place unlocked main operators first, then tokens (so owner range is known)
     for pass_token in (False, True):
         for tpl in templates:
             if tpl.is_token != pass_token or genes[tpl.slot_idx] is not None:
                 continue
             if tpl.is_stage_card:
-                # Optional gimmick slot: ~30% start unused (-1, -1) so evolution tunes optimal mine count (0..6)
                 if rng.random() < 0.30:
                     genes[tpl.slot_idx] = UnitGene(slot_idx=tpl.slot_idx, row=-1, col=-1, direction=0)
                     continue
@@ -623,17 +759,24 @@ def _random_genome(
                     mine_delay_sec=m_delay,
                 )
                 continue
+
+            l_idx = slot_lo_idx.get(tpl.slot_idx, -1)
+            if not tpl.is_token and candidate_pool and l_idx >= 0:
+                eff_lo, cur_legal, cur_safe = candidate_pool[l_idx]
+            else:
+                eff_lo, cur_legal, cur_safe = tpl.loadout, tpl.legal_tiles, tpl.safe_tiles
+
             owner_g = genes[tpl.owner_slot_idx] if (tpl.is_token and tpl.owner_slot_idx is not None) else None
-            allowed = _token_allowed_tiles(tpl, owner_g, rows, cols)
-            safe_allowed = tuple(rc for rc in allowed if rc in tpl.safe_tiles)
+            allowed = _token_allowed_tiles(tpl, owner_g, rows, cols) if tpl.is_token else cur_legal
+            safe_allowed = tuple(rc for rc in allowed if rc in cur_safe)
             pool = safe_allowed if (safe_allowed and rng.random() < prefer_safe_prob) else allowed
             free = [rc for rc in pool if rc not in occupied]
             if not free:
                 free = [rc for rc in allowed if rc not in occupied]
             if not free:
-                free = [rc for rc in tpl.legal_tiles if rc not in occupied]
+                free = [rc for rc in cur_legal if rc not in occupied]
             if not free:
-                free = list(tpl.legal_tiles)
+                free = list(cur_legal)
             rc = rng.choice(free)
             occupied.add(rc)
             direction = rng.randrange(4)
@@ -643,6 +786,11 @@ def _random_genome(
             ret_pol = "KEEP"
             if tpl.allow_retreat_mutation and rng.random() < 0.25:
                 ret_pol = rng.choice(RETREAT_POLICY_OPTIONS)
+            ph, lv, fav = (
+                _random_spec_for_loadout(eff_lo, rng, anchor_high=anchor_high_spec)
+                if (evolution_mode == "spec" and not tpl.is_token)
+                else (-1, -1, -1)
+            )
             genes[tpl.slot_idx] = UnitGene(
                 slot_idx=tpl.slot_idx,
                 row=rc[0],
@@ -650,6 +798,10 @@ def _random_genome(
                 direction=direction,
                 skill_timing=sk_timing,
                 retreat_policy=ret_pol,
+                loadout_idx=l_idx,
+                phase=ph,
+                level=lv,
+                favor_percent=fav,
             )
 
     main_indices = [tpl.slot_idx for tpl in templates if not tpl.is_token]
@@ -669,28 +821,32 @@ def _mutate_genome(
     cols: int,
     mode: str,
     mate: PlacementGenome | None = None,
+    evolution_mode: str = "placement",
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
+    required_char_ids: frozenset[str] = frozenset(),
+    bias_minimize_spec: bool = False,
 ) -> PlacementGenome:
-    """Spawn one mutated offspring from an elite parent (with optional crossover).
-
-    Modes distribute the 9 offspring per elite across exploitation & exploration:
-      - 'local': small neighbor tile shift (dist <= 2) or direction flip or deploy-order swap
-      - 'medium': full tile relocation of 1 operator/token + direction/timing tweak
-      - 'multi': coordinated simultaneous mutation of 2+ units to escape local optima
-      - 'crossover': combine genes from two elites + light mutation
-    """
+    """Spawn one mutated offspring from an elite parent (with optional crossover)."""
     genes = list(parent.genes)
     order = list(parent.deploy_order)
-    mutable_slots = [tpl.slot_idx for tpl in templates if tpl.locked_rc is None]
-    main_mutable = [tpl.slot_idx for tpl in templates if (not tpl.is_token) and tpl.locked_rc is None]
+    mutable_slots = [
+        tpl.slot_idx
+        for tpl in templates
+        if tpl.locked_rc is None or (evolution_mode == "spec" and not tpl.is_token and not tpl.is_stage_card)
+    ]
+    main_mutable = [
+        tpl.slot_idx
+        for tpl in templates
+        if (not tpl.is_token) and (tpl.locked_rc is None or evolution_mode == "spec")
+    ]
 
     if mode == "crossover" and mate is not None and len(templates) >= 2:
-        # Uniform crossover per operator (keeping owner + its tokens coupled)
         take_mate_main: set[int] = set()
         for tpl in templates:
             if not tpl.is_token and rng.random() < 0.5:
                 take_mate_main.add(tpl.slot_idx)
         for tpl in templates:
-            if tpl.locked_rc is not None:
+            if tpl.locked_rc is not None and evolution_mode != "spec":
                 continue
             if tpl.is_stage_card:
                 if rng.random() < 0.5:
@@ -702,45 +858,78 @@ def _mutate_genome(
         if rng.random() < 0.5:
             order = list(mate.deploy_order)
 
+    def _slot_lo_and_tiles(slot_idx: int) -> tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+        tpl = templates[slot_idx]
+        g = genes[slot_idx]
+        if not tpl.is_token and candidate_pool and 0 <= g.loadout_idx < len(candidate_pool):
+            return candidate_pool[g.loadout_idx]
+        return tpl.loadout, tpl.legal_tiles, tpl.safe_tiles
+
     def _occupied_except(skip_idx: int) -> set[tuple[int, int]]:
         return {(g.row, g.col) for i, g in enumerate(genes) if i != skip_idx and g.row >= 0 and g.col >= 0}
 
-    def _pick_neighbor_tile(tpl: _UnitTemplate, cur_rc: tuple[int, int], max_dist: int, occ: set[tuple[int, int]]) -> tuple[int, int]:
+    def _pick_neighbor_tile(
+        legal: Sequence[tuple[int, int]],
+        safe: Sequence[tuple[int, int]],
+        cur_rc: tuple[int, int],
+        max_dist: int,
+        occ: set[tuple[int, int]],
+    ) -> tuple[int, int]:
         cands = [
             rc
-            for rc in tpl.legal_tiles
+            for rc in legal
             if rc != cur_rc and rc not in occ and (abs(rc[0] - cur_rc[0]) + abs(rc[1] - cur_rc[1])) <= max_dist
         ]
         if not cands:
-            cands = [rc for rc in tpl.safe_tiles if rc not in occ and rc != cur_rc]
+            cands = [rc for rc in safe if rc not in occ and rc != cur_rc]
         if not cands:
-            cands = [rc for rc in tpl.legal_tiles if rc not in occ]
+            cands = [rc for rc in legal if rc not in occ]
         return rng.choice(cands) if cands else cur_rc
 
-    def _pick_any_tile(tpl: _UnitTemplate, cur_rc: tuple[int, int], occ: set[tuple[int, int]]) -> tuple[int, int]:
-        pool = tpl.safe_tiles if (tpl.safe_tiles and rng.random() < 0.85) else tpl.legal_tiles
+    def _pick_any_tile(
+        legal: Sequence[tuple[int, int]],
+        safe: Sequence[tuple[int, int]],
+        cur_rc: tuple[int, int],
+        occ: set[tuple[int, int]],
+    ) -> tuple[int, int]:
+        pool = safe if (safe and rng.random() < 0.85) else legal
         cands = [rc for rc in pool if rc not in occ and rc != cur_rc]
         if not cands:
-            cands = [rc for rc in tpl.legal_tiles if rc not in occ]
+            cands = [rc for rc in legal if rc not in occ]
         return rng.choice(cands) if cands else cur_rc
 
     def _mutate_one(slot_idx: int, *, local_only: bool) -> None:
         tpl = templates[slot_idx]
-        if tpl.locked_rc is not None:
-            return
         g = genes[slot_idx]
+        if tpl.locked_rc is not None:
+            if evolution_mode == "spec" and not tpl.is_token and not tpl.is_stage_card:
+                eff_lo, _, _ = _slot_lo_and_tiles(slot_idx)
+                n_ph, n_lv, n_fav = _mutate_spec_for_loadout(
+                    eff_lo, g.phase, g.level, g.favor_percent, rng,
+                    local_only=local_only, bias_minimize=bias_minimize_spec,
+                )
+                genes[slot_idx] = UnitGene(
+                    slot_idx=slot_idx, row=g.row, col=g.col, direction=g.direction,
+                    skill_timing=g.skill_timing, retreat_policy=g.retreat_policy,
+                    redeploy_row=g.redeploy_row, redeploy_col=g.redeploy_col,
+                    redeploy_dir=g.redeploy_dir, redeploy_at_sec=g.redeploy_at_sec,
+                    loadout_idx=g.loadout_idx, phase=n_ph, level=n_lv, favor_percent=n_fav,
+                )
+            return
+
         occ = _occupied_except(slot_idx)
         roll = rng.random()
         new_rc = (g.row, g.col)
         new_dir = g.direction
         new_timing = g.skill_timing
         new_retreat = g.retreat_policy
+        new_l_idx = g.loadout_idx
+        new_ph, new_lv, new_fav = g.phase, g.level, g.favor_percent
 
         if tpl.is_stage_card:
-            # Stage gimmick mine/bomb mutation: toggle on/off, relocate along route, or tune deploy delay
             new_delay = g.mine_delay_sec
             if g.row < 0 or g.col < 0:
-                new_rc = _pick_any_tile(tpl, (-1, -1), occ)
+                new_rc = _pick_any_tile(tpl.legal_tiles, tpl.safe_tiles, (-1, -1), occ)
                 new_delay = rng.choice(MINE_DELAY_OPTIONS) if rng.random() < 0.5 else 0.0
             elif roll < 0.18:
                 new_rc = (-1, -1)
@@ -748,11 +937,11 @@ def _mutate_genome(
             elif roll < 0.45:
                 new_delay = rng.choice(MINE_DELAY_OPTIONS)
             elif local_only and roll < 0.75:
-                new_rc = _pick_neighbor_tile(tpl, (g.row, g.col), 2, occ)
+                new_rc = _pick_neighbor_tile(tpl.legal_tiles, tpl.safe_tiles, (g.row, g.col), 2, occ)
                 if rng.random() < 0.35:
                     new_delay = rng.choice(MINE_DELAY_OPTIONS)
             else:
-                new_rc = _pick_any_tile(tpl, (g.row, g.col), occ)
+                new_rc = _pick_any_tile(tpl.legal_tiles, tpl.safe_tiles, (g.row, g.col), occ)
                 if rng.random() < 0.45:
                     new_delay = rng.choice(MINE_DELAY_OPTIONS)
             genes[slot_idx] = UnitGene(
@@ -764,6 +953,72 @@ def _mutate_genome(
             )
             return
 
+        eff_lo, cur_legal, cur_safe = _slot_lo_and_tiles(slot_idx)
+
+        if (
+            evolution_mode == "squad"
+            and not tpl.is_token
+            and candidate_pool
+            and eff_lo.operator.char_id not in required_char_ids
+            and rng.random() < (0.28 if local_only else 0.45)
+        ):
+            other_cids = {
+                candidate_pool[genes[t.slot_idx].loadout_idx][0].operator.char_id
+                for t in templates
+                if not t.is_token and t.slot_idx != slot_idx and 0 <= genes[t.slot_idx].loadout_idx < len(candidate_pool)
+            }
+            avail = [
+                i
+                for i, (clo, l_t, _) in enumerate(candidate_pool)
+                if l_t and i != g.loadout_idx and clo.operator.char_id not in other_cids
+            ]
+            if avail:
+                new_l_idx = rng.choice(avail)
+                eff_lo, cur_legal, cur_safe = candidate_pool[new_l_idx]
+                if new_rc not in cur_legal:
+                    new_rc = _pick_any_tile(cur_legal, cur_safe, new_rc, occ)
+                new_dir = rng.randrange(4)
+                genes[slot_idx] = UnitGene(
+                    slot_idx=slot_idx,
+                    row=new_rc[0],
+                    col=new_rc[1],
+                    direction=new_dir,
+                    skill_timing=new_timing,
+                    retreat_policy=new_retreat,
+                    redeploy_row=-1,
+                    redeploy_col=-1,
+                    redeploy_dir=0,
+                    redeploy_at_sec=0.0,
+                    loadout_idx=new_l_idx,
+                    phase=new_ph,
+                    level=new_lv,
+                    favor_percent=new_fav,
+                )
+                return
+
+        if evolution_mode == "spec" and not tpl.is_token and rng.random() < (0.48 if bias_minimize_spec else 0.36):
+            new_ph, new_lv, new_fav = _mutate_spec_for_loadout(
+                eff_lo, new_ph, new_lv, new_fav, rng,
+                local_only=local_only, bias_minimize=bias_minimize_spec,
+            )
+            genes[slot_idx] = UnitGene(
+                slot_idx=slot_idx,
+                row=new_rc[0],
+                col=new_rc[1],
+                direction=new_dir,
+                skill_timing=new_timing,
+                retreat_policy=new_retreat,
+                redeploy_row=g.redeploy_row,
+                redeploy_col=g.redeploy_col,
+                redeploy_dir=g.redeploy_dir,
+                redeploy_at_sec=g.redeploy_at_sec,
+                loadout_idx=new_l_idx,
+                phase=new_ph,
+                level=new_lv,
+                favor_percent=new_fav,
+            )
+            return
+
         new_r_row = g.redeploy_row
         new_r_col = g.redeploy_col
         new_r_dir = g.redeploy_dir
@@ -771,7 +1026,7 @@ def _mutate_genome(
 
         if local_only:
             if roll < 0.42:
-                new_rc = _pick_neighbor_tile(tpl, (g.row, g.col), 2, occ)
+                new_rc = _pick_neighbor_tile(cur_legal, cur_safe, (g.row, g.col), 2, occ)
                 if rng.random() < 0.35:
                     new_dir = rng.randrange(4)
             elif roll < 0.72:
@@ -780,7 +1035,7 @@ def _mutate_genome(
                 if new_r_row >= 0 and rng.random() < 0.35:
                     new_r_row, new_r_col, new_r_dir, new_r_sec = -1, -1, 0, 0.0
                 else:
-                    r_rc = _pick_any_tile(tpl, new_rc, set())
+                    r_rc = _pick_any_tile(cur_legal, cur_safe, new_rc, set())
                     new_r_row, new_r_col = r_rc
                     new_r_dir = rng.randrange(4)
                     new_r_sec = rng.choice(REDEPLOY_TIME_OPTIONS)
@@ -790,13 +1045,13 @@ def _mutate_genome(
                     if tpl.allow_retreat_mutation and rng.random() < 0.4:
                         new_retreat = rng.choice(RETREAT_POLICY_OPTIONS)
                 else:
-                    new_rc = _pick_neighbor_tile(tpl, (g.row, g.col), 3, occ)
+                    new_rc = _pick_neighbor_tile(cur_legal, cur_safe, (g.row, g.col), 3, occ)
         else:
             if roll < 0.70:
-                new_rc = _pick_any_tile(tpl, (g.row, g.col), occ)
+                new_rc = _pick_any_tile(cur_legal, cur_safe, (g.row, g.col), occ)
                 new_dir = rng.randrange(4)
             else:
-                new_rc = _pick_neighbor_tile(tpl, (g.row, g.col), 3, occ)
+                new_rc = _pick_neighbor_tile(cur_legal, cur_safe, (g.row, g.col), 3, occ)
                 new_dir = (g.direction + rng.choice((1, 2, 3))) % 4
             if not tpl.is_token and rng.random() < 0.30:
                 new_timing = rng.choice(SKILL_TIMING_OPTIONS)
@@ -804,7 +1059,7 @@ def _mutate_genome(
                 if new_r_row >= 0 and rng.random() < 0.45:
                     new_r_row, new_r_col, new_r_dir, new_r_sec = -1, -1, 0, 0.0
                 else:
-                    r_rc = _pick_any_tile(tpl, new_rc, set())
+                    r_rc = _pick_any_tile(cur_legal, cur_safe, new_rc, set())
                     new_r_row, new_r_col = r_rc
                     new_r_dir = rng.randrange(4)
                     new_r_sec = rng.choice(REDEPLOY_TIME_OPTIONS)
@@ -822,6 +1077,10 @@ def _mutate_genome(
             redeploy_col=new_r_col,
             redeploy_dir=new_r_dir,
             redeploy_at_sec=new_r_sec,
+            loadout_idx=new_l_idx,
+            phase=new_ph,
+            level=new_lv,
+            favor_percent=new_fav,
         )
 
     if mutable_slots:
@@ -844,11 +1103,46 @@ def _mutate_genome(
                 _mutate_one(s_idx, local_only=False)
             if len(order) >= 2 and rng.random() < 0.45:
                 rng.shuffle(order)
-        else:  # crossover + light polish
+        else:
             pick = rng.choice(mutable_slots)
             _mutate_one(pick, local_only=True)
 
-    # Repair any duplicate tiles OR out-of-owner-range tokens after mutation/crossover
+    if evolution_mode == "squad" and candidate_pool:
+        seen_cids: set[str] = set()
+        for tpl in templates:
+            if tpl.is_token or tpl.is_stage_card:
+                continue
+            g = genes[tpl.slot_idx]
+            if not (0 <= g.loadout_idx < len(candidate_pool)):
+                continue
+            cid = candidate_pool[g.loadout_idx][0].operator.char_id
+            if cid in seen_cids:
+                avail = [
+                    i
+                    for i, (clo, l_t, _) in enumerate(candidate_pool)
+                    if l_t and clo.operator.char_id not in seen_cids
+                ]
+                if avail:
+                    new_li = rng.choice(avail)
+                    _, new_legal, new_safe = candidate_pool[new_li]
+                    rc = (g.row, g.col)
+                    if rc not in new_legal:
+                        rc = rng.choice(new_safe or new_legal)
+                    genes[tpl.slot_idx] = UnitGene(
+                        slot_idx=g.slot_idx,
+                        row=rc[0],
+                        col=rc[1],
+                        direction=g.direction,
+                        skill_timing=g.skill_timing,
+                        retreat_policy=g.retreat_policy,
+                        loadout_idx=new_li,
+                        phase=g.phase,
+                        level=g.level,
+                        favor_percent=g.favor_percent,
+                    )
+                    cid = candidate_pool[new_li][0].operator.char_id
+            seen_cids.add(cid)
+
     used_rcs: set[tuple[int, int]] = set()
     for pass_token in (False, True):
         for tpl in templates:
@@ -858,12 +1152,13 @@ def _mutate_genome(
             rc = (g.row, g.col)
             if tpl.is_stage_card and (rc[0] < 0 or rc[1] < 0):
                 continue
+            _, cur_legal, _ = _slot_lo_and_tiles(tpl.slot_idx)
             owner_g = genes[tpl.owner_slot_idx] if (tpl.is_token and tpl.owner_slot_idx is not None) else None
-            allowed = _token_allowed_tiles(tpl, owner_g, rows, cols)
-            if rc in used_rcs or (tpl.is_token and tpl.must_be_in_owner_range and rc not in allowed):
+            allowed = _token_allowed_tiles(tpl, owner_g, rows, cols) if tpl.is_token else cur_legal
+            if rc in used_rcs or rc not in allowed:
                 free = [t_rc for t_rc in allowed if t_rc not in used_rcs]
                 if not free:
-                    free = [t_rc for t_rc in tpl.legal_tiles if t_rc not in used_rcs]
+                    free = [t_rc for t_rc in cur_legal if t_rc not in used_rcs]
                 if free:
                     rc = rng.choice(free)
                     genes[tpl.slot_idx] = UnitGene(
@@ -878,10 +1173,123 @@ def _mutate_genome(
                         redeploy_col=g.redeploy_col,
                         redeploy_dir=g.redeploy_dir,
                         redeploy_at_sec=g.redeploy_at_sec,
+                        loadout_idx=g.loadout_idx,
+                        phase=g.phase,
+                        level=g.level,
+                        favor_percent=g.favor_percent,
                     )
             used_rcs.add(rc)
 
     return PlacementGenome(genes=tuple(genes), deploy_order=tuple(order))
+
+
+def _min_phase_for_loadout(lo: OperatorLoadout) -> int:
+    """Minimum promotion phase needed to unlock `lo.skill_slot`."""
+    op = lo.operator
+    if lo.skill_slot >= 3:
+        return min(2, op.max_phase)
+    if lo.skill_slot == 2:
+        return min(1, op.max_phase)
+    return 0
+
+
+def _phase_max_level(lo: OperatorLoadout, phase: int) -> int:
+    op = lo.operator
+    if op.phases:
+        try:
+            return max(1, int(op.get_phase_spec(phase).max_level))
+        except ValueError:
+            pass
+    return max(1, int(op.max_level))
+
+
+def _valid_phases_for_loadout(lo: OperatorLoadout) -> tuple[int, ...]:
+    op = lo.operator
+    lo_ph = _min_phase_for_loadout(lo)
+    hi_ph = max(lo_ph, int(op.max_phase))
+    return tuple(range(lo_ph, hi_ph + 1))
+
+
+def _genome_spec_footprint(
+    genome: PlacementGenome,
+    templates: Sequence[_UnitTemplate],
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
+) -> float:
+    """Return normalized 0..1 average raising footprint (phase + level + trust) for spec-mode genes."""
+    vals: list[float] = []
+    for tpl in templates:
+        if tpl.is_token or tpl.is_stage_card:
+            continue
+        g = genome.genes[tpl.slot_idx]
+        lo = (
+            candidate_pool[g.loadout_idx][0]
+            if (candidate_pool is not None and 0 <= g.loadout_idx < len(candidate_pool))
+            else tpl.loadout
+        )
+        op = lo.operator
+        ph = g.phase if g.phase >= 0 else op.max_phase
+        max_lv = _phase_max_level(lo, ph)
+        lv = max(1, min(max_lv, g.level)) if g.level >= 1 else max_lv
+        fav = max(0, min(100, g.favor_percent)) if g.favor_percent >= 0 else 100
+        ph_norm = float(ph) / max(1.0, float(max(1, op.max_phase)))
+        lv_norm = float(lv - 1) / max(1.0, float(max_lv - 1)) if max_lv > 1 else 1.0
+        fav_norm = float(fav) / 100.0
+        # Weighted footprint: promotion phase dominates, then level, then trust
+        vals.append(0.55 * ph_norm + 0.35 * lv_norm + 0.10 * fav_norm)
+    return round(sum(vals) / len(vals), 4) if vals else 0.0
+
+
+def _extract_unit_specs(
+    genome: PlacementGenome,
+    templates: Sequence[_UnitTemplate],
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
+) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for tpl in templates:
+        if tpl.is_token or tpl.is_stage_card:
+            continue
+        g = genome.genes[tpl.slot_idx]
+        if g.phase < 0 and g.level < 1 and g.favor_percent < 0:
+            continue
+        lo = (
+            candidate_pool[g.loadout_idx][0]
+            if (candidate_pool is not None and 0 <= g.loadout_idx < len(candidate_pool))
+            else tpl.loadout
+        )
+        op = lo.operator
+        ph = g.phase if g.phase >= 0 else op.max_phase
+        max_lv = _phase_max_level(lo, ph)
+        lv = max(1, min(max_lv, g.level)) if g.level >= 1 else max_lv
+        fav = max(0, min(100, g.favor_percent)) if g.favor_percent >= 0 else 100
+        out[op.char_id] = {"phase": int(ph), "level": int(lv), "favor_percent": int(fav)}
+    return out
+
+
+def _overlay_genome_roster(
+    base_roster: UserRoster | None,
+    unit_specs: dict[str, dict[str, int]],
+) -> UserRoster | None:
+    if not unit_specs:
+        return base_roster
+    from src.core.roster import RosterEntry
+
+    r = base_roster.model_copy(deep=True) if base_roster is not None else UserRoster()
+    for cid, sp in unit_specs.items():
+        prev = r.entries.get(cid)
+        ph = int(sp["phase"])
+        r.entries[cid] = RosterEntry(
+            char_id=cid,
+            owned=True,
+            phase=ph,
+            level=max(1, int(sp["level"])),
+            favor_percent=max(0, min(100, int(sp["favor_percent"]))),
+            skill_level=prev.skill_level if prev is not None else None,
+            potential_rank=prev.potential_rank if prev is not None else 0,
+            equip_id=(prev.equip_id if (prev is not None and ph >= 2) else ""),
+            equip_level=(prev.equip_level if (prev is not None and ph >= 2) else 0),
+            skill_slot_override=prev.skill_slot_override if prev is not None else None,
+        )
+    return r
 
 
 def _decode_genome(
@@ -889,6 +1297,9 @@ def _decode_genome(
     genome: PlacementGenome,
     templates: Sequence[_UnitTemplate],
     roster: UserRoster | None,
+    *,
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
+    cand_token_specs: dict[int, list[_UnitTemplate]] | None = None,
 ) -> tuple[
     list[TilePlacementHint],
     dict[tuple[int, int], str],
@@ -904,22 +1315,33 @@ def _decode_genome(
     mine_timings: dict[tuple[int, int], tuple[float, int]] = {}
     rows_n = len(stage.tile_grid)
     cols_n = len(stage.tile_grid[0]) if rows_n else 0
+    unit_specs = _extract_unit_specs(genome, templates, candidate_pool)
+    eff_r = _overlay_genome_roster(roster, unit_specs)
 
     tokens_by_owner: dict[int, list[_UnitTemplate]] = {}
     for tpl in templates:
         if tpl.is_token and tpl.owner_slot_idx is not None:
             tokens_by_owner.setdefault(tpl.owner_slot_idx, []).append(tpl)
 
+    occupied_dynamic: set[tuple[int, int]] = {
+        (genome.genes[m].row, genome.genes[m].col) for m in genome.deploy_order
+    }
+
     for main_idx in genome.deploy_order:
         tpl = templates[main_idx]
         g = genome.genes[main_idx]
+        lo = (
+            candidate_pool[g.loadout_idx][0]
+            if (candidate_pool is not None and 0 <= g.loadout_idx < len(candidate_pool))
+            else tpl.loadout
+        )
         h = create_manual_placement_hint(
             stage,
-            tpl.loadout,
+            lo,
             g.row,
             g.col,
             g.direction,
-            roster=roster,
+            roster=eff_r,
             reason=f"진화 탐색 배치 ({g.row},{g.col})",
         )
         if tpl.role_tag or tpl.pre_deployed:
@@ -943,7 +1365,8 @@ def _decode_genome(
         if g.retreat_policy != "KEEP":
             retreat_policies[(g.row, g.col)] = _RETREAT_POLICY_TO_ENGINE.get(g.retreat_policy, g.retreat_policy.lower())
         if g.redeploy_row >= 0 and g.redeploy_col >= 0 and g.redeploy_at_sec > 0.0:
-            b_off, s_off, _, _ = get_loadout_range_offsets(tpl.loadout)
+            ph_rd = g.phase if g.phase >= 0 else None
+            b_off, s_off, _, _ = get_loadout_range_offsets(lo, phase=ph_rd)
             nb_cells = project_range_to_grid(g.redeploy_row, g.redeploy_col, g.redeploy_dir, b_off, rows_n, cols_n) or [
                 (g.redeploy_row, g.redeploy_col)
             ]
@@ -958,32 +1381,63 @@ def _decode_genome(
                 "new_skill_cells": [[int(r), int(c)] for (r, c) in ns_cells],
             }
 
-        # Place owner's tokens strictly after owner
-        for tok_tpl in tokens_by_owner.get(main_idx, ()):
-            tg = genome.genes[tok_tpl.slot_idx]
-            tok_cells = tuple(
-                project_range_to_grid(
-                    tg.row, tg.col, tg.direction, tok_tpl.token_range_offsets, rows_n, cols_n
+        # Place owner's tokens strictly after owner — ONLY if the active loadout `lo` truly owns them!
+        if cand_token_specs is not None and 0 <= g.loadout_idx:
+            dyn_specs = cand_token_specs.get(g.loadout_idx) or ()
+            for dyn_tpl, (tr, tc), tdir in _place_dynamic_tokens_for_owner(
+                (g.row, g.col), g.direction, dyn_specs, occupied_dynamic, rows_n, cols_n
+            ):
+                tok_cells = tuple(
+                    project_range_to_grid(
+                        tr, tc, tdir, dyn_tpl.token_range_offsets, rows_n, cols_n
+                    )
+                ) or ((tr, tc),)
+                hints.append(
+                    TilePlacementHint(
+                        row=tr,
+                        col=tc,
+                        direction=tdir,
+                        loadout=lo,
+                        role_tag=dyn_tpl.role_tag,
+                        reason=f"[{lo.operator.name} 소환물 {dyn_tpl.token_index}/{dyn_tpl.token_total}] 편성 진화 배치",
+                        base_range_cells=tok_cells,
+                        skill_range_cells=tok_cells,
+                        is_token=True,
+                        token_name=dyn_tpl.token_name,
+                        token_index=dyn_tpl.token_index,
+                        token_total=dyn_tpl.token_total,
+                        uses_deploy_limit=dyn_tpl.uses_deploy_limit,
+                        owner_rc=(g.row, g.col),
+                    )
                 )
-            ) or ((tg.row, tg.col),)
-            hints.append(
-                TilePlacementHint(
-                    row=tg.row,
-                    col=tg.col,
-                    direction=tg.direction,
-                    loadout=tok_tpl.loadout,
-                    role_tag=tok_tpl.role_tag,
-                    reason=f"[{tok_tpl.loadout.operator.name} 소환물 {tok_tpl.token_index}/{tok_tpl.token_total}] 진화 배치",
-                    base_range_cells=tok_cells,
-                    skill_range_cells=tok_cells,
-                    is_token=True,
-                    token_name=tok_tpl.token_name,
-                    token_index=tok_tpl.token_index,
-                    token_total=tok_tpl.token_total,
-                    uses_deploy_limit=tok_tpl.uses_deploy_limit,
-                    owner_rc=(g.row, g.col),
+        else:
+            for tok_tpl in tokens_by_owner.get(main_idx, ()):
+                if tok_tpl.loadout.loadout_id != lo.loadout_id:
+                    continue
+                tg = genome.genes[tok_tpl.slot_idx]
+                tok_cells = tuple(
+                    project_range_to_grid(
+                        tg.row, tg.col, tg.direction, tok_tpl.token_range_offsets, rows_n, cols_n
+                    )
+                ) or ((tg.row, tg.col),)
+                hints.append(
+                    TilePlacementHint(
+                        row=tg.row,
+                        col=tg.col,
+                        direction=tg.direction,
+                        loadout=tok_tpl.loadout,
+                        role_tag=tok_tpl.role_tag,
+                        reason=f"[{tok_tpl.loadout.operator.name} 소환물 {tok_tpl.token_index}/{tok_tpl.token_total}] 진화 배치",
+                        base_range_cells=tok_cells,
+                        skill_range_cells=tok_cells,
+                        is_token=True,
+                        token_name=tok_tpl.token_name,
+                        token_index=tok_tpl.token_index,
+                        token_total=tok_tpl.token_total,
+                        uses_deploy_limit=tok_tpl.uses_deploy_limit,
+                        owner_rc=(g.row, g.col),
+                    )
                 )
-            )
 
     # Append active evolved stage gimmick cards (e.g., 7-18 Anti-Personnel Mines)
     stage_card_tpls = [tpl for tpl in templates if tpl.is_stage_card]
@@ -1149,6 +1603,149 @@ def assess_evolution_difficulty(
     )
 
 
+def _build_candidate_pool_with_tiles(
+    stage: StageProfile,
+    base_loadouts: Sequence[OperatorLoadout],
+    candidate_loadouts: Sequence[OperatorLoadout] | None,
+    *,
+    forbid_locations: frozenset[tuple[int, int]],
+) -> list[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]]:
+    """Build `(loadout, legal_tiles, safe_tiles)` entries for `'squad'` evolution mode."""
+    grid = stage.tile_grid
+    rows = len(grid)
+    cols = len(grid[0]) if rows else 0
+
+    def _safe_subset(tiles: list[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+        safe = [rc for rc in tiles if grid[rc[0]][rc[1]].tile_key not in HAZARD_TILE_KEYS]
+        return tuple(safe) if safe else tuple(tiles)
+
+    out: list[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] = []
+    seen_lids: set[str] = set()
+    for lo in list(base_loadouts) + list(candidate_loadouts or ()):
+        if lo.loadout_id in seen_lids:
+            continue
+        seen_lids.add(lo.loadout_id)
+        legal = [
+            (r, c)
+            for r in range(rows)
+            for c in range(cols)
+            if (r, c) not in forbid_locations and can_place_loadout_on_cell(lo, grid[r][c])[0]
+        ]
+        if legal:
+            out.append((lo, tuple(legal), _safe_subset(legal)))
+    return out
+
+
+def _build_candidate_token_specs(
+    stage: StageProfile,
+    candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]],
+    *,
+    forbid_locations: frozenset[tuple[int, int]],
+) -> dict[int, list[_UnitTemplate]]:
+    """Build per-candidate summon templates for `'squad'` mode so summons strictly follow their real owner."""
+    grid = stage.tile_grid
+    rows = len(grid)
+    cols = len(grid[0]) if rows else 0
+    all_melee: list[tuple[int, int]] = []
+    all_ranged: list[tuple[int, int]] = []
+    all_flex: list[tuple[int, int]] = []
+    for r in range(rows):
+        for c in range(cols):
+            if (r, c) in forbid_locations:
+                continue
+            bt = grid[r][c].buildable_type
+            if bt in ("MELEE", "ALL"):
+                all_melee.append((r, c))
+            if bt in ("RANGED", "ALL"):
+                all_ranged.append((r, c))
+            if bt in ("MELEE", "RANGED", "ALL"):
+                all_flex.append((r, c))
+
+    def _safe_subset(tiles: list[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+        safe = [rc for rc in tiles if grid[rc[0]][rc[1]].tile_key not in HAZARD_TILE_KEYS]
+        return tuple(safe) if safe else tuple(tiles)
+
+    specs_by_cand: dict[int, list[_UnitTemplate]] = {}
+    for c_idx, (c_lo, _, _) in enumerate(candidate_pool):
+        ts = resolve_token_deploy_spec(c_lo)
+        if ts is None or ts.max_active_count < 1:
+            continue
+        tok_pos = str(getattr(ts.token, "position", "MELEE") or "MELEE").upper()
+        if tok_pos == "RANGED":
+            tok_legal = list(all_ranged) or list(all_flex)
+        elif tok_pos == "ALL":
+            tok_legal = list(all_flex)
+        else:
+            tok_legal = list(all_melee) or list(all_flex)
+        if not tok_legal:
+            continue
+        tok_safe = _safe_subset(tok_legal)
+        tok_role = str(ts.role_tag or "소환수")
+        tok_label = str(getattr(ts.token, "name", "") or "")
+        tok_offsets = tuple(ts.range_offsets) if ts.range_offsets else ((0, 0),)
+        base_offs, skill_offs, _, _ = get_loadout_range_offsets(c_lo)
+        owner_union_offs = tuple(dict.fromkeys([*base_offs, *skill_offs])) or ((0, 0),)
+        n_tok = min(3, int(ts.max_active_count))
+        specs_by_cand[c_idx] = [
+            _UnitTemplate(
+                slot_idx=ti,
+                loadout=c_lo,
+                is_token=True,
+                owner_slot_idx=None,
+                role_tag=tok_role,
+                token_name=tok_label,
+                token_index=ti + 1,
+                token_total=n_tok,
+                uses_deploy_limit=bool(ts.uses_deploy_limit),
+                legal_tiles=tuple(tok_legal),
+                safe_tiles=tok_safe,
+                allow_retreat_mutation=False,
+                token_range_offsets=tok_offsets,
+                owner_range_offsets=owner_union_offs,
+                must_be_in_owner_range=bool(ts.must_be_in_owner_range),
+                prefer_adjacent_to_owner=bool(ts.prefer_adjacent_to_owner),
+            )
+            for ti in range(n_tok)
+        ]
+    return specs_by_cand
+
+
+def _place_dynamic_tokens_for_owner(
+    owner_rc: tuple[int, int],
+    owner_dir: int,
+    tok_specs: Sequence[_UnitTemplate],
+    occupied: set[tuple[int, int]],
+    rows: int,
+    cols: int,
+) -> list[tuple[_UnitTemplate, tuple[int, int], int]]:
+    """Deterministically place a swapped-in summoner's tokens on legal unoccupied tiles (shared by Rust & decode)."""
+    if not tok_specs:
+        return []
+    placed: list[tuple[_UnitTemplate, tuple[int, int], int]] = []
+    owner_stub = UnitGene(slot_idx=-1, row=owner_rc[0], col=owner_rc[1], direction=owner_dir)
+    for tok_tpl in tok_specs:
+        allowed = _token_allowed_tiles(tok_tpl, owner_stub, rows, cols)
+        safe_set = set(tok_tpl.safe_tiles)
+        candidates = [rc for rc in allowed if rc not in occupied]
+        if not candidates and not tok_tpl.must_be_in_owner_range:
+            candidates = [rc for rc in tok_tpl.legal_tiles if rc not in occupied]
+        if not candidates:
+            continue
+        # Deterministic priority: safe tile first, then closer to owner (especially for adjacent-preferring summons)
+        candidates.sort(
+            key=lambda rc: (
+                0 if rc in safe_set else 1,
+                abs(rc[0] - owner_rc[0]) + abs(rc[1] - owner_rc[1]),
+                rc[0],
+                rc[1],
+            )
+        )
+        pick_rc = candidates[0]
+        occupied.add(pick_rc)
+        placed.append((tok_tpl, pick_rc, owner_dir))
+    return placed
+
+
 def evolve_placements_with_simulator(
     stage: StageProfile,
     loadouts: Sequence[OperatorLoadout],
@@ -1172,25 +1769,32 @@ def evolve_placements_with_simulator(
     eval_dt: float = 0.25,
     on_generation: Callable[[EvolutionGenerationStats], None] | None = None,
     use_native: bool = True,
+    evolution_mode: str = "placement",
+    candidate_loadouts: Sequence[OperatorLoadout] | None = None,
+    required_char_ids: Sequence[str] | None = None,
+    spec_optimize_direction: str = "minimize",
 ) -> EvolutionaryPlacementResult:
-    """Discover winning placements and assess stage+squad difficulty via `(mu + lambda)` evolution.
-
-    With default parameters (`population_size=100`, `elite_count=10`, `offspring_per_elite=9`):
-      - Gen 0 creates 100 random legal placement individuals.
-      - Selects the top 10 unique elites closest to clearing.
-      - Each subsequent generation keeps the 10 elites and produces 9 mutated offspring per elite
-        (`10 + 90 = 100` total individuals per generation).
-      - When `maximize_clears=True` (default), continues evolving until simultaneous 3★ clears reach
-        `target_clear_ratio` (default 70/100) or plateau for `plateau_patience` consecutive generations,
-        and computes a quantitative `TacticDifficultyAssessment` (0..100).
-    """
+    """Discover winning placements, squads, or minimal raising specs via Zero-JSON `(mu + lambda)` evolution."""
     from src.sim.battle_sim import (
         apply_predefined_roster_overlay,
         extract_battle_schedule,
         simulate_stage_battle,
     )
-    from src.sim.native_bridge import is_native_sim_available, simulate_batch_native
+    from src.sim.native_bridge import (
+        RETREAT_POLICY_TO_ID,
+        SKILL_TIMING_TO_ID,
+        NativePoolEntrySpec,
+        compile_loadout_pool_native,
+        compile_stage_native,
+        is_native_sim_available,
+        simulate_batch_genes_native,
+    )
 
+    evo_mode = str(evolution_mode or "placement").strip().lower()
+    if evo_mode not in EVOLUTION_MODE_OPTIONS:
+        evo_mode = "placement"
+    req_cids = frozenset(str(c).strip() for c in (required_char_ids or ()) if str(c).strip())
+    minimize_spec = evo_mode == "spec" and str(spec_optimize_direction or "minimize").lower() != "free"
     native_enabled = bool(use_native) and is_native_sim_available()
 
     t_start = time.perf_counter()
@@ -1201,7 +1805,7 @@ def evolve_placements_with_simulator(
 
     if level_json is None and stage_repo is not None:
         level_json = stage_repo.load_level_json_for_stage(stage.stage_id)
-    schedule = extract_battle_schedule(stage, level_json)
+    schedule = extract_battle_schedule(stage, level_json, challenge_mode=challenge_mode)
     eff_roster = apply_predefined_roster_overlay(stage, roster)
     last_spawn_t = schedule.spawns[-1].spawn_time if schedule.spawns else 30.0
     enemy_route_tiles: set[tuple[int, int]] = set()
@@ -1218,6 +1822,7 @@ def evolve_placements_with_simulator(
         seed_placements=seed_placements,
         locked_rcs=locked_rcs,
         enemy_route_tiles=enemy_route_tiles,
+        include_static_tokens=(evo_mode != "squad"),
     )
     if not templates:
         empty_sim = simulate_stage_battle(
@@ -1232,11 +1837,231 @@ def evolve_placements_with_simulator(
         return EvolutionaryPlacementResult(
             placements=[],
             sim_result=empty_sim,
+            evolution_mode=evo_mode,
             population_size=pop_size,
             elite_count=n_elites,
             offspring_per_elite=n_children,
             summary_kr="진화 탐색 대상 오퍼레이터가 없습니다.",
         )
+
+    candidate_pool = (
+        _build_candidate_pool_with_tiles(
+            stage,
+            loadouts,
+            candidate_loadouts,
+            forbid_locations=schedule.runes.forbid_locations,
+        )
+        if evo_mode == "squad"
+        else None
+    )
+    cand_token_specs = (
+        _build_candidate_token_specs(
+            stage,
+            candidate_pool,
+            forbid_locations=schedule.runes.forbid_locations,
+        )
+        if (evo_mode == "squad" and candidate_pool)
+        else None
+    )
+    if evo_mode == "squad" and (not candidate_pool or len(candidate_pool) <= len(loadouts)):
+        # No extra candidates available -> cleanly stay in squad mode with existing loadouts
+        pass
+
+    # Precompile stage + Zero-JSON LoadoutPool ONCE for the entire evolutionary run!
+    compiled_stage = None
+    compiled_pool = None
+    pool_k2i: dict[str, int] = {}
+    pool_labels: list[str] = []
+    tokens_by_owner: dict[int, list[_UnitTemplate]] = {}
+    for tpl in templates:
+        if tpl.is_token and tpl.owner_slot_idx is not None:
+            tokens_by_owner.setdefault(tpl.owner_slot_idx, []).append(tpl)
+    stage_card_tpls = [tpl for tpl in templates if tpl.is_stage_card]
+
+    if native_enabled:
+        compiled_stage, sched_n, runes_n = compile_stage_native(
+            stage,
+            level_json=level_json,
+            stage_repo=stage_repo,
+            challenge_mode=challenge_mode,
+            schedule=schedule,
+        )
+        pool_specs: list[NativePoolEntrySpec] = []
+        if evo_mode == "squad" and candidate_pool:
+            for c_idx, (c_lo, _, _) in enumerate(candidate_pool):
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"cand:{c_idx}",
+                        loadout=c_lo,
+                        build_stat_curve=False,
+                    )
+                )
+                for ti, tok_tpl in enumerate((cand_token_specs or {}).get(c_idx, ())):
+                    pool_specs.append(
+                        NativePoolEntrySpec(
+                            key=f"cand:{c_idx}:tok:{ti}",
+                            loadout=c_lo,
+                            is_token=True,
+                            token_name=tok_tpl.token_name,
+                            token_index=tok_tpl.token_index,
+                            token_total=tok_tpl.token_total,
+                            uses_deploy_limit=tok_tpl.uses_deploy_limit,
+                            role_tag=tok_tpl.role_tag,
+                        )
+                    )
+        for tpl in templates:
+            if tpl.is_stage_card:
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"slot:{tpl.slot_idx}",
+                        card_device_id=tpl.stage_card_id,
+                    )
+                )
+            elif tpl.is_token:
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"slot:{tpl.slot_idx}",
+                        loadout=tpl.loadout,
+                        is_token=True,
+                        token_name=tpl.token_name,
+                        token_index=tpl.token_index,
+                        token_total=tpl.token_total,
+                        uses_deploy_limit=tpl.uses_deploy_limit,
+                        role_tag=tpl.role_tag,
+                    )
+                )
+            elif evo_mode == "spec":
+                for ph in _valid_phases_for_loadout(tpl.loadout):
+                    pool_specs.append(
+                        NativePoolEntrySpec(
+                            key=f"slot:{tpl.slot_idx}:p{ph}",
+                            loadout=tpl.loadout,
+                            phase=ph,
+                            role_tag=tpl.role_tag,
+                            build_stat_curve=True,
+                        )
+                    )
+            else:
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"slot:{tpl.slot_idx}",
+                        loadout=tpl.loadout,
+                        role_tag=tpl.role_tag,
+                    )
+                )
+        compiled_pool, pool_k2i, pool_labels = compile_loadout_pool_native(
+            stage,
+            pool_specs,
+            schedule=sched_n,
+            runes=runes_n,
+            roster=eff_roster,
+        )
+
+    def _encode_genome_episode(genome: PlacementGenome) -> tuple[float, bool, list[tuple[Any, ...]]]:
+        units: list[tuple[Any, ...]] = []
+        occupied_main: set[tuple[int, int]] = {
+            (genome.genes[m].row, genome.genes[m].col) for m in genome.deploy_order
+        }
+        for main_idx in genome.deploy_order:
+            tpl = templates[main_idx]
+            g = genome.genes[main_idx]
+            if evo_mode == "squad" and candidate_pool and 0 <= g.loadout_idx < len(candidate_pool):
+                pidx = pool_k2i[f"cand:{g.loadout_idx}"]
+            elif evo_mode == "spec":
+                eff_ph = g.phase if g.phase >= 0 else _valid_phases_for_loadout(tpl.loadout)[-1]
+                pidx = pool_k2i.get(f"slot:{main_idx}:p{eff_ph}", pool_k2i.get(f"slot:{main_idx}", 0))
+            else:
+                pidx = pool_k2i[f"slot:{main_idx}"]
+
+            sk_id = (
+                SKILL_TIMING_TO_ID.get(_SKILL_TIMING_TO_ENGINE.get(g.skill_timing, "auto"), 0)
+                if g.skill_timing != "AUTO"
+                else 0
+            )
+            ret_id = (
+                RETREAT_POLICY_TO_ID.get(_RETREAT_POLICY_TO_ENGINE.get(g.retreat_policy, "auto"), 0)
+                if g.retreat_policy != "KEEP"
+                else 0
+            )
+            redep = (
+                (float(g.redeploy_at_sec), 0, int(g.redeploy_row), int(g.redeploy_col), int(g.redeploy_dir))
+                if (g.redeploy_at_sec > 0.0 and g.redeploy_row >= 0 and g.redeploy_col >= 0)
+                else None
+            )
+            lv_arg = int(g.level) if (evo_mode == "spec" and g.level >= 1) else -1
+            fav_arg = int(g.favor_percent) if (evo_mode == "spec" and g.favor_percent >= 0) else -1
+            owner_pos = len(units)
+            units.append(
+                (pidx, g.row, g.col, g.direction, lv_arg, fav_arg, sk_id, ret_id, -1, tpl.pre_deployed, redep, None)
+            )
+            occupied_main.add((g.row, g.col))
+            if evo_mode == "squad" and cand_token_specs is not None and g.loadout_idx >= 0:
+                dyn_specs = cand_token_specs.get(g.loadout_idx) or ()
+                for dyn_tpl, (tr, tc), tdir in _place_dynamic_tokens_for_owner(
+                    (g.row, g.col), g.direction, dyn_specs, occupied_main, rows_n, cols_n
+                ):
+                    tok_key = f"cand:{g.loadout_idx}:tok:{dyn_tpl.slot_idx}"
+                    if tok_key in pool_k2i:
+                        units.append(
+                            (
+                                pool_k2i[tok_key],
+                                tr,
+                                tc,
+                                tdir,
+                                -1,
+                                -1,
+                                0,
+                                0,
+                                owner_pos,
+                                False,
+                                None,
+                                None,
+                            )
+                        )
+            elif evo_mode != "squad":
+                for tok_tpl in tokens_by_owner.get(main_idx, ()):
+                    tg = genome.genes[tok_tpl.slot_idx]
+                    units.append(
+                        (
+                            pool_k2i[f"slot:{tok_tpl.slot_idx}"],
+                            tg.row,
+                            tg.col,
+                            tg.direction,
+                            -1,
+                            -1,
+                            0,
+                            0,
+                            owner_pos,
+                            False,
+                            None,
+                            None,
+                        )
+                    )
+                    occupied_main.add((tg.row, tg.col))
+        seen_mines: set[tuple[int, int]] = set()
+        for c_tpl in stage_card_tpls:
+            cg = genome.genes[c_tpl.slot_idx]
+            if cg.row < 0 or cg.col < 0:
+                continue
+            crc = (cg.row, cg.col)
+            if crc in occupied_main or crc in seen_mines:
+                continue
+            seen_mines.add(crc)
+            mine_opt = (float(cg.mine_delay_sec), 0) if cg.mine_delay_sec > 0.0 else None
+            units.append(
+                (pool_k2i[f"slot:{c_tpl.slot_idx}"], cg.row, cg.col, 0, -1, -1, 0, 0, -1, False, None, mine_opt)
+            )
+        return (float(eval_dt), True, units)
+
+    def _compute_fitness(genome: PlacementGenome, res: BattleSimResult) -> tuple[Any, ...]:
+        base_f = _evolution_fitness(res, last_spawn_t)
+        if not minimize_spec:
+            return base_f
+        # In "spec" minimize mode: achieve clean 3★ first, then drive raising footprint DOWN!
+        fp = _genome_spec_footprint(genome, templates, candidate_pool)
+        spec_bonus = round(1.0 - fp, 4) if res.cleared else 0.0
+        # Insert spec_bonus right after clean_3star/cleared/stars/leaks/lp/boss/kills/deaths (index 9)
+        return base_f[:9] + (spec_bonus,) + base_f[9:]
 
     rows_n = len(stage.tile_grid)
     cols_n = len(stage.tile_grid[0]) if rows_n else 0
@@ -1252,12 +2077,21 @@ def evolve_placements_with_simulator(
         if cached is not None:
             total_cache_hits += 1
             return cached[0], cached[1], True
-        hints, sk_map, ret_map, redep_map, mine_t_map = _decode_genome(stage, genome, templates, eff_roster)
+        hints, sk_map, ret_map, redep_map, mine_t_map = _decode_genome(
+            stage,
+            genome,
+            templates,
+            eff_roster,
+            candidate_pool=candidate_pool,
+            cand_token_specs=cand_token_specs,
+        )
+        g_specs = _extract_unit_specs(genome, templates, candidate_pool)
+        g_roster = _overlay_genome_roster(eff_roster, g_specs)
         res = simulate_stage_battle(
             stage,
             hints,
             level_json=level_json,
-            roster=eff_roster,
+            roster=g_roster,
             challenge_mode=challenge_mode,
             respect_input_order=True,
             retreat_policies=ret_map or None,
@@ -1268,18 +2102,28 @@ def evolve_placements_with_simulator(
             snapshot_interval=9999.0,
             _schedule=schedule,
         )
-        fit = _evolution_fitness(res, last_spawn_t)
+        fit = _compute_fitness(genome, res)
         eval_cache[sig] = (fit, res)
         total_evals += 1
         return fit, res, False
 
-    # Generation 0: 100 random legal placement individuals
+    # Generation 0: random legal individuals (in "spec" mode, 35% start near max spec to anchor clearing!)
     population: list[PlacementGenome] = []
     seen_gen0: set[tuple[Any, ...]] = set()
     attempts = 0
     while len(population) < pop_size and attempts < pop_size * 5:
         attempts += 1
-        g = _random_genome(templates, rng, rows=rows_n, cols=cols_n)
+        anchor_hi = evo_mode == "spec" and len(population) < max(4, int(pop_size * 0.35))
+        g = _random_genome(
+            templates,
+            rng,
+            rows=rows_n,
+            cols=cols_n,
+            evolution_mode=evo_mode,
+            candidate_pool=candidate_pool,
+            required_char_ids=req_cids,
+            anchor_high_spec=anchor_hi,
+        )
         sig = g.signature()
         if sig not in seen_gen0 or attempts >= pop_size * 3:
             seen_gen0.add(sig)
@@ -1290,8 +2134,6 @@ def evolve_placements_with_simulator(
     best_fit: tuple[Any, ...] | None = None
     best_res: BattleSimResult | None = None
     first_3star_gen: int | None = None
-    # Hall-of-fame of every distinct clearing genome discovered across all generations:
-    # sig -> (fitness, first_discovered_gen, genome, eval_sim_result)
     clear_hall_of_fame: dict[
         tuple[Any, ...], tuple[tuple[Any, ...], int, PlacementGenome, BattleSimResult]
     ] = {}
@@ -1305,8 +2147,6 @@ def evolve_placements_with_simulator(
     stagnant_gens = 0
     stop_reason = "max_generations"
     threat_scorer = _AdaptiveThreatScorer(stage)
-
-    # Distributed mutation schedule for each elite's `n_children` (9 by default) offspring
     base_modes = ("local", "local", "local", "medium", "medium", "medium", "multi", "multi", "crossover")
 
     for gen in range(n_gens):
@@ -1315,32 +2155,30 @@ def evolve_placements_with_simulator(
         gen_hits = 0
         scored: list[tuple[tuple[Any, ...], PlacementGenome, BattleSimResult]] = []
 
-        # Evaluate all uncached genomes in this generation (batched in Rust rayon when available!)
-        if native_enabled:
+        # Evaluate all uncached genomes in Rust `rayon` with ZERO per-episode JSON!
+        seen_batch: set[tuple[Any, ...]] = set()
+        if native_enabled and compiled_stage is not None and compiled_pool is not None:
             uncached_sigs: list[tuple[Any, ...]] = []
-            uncached_batches: list[tuple[Any, ...]] = []
-            seen_batch: set[tuple[Any, ...]] = set()
+            uncached_genomes: list[PlacementGenome] = []
+            uncached_eps: list[tuple[float, bool, list[tuple[Any, ...]]]] = []
             for genome in population:
                 sig = genome.signature()
                 if sig not in eval_cache and sig not in seen_batch:
                     seen_batch.add(sig)
-                    hints, sk_map, ret_map, redep_map, mine_t_map = _decode_genome(stage, genome, templates, eff_roster)
                     uncached_sigs.append(sig)
-                    uncached_batches.append((hints, sk_map or None, ret_map or None, redep_map or None, mine_t_map or None))
-            if uncached_batches:
-                batch_results = simulate_batch_native(
+                    uncached_genomes.append(genome)
+                    uncached_eps.append(_encode_genome_episode(genome))
+            if uncached_eps:
+                batch_results = simulate_batch_genes_native(
                     stage,
-                    uncached_batches,
-                    level_json=level_json,
-                    roster=eff_roster,
-                    challenge_mode=challenge_mode,
-                    respect_input_order=True,
-                    dt=eval_dt,
+                    compiled_stage,
+                    compiled_pool,
+                    uncached_eps,
+                    labels_by_idx=pool_labels,
                     record_events=True,
-                    _schedule=schedule,
                 )
-                for sig, res in zip(uncached_sigs, batch_results):
-                    eval_cache[sig] = (_evolution_fitness(res, last_spawn_t), res)
+                for sig, g_u, res in zip(uncached_sigs, uncached_genomes, batch_results):
+                    eval_cache[sig] = (_compute_fitness(g_u, res), res)
                     total_evals += 1
                     gen_evals += 1
 
@@ -1481,6 +2319,7 @@ def evolve_placements_with_simulator(
         # Reproduce next generation: keep top `n_elites` + spawn `n_children` distinct mutants per elite
         next_pop: list[PlacementGenome] = [g for _, g, _ in elites]
         elite_genomes = [g for _, g, _ in elites]
+        has_clear_already = bool(clear_hall_of_fame)
         for e_idx, elite_g in enumerate(elite_genomes):
             parent_sig = elite_g.signature()
             for c_idx in range(n_children):
@@ -1489,17 +2328,38 @@ def evolve_placements_with_simulator(
                 if mode == "crossover" and len(elite_genomes) >= 2:
                     mate_choices = [eg for j, eg in enumerate(elite_genomes) if j != e_idx]
                     mate = rng.choice(mate_choices)
-                child = _mutate_genome(elite_g, templates, rng, rows=rows_n, cols=cols_n, mode=mode, mate=mate)
-                # Avoid trivial no-op clone of the parent (up to 2 retries)
+                child = _mutate_genome(
+                    elite_g,
+                    templates,
+                    rng,
+                    rows=rows_n,
+                    cols=cols_n,
+                    mode=mode,
+                    mate=mate,
+                    evolution_mode=evo_mode,
+                    candidate_pool=candidate_pool,
+                    required_char_ids=req_cids,
+                    bias_minimize_spec=minimize_spec and has_clear_already,
+                )
                 for _ in range(2):
                     if child.signature() != parent_sig:
                         break
-                    child = _mutate_genome(elite_g, templates, rng, rows=rows_n, cols=cols_n, mode="medium", mate=mate)
+                    child = _mutate_genome(
+                        elite_g,
+                        templates,
+                        rng,
+                        rows=rows_n,
+                        cols=cols_n,
+                        mode="medium",
+                        mate=mate,
+                        evolution_mode=evo_mode,
+                        candidate_pool=candidate_pool,
+                        required_char_ids=req_cids,
+                        bias_minimize_spec=minimize_spec and has_clear_already,
+                    )
                 next_pop.append(child)
         population = next_pop
 
-    # Verify top discovered clear variants with full playback snapshots so the user
-    # can immediately watch an authentic discovered clear without dt-mismatch regressions.
     def _replay_genome_for_playback(
         genome: PlacementGenome,
         eval_res: BattleSimResult | None,
@@ -1511,13 +2371,25 @@ def evolve_placements_with_simulator(
         dict[tuple[int, int], tuple[float, int]],
         BattleSimResult,
         float,
+        dict[str, dict[str, int]],
+        float,
     ]:
-        c_hints, c_sk, c_ret, c_redep, c_mine_t = _decode_genome(stage, genome, templates, eff_roster)
+        c_specs = _extract_unit_specs(genome, templates, candidate_pool)
+        c_roster = _overlay_genome_roster(eff_roster, c_specs)
+        c_fp = _genome_spec_footprint(genome, templates, candidate_pool) if evo_mode == "spec" else 0.0
+        c_hints, c_sk, c_ret, c_redep, c_mine_t = _decode_genome(
+            stage,
+            genome,
+            templates,
+            c_roster,
+            candidate_pool=candidate_pool,
+            cand_token_specs=cand_token_specs,
+        )
         sim_20 = simulate_stage_battle(
             stage,
             c_hints,
             level_json=level_json,
-            roster=eff_roster,
+            roster=c_roster,
             challenge_mode=challenge_mode,
             respect_input_order=True,
             retreat_policies=c_ret or None,
@@ -1528,8 +2400,6 @@ def evolve_placements_with_simulator(
             snapshot_interval=0.25,
             _schedule=schedule,
         )
-        # If evaluation ran at a different dt (e.g. 0.25) and dt=0.20 lost the clear/3★,
-        # re-simulate at exact `eval_dt` so the discovered clear plays back faithfully.
         needs_exact_dt = False
         if abs(float(eval_dt) - 0.20) > 1e-6 and eval_res is not None:
             if _is_clean_3star(eval_res) and not _is_clean_3star(sim_20):
@@ -1541,7 +2411,7 @@ def evolve_placements_with_simulator(
                 stage,
                 c_hints,
                 level_json=level_json,
-                roster=eff_roster,
+                roster=c_roster,
                 challenge_mode=challenge_mode,
                 respect_input_order=True,
                 retreat_policies=c_ret or None,
@@ -1553,23 +2423,26 @@ def evolve_placements_with_simulator(
                 _schedule=schedule,
             )
             if _evolution_fitness(sim_exact, last_spawn_t) > _evolution_fitness(sim_20, last_spawn_t):
-                return c_hints, c_sk, c_ret, c_redep, c_mine_t, sim_exact, float(eval_dt)
-        return c_hints, c_sk, c_ret, c_redep, c_mine_t, sim_20, 0.20
+                return c_hints, c_sk, c_ret, c_redep, c_mine_t, sim_exact, float(eval_dt), c_specs, c_fp
+        return c_hints, c_sk, c_ret, c_redep, c_mine_t, sim_20, 0.20, c_specs, c_fp
 
     max_clear_variants = 5
     discovered_clears: list[DiscoveredClearVariant] = []
     if clear_hall_of_fame:
-        # Sort all unique discovered clears: clean 3★ first, then highest fitness, then earliest gen
         hof_sorted = sorted(
             clear_hall_of_fame.values(),
             key=lambda item: (1 if _is_clean_3star(item[3]) else 0, item[0], -item[1]),
             reverse=True,
         )
-        # Pick up to `max_clear_variants` candidates, preferring spatially distinct layouts first
         selected_hof: list[tuple[tuple[Any, ...], int, PlacementGenome, BattleSimResult]] = []
-        seen_pos_keys: set[tuple[tuple[int, int, int], ...]] = set()
+        seen_pos_keys: set[tuple[Any, ...]] = set()
         for item in hof_sorted:
-            pos_key = tuple((g.row, g.col, g.direction) for g in item[2].genes)
+            pos_key = tuple(
+                (g.loadout_idx, g.phase, g.level, g.row, g.col, g.direction)
+                if evo_mode != "placement"
+                else (g.row, g.col, g.direction)
+                for g in item[2].genes
+            )
             if pos_key not in seen_pos_keys:
                 seen_pos_keys.add(pos_key)
                 selected_hof.append(item)
@@ -1595,20 +2468,26 @@ def evolve_placements_with_simulator(
                 dict[tuple[int, int], str],
                 dict[tuple[int, int], dict[str, Any]],
                 dict[tuple[int, int], tuple[float, int]],
+                dict[str, dict[str, int]],
+                float,
             ]
         ] = []
         for _fit_h, disc_gen, g_h, eval_r in selected_hof:
-            c_hints, c_sk, c_ret, c_redep, c_mine_t, c_sim, c_dt = _replay_genome_for_playback(g_h, eval_r)
+            c_hints, c_sk, c_ret, c_redep, c_mine_t, c_sim, c_dt, c_specs, c_fp = _replay_genome_for_playback(
+                g_h, eval_r
+            )
             if c_sim.cleared:
-                verified_rows.append((disc_gen, c_dt, c_hints, c_sim, c_ret, c_sk, c_redep, c_mine_t))
+                verified_rows.append(
+                    (disc_gen, c_dt, c_hints, c_sim, c_ret, c_sk, c_redep, c_mine_t, c_specs, c_fp)
+                )
 
-        # Prefer clean 3★ clears, standard 0.20s dt when tied on stars/deaths, then highest score
         verified_rows.sort(
             key=lambda row: (
                 1 if _is_clean_3star(row[3]) else 0,
                 1 if row[3].cleared else 0,
                 int(row[3].stars),
                 -int(row[3].ally_deaths),
+                round(1.0 - row[9], 4) if minimize_spec else 0.0,
                 1 if abs(row[1] - 0.20) <= 1e-6 else 0,
                 compute_sim_total_score(row[3], last_spawn_t),
             ),
@@ -1625,6 +2504,8 @@ def evolve_placements_with_simulator(
                 skill_timings=row[5],
                 redeploy_specs=row[6],
                 mine_timings=row[7],
+                unit_specs=row[8],
+                spec_footprint=row[9],
             )
             for idx, row in enumerate(verified_rows)
         ]
@@ -1638,10 +2519,20 @@ def evolve_placements_with_simulator(
         final_redep = winner.redeploy_specs
         final_mine_t = winner.mine_timings
         final_dt = winner.sim_dt
+        final_specs = winner.unit_specs
+        final_fp = winner.spec_footprint
     else:
-        final_hints, final_sk, final_ret, final_redep, final_mine_t, final_sim, final_dt = _replay_genome_for_playback(
-            best_genome, best_res
-        )
+        (
+            final_hints,
+            final_sk,
+            final_ret,
+            final_redep,
+            final_mine_t,
+            final_sim,
+            final_dt,
+            final_specs,
+            final_fp,
+        ) = _replay_genome_for_playback(best_genome, best_res)
 
     elapsed_total = round(time.perf_counter() - t_start, 2)
     difficulty = assess_evolution_difficulty(
@@ -1651,10 +2542,14 @@ def evolve_placements_with_simulator(
         target_clear_ratio=thr_ratio,
         stop_reason=stop_reason,
     )
+    mode_lbl = {"placement": "배치 진화", "squad": "편성+배치 진화", "spec": "최소 육성 스펙 진화"}.get(
+        evo_mode, "진화 탐색"
+    )
+    spec_note = f" · 평균육성 {round(final_fp * 100)}%" if evo_mode == "spec" and final_specs else ""
     gen0_kills = history[0].best_kills if history else 0
     if _is_clean_3star(final_sim):
         summary = (
-            f"진화 탐색 {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100] "
+            f"{mode_lbl} {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100]{spec_note} "
             f"(최대 동시 3★ {difficulty.max_concurrent_3star}/{pop_size}개 · "
             f"재생 가능 클리어 {len(discovered_clears)}종 · "
             f"{f'Gen {difficulty.threshold_gen} 임계치 도달' if difficulty.threshold_reached else '포화 수렴'} · "
@@ -1662,14 +2557,14 @@ def evolve_placements_with_simulator(
         )
     elif final_sim.cleared:
         summary = (
-            f"진화 탐색 {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100] "
+            f"{mode_lbl} {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100]{spec_note} "
             f"(최대 동시 클리어 {difficulty.max_concurrent_cleared}/{pop_size}개 · "
             f"재생 가능 클리어 {len(discovered_clears)}종 · "
             f"최고 {final_sim.stars}★ {final_sim.enemies_killed}/{final_sim.total_enemies} · 시뮬 {total_evals}회, {elapsed_total:.1f}s)"
         )
     else:
         summary = (
-            f"진화 탐색 {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100] "
+            f"{mode_lbl} {len(history)}세대 완료 · 난이도 [{difficulty.label_kr} {difficulty.difficulty_score:.1f}/100] "
             f"(Gen0 {gen0_kills}/{final_sim.total_enemies} → 최고 {final_sim.enemies_killed}/{final_sim.total_enemies} · "
             f"시뮬 {total_evals}회, {elapsed_total:.1f}s)"
         )
@@ -1681,6 +2576,9 @@ def evolve_placements_with_simulator(
         skill_timings=final_sk,
         redeploy_specs=final_redep,
         mine_timings=final_mine_t,
+        unit_specs=final_specs,
+        spec_footprint=final_fp,
+        evolution_mode=evo_mode,
         sim_dt=round(float(final_dt), 3),
         discovered_clears=discovered_clears,
         generations_run=len(history),
