@@ -49,6 +49,16 @@ class Tokens:
     dir_feats: torch.Tensor
 
 
+def infer_num_allies(obs: list[float]) -> int:
+    """Recover `K` from the native flat observation (`8 + 10K + 84` floats).
+
+    Must be derived, not assumed: auto-spawn tokens (e.g. Wis'adel T2 `ON_DEPLOY`) add allies to the
+    world that never appear in the compiled placements, so `len(placements) != K`.
+    """
+    k = (len(obs) - GLOBAL_FLAT_DIM - NUM_ENEMY_SPECS * ENEMY_FLAT_DIM) // ALLY_FLAT_DIM
+    return max(0, k)
+
+
 def flat_obs_to_tokens(obs: list[float], flat_mask: list[bool], num_allies: int) -> Tokens:
     """Project the native flat observation onto the model's token layout.
 
@@ -57,6 +67,7 @@ def flat_obs_to_tokens(obs: list[float], flat_mask: list[bool], num_allies: int)
     the remaining columns stay at zero until the token-level observation export lands, which is why
     this slice's policy sees a reduced slice of the state.
     """
+    num_allies = min(num_allies, infer_num_allies(obs)) if num_allies else infer_num_allies(obs)
     global_block = obs[:GLOBAL_FLAT_DIM]
     ally_start = GLOBAL_FLAT_DIM
     ally_block = obs[ally_start : ally_start + ALLY_FLAT_DIM * num_allies]
@@ -278,8 +289,10 @@ def evaluate(model, stages, loadout_engine, *, episodes: int, cfg: PpoConfig) ->
         obs, mask = env.reset()
         total = 0.0
         steps = 0
+        k = infer_num_allies(obs)
         while not env.is_done() and steps < MAX_STEPS_PER_EPISODE:
-            tokens = flat_obs_to_tokens(obs, mask, len(hints))
+            k = infer_num_allies(obs)
+            tokens = flat_obs_to_tokens(obs, mask, k)
             with torch.inference_mode():
                 a_i = model.act(
                     tokens_to_obs_dict(tokens),
@@ -287,7 +300,7 @@ def evaluate(model, stages, loadout_engine, *, episodes: int, cfg: PpoConfig) ->
                     lambda _u, _c, _t=tokens: _t.dir_feats,
                     deterministic=True,
                 )[0]
-            obs, reward, done, mask = env.step(model_action_to_env(a_i, len(hints)))
+            obs, reward, done, mask = env.step(model_action_to_env(a_i, k))
             total += float(reward)
             steps += 1
         result = env.result()
@@ -371,6 +384,7 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                 env, k, obs, mask = entry
                 if env.is_done():
                     continue
+                k = infer_num_allies(obs)
                 tokens = flat_obs_to_tokens(obs, mask, k)
                 with torch.no_grad():
                     a_i, _t, _d, lp, val, _pf, _df = model.act(
