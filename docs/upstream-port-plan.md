@@ -15,6 +15,33 @@ Two code layouts exist and **never merge into each other**:
 
 ---
 
+## 0. Topology update — 2026-12-22
+
+The fork's branch layout was consolidated after the slices were built:
+
+| branch | role | tip |
+|---|---|---|
+| `main` | **mirrors `upstream/main`** (force-pushed, tracking `origin/main`) | `7456367` |
+| `lab/model-training` | the flat-layout lab trunk (RL model + training lab, Phase 1–4) | `f45d43c` |
+| `feat/cpp-fast-sim` | the C++ simulator engine work (superseded upstream by Rust, kept for reference) | `f14395f` |
+| `port/all` | **single combined port branch** — slices #1–#6 + this memo, 53 tests | `3c6015b` |
+
+What changed from the original plan below:
+
+- `main` is no longer the lab trunk — it is a clean mirror of upstream, so diffs against `main`
+  mean "what we add". The lab lives on `lab/model-training`; the lab's tags
+  (`lab-2026-12-21`, `co-lab-2026-12-21`) are unchanged.
+- the seven `port/*` slice branches (trunk + 6 slices) were merged into **`port/all`** and deleted;
+  the slice-splitting procedure in §4 stays the plan for the PR series if a reviewer asks to split
+  `port/all` back into per-slice PRs.
+- stale branches were removed: `fix/optimizer-rust-redeploy` (merged upstream), `review/upstream-rust`
+  (empty), `merge/upstream-sync-20260813` (superseded).
+- the worktrees are `~/Stonefish` (on `main`) and `~/stonefish-port` (on `port/all`).
+
+Everything below this box describes the slice methodology; branch names in it refer to the
+pre-consolidation layout (each slice can be recreated from `port/all` if needed).
+---
+
 ## 1. Branch topology
 
 ```
