@@ -174,6 +174,10 @@ class PpoConfig:
     squad_size: int = 6
     bc_episodes: int = 0
     bc_epochs: int = 3
+    kl_coef: float = 0.15
+    sil_coef: float = 0.2
+    sil_batch: int = 64
+    sil_max_transitions: int = 4096
 
 
 @dataclass
@@ -364,6 +368,15 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
         tokens, actions = collect_heuristic(stages, loadout_engine, episodes=cfg.bc_episodes, cfg=cfg)
         bc_loss = behaviour_clone(model, tokens, actions, epochs=cfg.bc_epochs, lr=3e-3)
         print(json.dumps({"bc_samples": len(tokens), "bc_loss": bc_loss}), flush=True)
+    ref_model = None
+    if bc_loss is not None and cfg.kl_coef > 0.0:
+        import copy
+
+        ref_model = copy.deepcopy(model)
+        ref_model.eval()
+        for parameter in ref_model.parameters():
+            parameter.requires_grad_(False)
+    elite_transitions: list[tuple[Tokens, int]] = []
     best = -1e9
     started = time.perf_counter()
 
@@ -379,8 +392,9 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
             obs, mask = env.reset()
             live.append([env, len(hints), obs, mask])
 
+        trajectories: dict[int, list[int]] = {i: [] for i in range(len(live))}
         for _ in range(cfg.steps_per_env):
-            for entry in live:
+            for li, entry in enumerate(live):
                 env, k, obs, mask = entry
                 if env.is_done():
                     continue
@@ -394,6 +408,7 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                         deterministic=False,
                     )
                 obs2, reward, done, mask2 = env.step(model_action_to_env(a_i, k))
+                trail_index = len(rollout.rewards)
                 rollout.tokens.append(tokens)
                 rollout.actions.append(a_i)
                 rollout.logprobs.append(float(lp))
@@ -401,6 +416,15 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                 rollout.rewards.append(float(reward))
                 rollout.dones.append(bool(done))
                 rollout.star3.append(1.0 if (done and env.result().stars >= 3) else 0.0)
+                trajectories.setdefault(li, []).append(trail_index)
+                if done:
+                    if int(env.result().stars) >= 3:
+                        # Self-imitation buffer: transitions from verified 3-star episodes.
+                        for ti in trajectories.get(li, []):
+                            elite_transitions.append((rollout.tokens[ti], rollout.actions[ti]))
+                        if len(elite_transitions) > cfg.sil_max_transitions:
+                            del elite_transitions[: len(elite_transitions) - cfg.sil_max_transitions]
+                    trajectories[li] = []
                 entry[2], entry[3] = obs2, mask2
 
         n = len(rollout.rewards)
@@ -422,6 +446,10 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
         batch = _batch_from_rollout(rollout)
         star3_target = torch.tensor(rollout.star3)
         old_logprobs = torch.tensor(rollout.logprobs)
+        ref_logprobs = None
+        if ref_model is not None:
+            with torch.no_grad():
+                ref_logprobs = ref_model.evaluate_actions(batch)[0]
 
         stats: dict[str, float] = {}
         for _epoch in range(cfg.epochs):
@@ -438,6 +466,22 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                 v_loss = F.smooth_l1_loss(value, returns[mb], beta=1.0)
                 aux = F.binary_cross_entropy_with_logits(star3_logit, star3_target[mb])
                 loss = pg + cfg.value_coef * v_loss - cfg.entropy_coef * entropy.mean() + cfg.aux_s3_coef * aux
+                kl = torch.zeros(())
+                if ref_logprobs is not None:
+                    # KL anchor to the BC policy: PPO alone drifts off the warm start within a few updates.
+                    kl = (logprob - ref_logprobs[mb]).mean()
+                    loss = loss + cfg.kl_coef * kl
+                sil_loss = torch.zeros(())
+                if cfg.sil_coef > 0.0 and len(elite_transitions) >= cfg.sil_batch:
+                    picks = [random.randrange(len(elite_transitions)) for _ in range(cfg.sil_batch)]
+                    elite_rollout = Rollout(
+                        tokens=[elite_transitions[i][0] for i in picks],
+                        actions=[elite_transitions[i][1] for i in picks],
+                    )
+                    elite_batch = _batch_from_rollout(elite_rollout)
+                    elogp = model.evaluate_actions(elite_batch)[0]
+                    sil_loss = -elogp.mean()
+                    loss = loss + cfg.sil_coef * sil_loss
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
@@ -447,6 +491,9 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                     "value_loss": round(float(v_loss.item()), 4),
                     "aux_s3_loss": round(float(aux.item()), 4),
                     "entropy": round(float(entropy.mean().item()), 4),
+                    "kl_loss": round(float(kl.item()), 4),
+                    "sil_loss": round(float(sil_loss.item()), 4),
+                    "elite_transitions": len(elite_transitions),
                 }
 
         evaluation = evaluate(model, eval_pool, loadout_engine, episodes=min(6, 3 * len(eval_pool)), cfg=cfg)
@@ -494,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--squad-size", type=int, default=6)
     parser.add_argument("--bc-episodes", type=int, default=0)
     parser.add_argument("--bc-epochs", type=int, default=3)
+    parser.add_argument("--kl-coef", type=float, default=0.15)
+    parser.add_argument("--sil-coef", type=float, default=0.2)
+    parser.add_argument("--sil-batch", type=int, default=64)
     parser.add_argument("--out", default="checkpoints/port_rl_policy.pt")
     args = parser.parse_args(argv)
 
@@ -509,6 +559,9 @@ def main(argv: list[str] | None = None) -> int:
         squad_size=args.squad_size,
         bc_episodes=args.bc_episodes,
         bc_epochs=args.bc_epochs,
+        kl_coef=args.kl_coef,
+        sil_coef=args.sil_coef,
+        sil_batch=args.sil_batch,
     )
     summary = train(
         args.stages.split(","),
