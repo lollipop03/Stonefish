@@ -9,6 +9,7 @@ zero PyQt5 imports, 100% read-only Safe Core).
 from __future__ import annotations
 
 import base64
+from dataclasses import replace as _dc_replace
 import json
 import tempfile
 import threading
@@ -43,10 +44,13 @@ from src.ml.active_learner import (
     recommend_tile_placements,
 )
 from src.sim.battle_sim import (
+    _parse_stage_runes,
     make_stage_card_hint,
     optimize_placements_with_simulator,
     simulate_stage_battle,
 )
+from src.sim.battle_sim_models import StageRuneModifiers
+from src.sim.sim_to_real_audit import audit_stage_gimmicks
 from src.sim.tactic_evolution import evolve_placements_with_simulator
 from src.ml.clear_records import ClearPlacement, ClearRecord, ClearRecordStore, ClearSquadMember
 from src.operators.combat import evaluate_loadout_cycle, evaluate_operator_with_skill
@@ -225,9 +229,54 @@ class StonefishApiService:
                 for s in op.skills
             ],
             "talents": [{"name": t.name, "description": t.description} for t in op.talents],
+            "modules": {
+                "count": int(op.modules.count),
+                "module_count": int(op.modules.count),
+                "equip_ids": list(op.modules.equip_ids),
+                "names": list(op.modules.names),
+                "module_names": list(op.modules.names),
+                "type_names": list(op.modules.type_names),
+            },
             "avatar_url": f"/api/avatar/{op.char_id}" if self._has_avatar(op.char_id) else None,
         }
         if full:
+            # Attach live simulator interpretation summary & audit notes per skill
+            try:
+                from src.sim.battle_sim import _build_ally_unit
+                from src.sim.skill_audit import audit_loadout_skill, summarize_ally_unit_skill
+
+                probe_stage = getattr(self, "_audit_probe_stage", None)
+                if probe_stage is None:
+                    probe_stage = self._stage_repo.load_stage("main_01-07")
+                    self._audit_probe_stage = probe_stage
+                melee_rc = next(
+                    ((c.row, c.col) for row in probe_stage.tile_grid for c in row if c.buildable_type == "MELEE"),
+                    (0, 0),
+                )
+                ranged_rc = next(
+                    ((c.row, c.col) for row in probe_stage.tile_grid for c in row if c.buildable_type == "RANGED"),
+                    melee_rc,
+                )
+                rc_p = ranged_rc if op.position == "RANGED" else melee_rc
+                lo_by_slot = {
+                    lo_i.skill_slot: lo_i
+                    for lo_i in self.loadout_engine.bundle.loadouts
+                    if lo_i.operator.char_id == op.char_id
+                }
+                for sk_dict in base["skills"]:
+                    lo_s = lo_by_slot.get(int(sk_dict["slot"]))
+                    if lo_s is not None:
+                        h_p = create_manual_placement_hint(probe_stage, lo_s, rc_p[0], rc_p[1], 0)
+                        u_p = _build_ally_unit(0, h_p, probe_stage, None)
+                        sk_dict["sim_summary"] = summarize_ally_unit_skill(u_p)
+                        iss = audit_loadout_skill(lo_s, u_p)
+                        if iss:
+                            sk_dict["sim_audit_issues"] = [
+                                {"severity": x.severity, "code": x.code, "message": x.message}
+                                for x in iss
+                            ]
+            except Exception:
+                pass
             base["trait_description"] = op.trait_description
             base["tags"] = list(op.tags)
             base["phases"] = [
@@ -246,8 +295,7 @@ class StonefishApiService:
                 for p in op.phases
             ]
             base["modules"] = {
-                "module_count": op.modules.count,
-                "module_names": list(op.modules.names),
+                **base["modules"],
                 "bonus_hp": op.modules.best_hp_bonus,
                 "bonus_atk": op.modules.best_atk_bonus,
                 "bonus_def": op.modules.best_def_bonus,
@@ -302,6 +350,13 @@ class StonefishApiService:
             lock_data = {}
         mm = self.advisor.model_manager
         pm = self.advisor.placement_model_manager
+        try:
+            from src.vision.portrait_matcher import get_default_portrait_matcher
+
+            portrait_matcher = get_default_portrait_matcher()
+            portrait_index_count = int(portrait_matcher.count) if portrait_matcher is not None else 0
+        except Exception:
+            portrait_index_count = 0
         return {
             "ok": True,
             "mode": "safe_core",
@@ -322,6 +377,7 @@ class StonefishApiService:
             "simplex_last_accuracy": round(float(getattr(mm, "last_accuracy", 0.0)), 4),
             "synergy_trained_samples": self.synergy_mgr.trained_samples,
             "placement_trained_samples": int(getattr(pm, "trained_examples", 0)) if pm is not None else 0,
+            "portrait_index_count": portrait_index_count,
         }
 
     def _reset_data_caches(self) -> None:
@@ -722,6 +778,23 @@ class StonefishApiService:
             sim_notes.append(f"영구방깎 -{e.def_down_flat:g}")
         if e.summon_enemy_id:
             sim_notes.append(f"소환 ×{e.summon_count}/{e.summon_cooldown:g}s")
+        if getattr(e, "hit_count", 1) >= 2:
+            sim_notes.append(f"평타 {e.hit_count}연타")
+        if getattr(e, "multi_target_count", 1) >= 2:
+            sim_notes.append(f"동시 {e.multi_target_count}타겟")
+        if getattr(e, "block_cost", 1) == 0:
+            sim_notes.append("저지불가")
+        elif getattr(e, "block_cost", 1) >= 2:
+            sim_notes.append(f"저지{e.block_cost}필요")
+        if getattr(e, "aura_dps", 0.0) > 0.0:
+            sim_notes.append(f"오라 {e.aura_dps:g}/s")
+        if getattr(e, "damage_reduction", 0.0) > 0.0:
+            dr_s = f"피해감소 {int(round(e.damage_reduction * 100))}%"
+            if getattr(e, "dmg_red_only_unblocked", False):
+                dr_s += "(비저지)"
+            sim_notes.append(dr_s)
+        if getattr(e, "has_phase_revive", False):
+            sim_notes.append(f"2P부활({e.phase_revive_duration:g}s)")
 
         return {
             "enemy_id": e.enemy_id,
@@ -886,15 +959,23 @@ class StonefishApiService:
         grade: int = 0,
         relic_ids: list[str] | tuple[str, ...] = (),
         ingots: int = 0,
+        challenge_mode: bool = False,
     ) -> dict[str, Any]:
         stage, is_ctx = self._load_stage_with_is_context(
             stage_query, grade=grade, relic_ids=relic_ids, ingots=ingots
         )
+        level_json = self._stage_repo.load_level_json_for_stage(stage.stage_id)
         recon = self.codebook.reconstruct_map(stage, top_motifs=10, top_similar_stages=5)
-        dmap = compute_stage_danger_map(stage)
+        dmap = compute_stage_danger_map(stage, level_json)
 
         rows = len(stage.tile_grid)
         cols = len(stage.tile_grid[0]) if rows else 0
+        runes = (
+            _parse_stage_runes(level_json, challenge_mode=bool(challenge_mode), map_rows=rows)
+            if level_json is not None
+            else StageRuneModifiers()
+        )
+        gimmick_audit = audit_stage_gimmicks(stage, level_json)
         grid_payload = [
             [
                 {
@@ -970,17 +1051,163 @@ class StonefishApiService:
             )[:32]
         ]
 
+        op_names_by_id = {o.char_id: o.name for o in self._all_operators_list()}
+        predefined_units_payload = [
+            {
+                "char_id": u.char_id,
+                "name": op_names_by_id.get(u.char_id, u.char_id),
+                "phase": int(u.phase),
+                "level": int(u.level),
+                "skill_slot": int(u.skill_slot),
+                "main_skill_lvl": int(u.main_skill_lvl),
+                "potential_rank": int(u.potential_rank),
+                "favor_percent": int(u.favor_percent),
+                "equip_id": str(u.equip_id or ""),
+                "equip_level": int(u.equip_level),
+                "pre_deployed": bool(u.pre_deployed),
+                "row": int(u.row),
+                "col": int(u.col),
+                "direction": int(u.direction),
+                "hidden": bool(u.hidden),
+            }
+            for u in stage.predefined_units
+        ]
+        predefined_squad_payload: list[dict[str, Any]] = []
+        predefined_placements_payload: list[dict[str, Any]] = []
+        if stage.predefined_units:
+            from src.ml.active_learner import TilePlacementHint
+            from src.operators.loadout import resolve_story_operator_loadout
+            from src.sim.battle_sim import apply_predefined_roster_overlay
+
+            non_hidden_pu = [pu for pu in stage.predefined_units if not pu.hidden]
+            if stage.is_predefined:
+                src_pu = (
+                    non_hidden_pu
+                    if any(not pu.pre_deployed for pu in non_hidden_pu)
+                    else list(stage.predefined_units)
+                )
+            else:
+                src_pu = [
+                    pu
+                    for pu in stage.predefined_units
+                    if pu.pre_deployed and pu.row >= 0 and pu.col >= 0
+                ]
+            if src_pu:
+                cur_ros = self._roster_store.load()
+                pre_ros = apply_predefined_roster_overlay(stage, cur_ros) or cur_ros
+                lo_by_cs = {
+                    (lo.operator.char_id, lo.skill_slot): lo
+                    for lo in self.loadout_engine.bundle.loadouts
+                }
+                lo_by_c: dict[str, OperatorLoadout] = {}
+                for lo in self.loadout_engine.bundle.loadouts:
+                    lo_by_c.setdefault(lo.operator.char_id, lo)
+                seen_pu_chars: set[str] = set()
+                for pu in src_pu:
+                    lo = lo_by_cs.get((pu.char_id, pu.skill_slot)) or lo_by_c.get(pu.char_id)
+                    if lo is None:
+                        lo = resolve_story_operator_loadout(pu.char_id, pu.skill_slot)
+                    if lo is None:
+                        continue
+                    if pu.char_id not in seen_pu_chars:
+                        seen_pu_chars.add(pu.char_id)
+                        predefined_squad_payload.append(
+                            {
+                                "char_id": lo.operator.char_id,
+                                "name": lo.operator.name,
+                                "skill_slot": int(lo.skill_slot),
+                                "rarity": int(lo.operator.rarity),
+                                "phase": int(pu.phase),
+                                "level": int(pu.level),
+                            }
+                        )
+                    if pu.pre_deployed and 0 <= pu.row < rows and 0 <= pu.col < cols:
+                        h = create_manual_placement_hint(
+                            stage,
+                            lo,
+                            pu.row,
+                            pu.col,
+                            pu.direction,
+                            roster=pre_ros,
+                            reason="스토리 사전 배치 (고정)",
+                        )
+                        pre_hint = TilePlacementHint(
+                            row=h.row,
+                            col=h.col,
+                            direction=h.direction,
+                            loadout=h.loadout,
+                            role_tag=h.role_tag,
+                            reason=h.reason,
+                            base_range_cells=h.base_range_cells,
+                            skill_range_cells=h.skill_range_cells,
+                            base_range_id=h.base_range_id,
+                            skill_range_label=h.skill_range_label,
+                            is_token=False,
+                            uses_deploy_limit=True,
+                            pre_deployed=True,
+                        )
+                        predefined_placements_payload.append(_serialize_placement_hint(pre_hint))
+        hotspots_payload = [
+            {
+                "row": int(h.row),
+                "col": int(h.col),
+                "threat": round(float(h.enemy_threat), 3),
+                "exposure": round(float(h.tile_exposure), 3),
+                "combined": round(float(h.combined), 3),
+                "level_kr": str(h.level_kr),
+                "dominant_enemies": list(h.dominant_enemies),
+                "reason_kr": str(h.reason_kr),
+            }
+            for h in dmap.hotspots
+        ]
+        runes_payload = {
+            "forbid_locations": sorted([[int(r), int(c)] for r, c in runes.forbid_locations]),
+            "excluded_char_ids": sorted(runes.excluded_char_ids),
+            "excluded_professions": sorted(runes.excluded_professions),
+            "global_lifepoint": runes.global_lifepoint,
+            "cost_recovery_mul": round(float(runes.cost_recovery_mul), 3),
+            "global_initial_cost_add": round(float(runes.global_initial_cost_add), 1),
+            "global_max_cost": runes.global_max_cost,
+            "global_placable_delta": int(runes.global_placable_delta),
+            "char_hp_mul": round(float(runes.char_hp_mul), 3),
+            "char_atk_mul": round(float(runes.char_atk_mul), 3),
+            "char_def_mul": round(float(runes.char_def_mul), 3),
+            "char_respawn_mul": round(float(runes.char_respawn_mul), 3),
+            "global_periodic_true_dps": round(float(runes.global_periodic_true_dps), 1),
+            "global_kill_dp_gain": round(float(runes.global_kill_dp_gain), 1),
+            "disable_natural_dp": bool(runes.disable_natural_dp),
+            "enemy_mul": {
+                str(eid): {str(ak): round(float(av), 3) for ak, av in attrs.items()}
+                for eid, attrs in (runes.enemy_mul or {}).items()
+            },
+        }
+        gimmick_audit_payload = {
+            "is_clean": bool(gimmick_audit.is_clean),
+            "unsupported_tiles": list(gimmick_audit.unsupported_tiles),
+            "unsupported_runes": list(gimmick_audit.unsupported_runes),
+            "unsupported_enemies": list(gimmick_audit.unsupported_enemies),
+            "unsupported_devices": list(gimmick_audit.unsupported_devices),
+        }
+
         return {
             "stage_id": stage.stage_id,
             "code": stage.code,
             "name": stage.name,
             "danger_level": stage.danger_level,
+            "challenge_mode": bool(challenge_mode),
+            "is_predefined": bool(stage.is_predefined),
             "character_limit": stage.character_limit,
             "max_life_point": stage.max_life_point,
             "initial_cost": stage.initial_cost,
             "rows": rows,
             "cols": cols,
             "roguelike_context": is_ctx,
+            "predefined_units": predefined_units_payload,
+            "predefined_squad": predefined_squad_payload,
+            "predefined_placements": predefined_placements_payload,
+            "danger_hotspots": hotspots_payload,
+            "runes": runes_payload,
+            "gimmick_audit": gimmick_audit_payload,
             "tile_grid": grid_payload,
             "routes_preview": routes_payload,
             "devices": devices_payload,
@@ -1337,8 +1564,53 @@ class StonefishApiService:
                     )
                 )
             else:
-                hints.append(create_manual_placement_hint(stage, lo, r, c, d))
+                hint = create_manual_placement_hint(stage, lo, r, c, d)
+                if bool(item.get("pre_deployed", False)):
+                    hint = _dc_replace(hint, pre_deployed=True)
+                hints.append(hint)
         return hints
+
+    @staticmethod
+    def _parse_rc_str_map(raw: Any) -> dict[tuple[int, int], str]:
+        out: dict[tuple[int, int], str] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                parts = str(k).split(",")
+                if len(parts) == 2 and str(v).strip():
+                    try:
+                        out[(int(parts[0]), int(parts[1]))] = str(v).strip()
+                    except ValueError:
+                        pass
+        return out
+
+    @staticmethod
+    def _parse_rc_set(raw: Any) -> set[tuple[int, int]]:
+        out: set[tuple[int, int]] = set()
+        if isinstance(raw, (list, tuple, set)):
+            for item in raw:
+                if isinstance(item, str):
+                    parts = item.split(",")
+                    if len(parts) == 2:
+                        try:
+                            out.add((int(parts[0]), int(parts[1])))
+                        except ValueError:
+                            pass
+                elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                    try:
+                        out.add((int(item[0]), int(item[1])))
+                    except (TypeError, ValueError):
+                        pass
+        return out
+
+    @staticmethod
+    def _serialize_mine_timings(raw: dict[tuple[int, int], Any]) -> dict[str, list[float | int]]:
+        out: dict[str, list[float | int]] = {}
+        for (r, c), v in raw.items():
+            if isinstance(v, (tuple, list)) and len(v) >= 2:
+                out[f"{r},{c}"] = [round(float(v[0]), 1), max(0, int(v[1]))]
+            else:
+                out[f"{r},{c}"] = [round(float(v), 1), 0]
+        return out
 
     def run_battle_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
         stage_query = str(payload.get("stage_id") or "").strip()
@@ -1353,30 +1625,34 @@ class StonefishApiService:
         )
         hints = self._build_hints_from_payload(stage, raw_pl)
         roster = self._roster_store.load()
+        raw_unit_specs = payload.get("unit_specs")
+        if isinstance(raw_unit_specs, dict) and raw_unit_specs:
+            roster = roster.model_copy(deep=True)
+            for cid, sp in raw_unit_specs.items():
+                if not isinstance(sp, dict) or not str(cid).strip():
+                    continue
+                prev = roster.entries.get(cid)
+                ph = max(0, min(2, int(sp.get("phase", prev.phase if prev else 2))))
+                lv = max(1, min(90, int(sp.get("level", prev.level if prev else 60))))
+                fav = max(0, min(100, int(sp.get("favor_percent", prev.favor_percent if prev else 100))))
+                roster.entries[cid] = RosterEntry(
+                    char_id=str(cid),
+                    owned=True,
+                    phase=ph,
+                    level=lv,
+                    favor_percent=fav,
+                    skill_level=prev.skill_level if prev is not None else None,
+                    potential_rank=prev.potential_rank if prev is not None else 0,
+                    equip_id=(prev.equip_id if (prev is not None and ph >= 2) else ""),
+                    equip_level=(prev.equip_level if (prev is not None and ph >= 2) else 0),
+                    skill_slot_override=prev.skill_slot_override if prev is not None else None,
+                )
         challenge = bool(payload.get("challenge_mode", False))
         respect_order = bool(payload.get("respect_input_order", False))
-        raw_sk = payload.get("skill_timings") or {}
-        raw_ret = payload.get("retreat_policies") or {}
+        skill_timings = self._parse_rc_str_map(payload.get("skill_timings"))
+        retreat_policies = self._parse_rc_str_map(payload.get("retreat_policies"))
         raw_redep = payload.get("redeploy_specs") or {}
         raw_mine_t = payload.get("mine_timings") or {}
-        skill_timings: dict[tuple[int, int], str] = {}
-        if isinstance(raw_sk, dict):
-            for k, v in raw_sk.items():
-                parts = str(k).split(",")
-                if len(parts) == 2 and str(v).strip():
-                    try:
-                        skill_timings[(int(parts[0]), int(parts[1]))] = str(v).strip()
-                    except ValueError:
-                        pass
-        retreat_policies: dict[tuple[int, int], str] = {}
-        if isinstance(raw_ret, dict):
-            for k, v in raw_ret.items():
-                parts = str(k).split(",")
-                if len(parts) == 2 and str(v).strip():
-                    try:
-                        retreat_policies[(int(parts[0]), int(parts[1]))] = str(v).strip()
-                    except ValueError:
-                        pass
         redeploy_specs: dict[tuple[int, int], dict[str, Any]] = {}
         if isinstance(raw_redep, dict):
             for k, v in raw_redep.items():
@@ -1405,9 +1681,18 @@ class StonefishApiService:
         sim_dt = 0.20
         if raw_dt is not None:
             try:
-                sim_dt = max(0.10, min(0.50, float(raw_dt)))
+                sim_dt = max(1.0 / 30.0, min(0.50, float(raw_dt)))
             except (TypeError, ValueError):
                 sim_dt = 0.20
+        raw_snap = payload.get("snapshot_interval")
+        snap_interval = 0.25
+        if raw_snap is not None:
+            try:
+                snap_interval = max(0.05, min(2.0, float(raw_snap)))
+            except (TypeError, ValueError):
+                snap_interval = 0.25
+        raw_native = payload.get("use_native")
+        use_native = None if raw_native is None else bool(raw_native)
         res = simulate_stage_battle(
             stage,
             hints,
@@ -1420,7 +1705,8 @@ class StonefishApiService:
             redeploy_specs=redeploy_specs or None,
             mine_timings=mine_timings or None,
             dt=sim_dt,
-            snapshot_interval=0.25,
+            snapshot_interval=snap_interval,
+            use_native=use_native,
         )
         return _serialize_sim_result(res)
 
@@ -1438,20 +1724,41 @@ class StonefishApiService:
         hints = self._build_hints_from_payload(stage, raw_pl)
         roster = self._roster_store.load()
         max_evals = max(6, min(48, int(payload.get("max_evals") or 24)))
+        retreat_policies = self._parse_rc_str_map(payload.get("retreat_policies"))
+        skill_timings = self._parse_rc_str_map(payload.get("skill_timings"))
+        locked_rcs = self._parse_rc_set(payload.get("locked_rcs"))
+        use_pt = bool(payload.get("use_placement_transformer", True))
         opt = optimize_placements_with_simulator(
             stage,
             hints,
             stage_repo=self._stage_repo,
             roster=roster,
+            retreat_policies=retreat_policies or None,
+            skill_timings=skill_timings or None,
             max_evals=max_evals,
+            locked_rcs=locked_rcs or None,
             placement_model=self.advisor.placement_model_manager,
+            use_placement_transformer=use_pt,
         )
         return {
             "improved": opt.improved,
             "initial_stars": opt.initial_stars,
             "final_stars": opt.final_stars,
+            "initial_leaks": opt.initial_leaks,
+            "final_leaks": opt.final_leaks,
+            "initial_duration_sec": round(float(opt.initial_duration_sec), 2),
+            "final_duration_sec": round(float(opt.final_duration_sec), 2),
+            "speed_bonus": round(float(opt.speed_bonus), 2),
+            "total_score": round(float(opt.total_score), 2),
+            "clear_variants_found": int(opt.clear_variants_found),
             "evals_used": opt.evals_used,
             "summary_kr": opt.summary_kr,
+            "retreat_policies": {f"{r},{c}": v for (r, c), v in (opt.retreat_policies or {}).items()},
+            "skill_timings": {f"{r},{c}": v for (r, c), v in (opt.skill_timings or {}).items()},
+            "redeploy_targets": {
+                f"{r},{c}": _serialize_placement_hint(h)
+                for (r, c), h in (opt.redeploy_targets or {}).items()
+            },
             "placements": [_serialize_placement_hint(p) for p in opt.placements],
             "sim": _serialize_sim_result(opt.sim_result),
         }
@@ -1496,8 +1803,11 @@ class StonefishApiService:
             raise ValueError("유효한 오퍼레이터 편성이 없습니다.")
 
         roster = self._roster_store.load()
-        pop_size = max(10, min(200, int(payload.get("population_size") or 100)))
-        elite_cnt = max(2, min(pop_size, int(payload.get("elite_count") or 10)))
+        evo_mode = str(payload.get("evolution_mode") or "placement").strip().lower()
+        if evo_mode not in ("placement", "squad", "spec"):
+            evo_mode = "placement"
+        pop_size = max(10, min(1000, int(payload.get("population_size") or 100)))
+        elite_cnt = max(2, min(pop_size, int(payload.get("elite_count") or max(10, pop_size // 10))))
         offspring = max(1, min(20, int(payload.get("offspring_per_elite") or 9)))
         max_gens = max(1, min(80, int(payload.get("max_generations") or 20)))
         maximize_clears = bool(payload.get("maximize_clears", True))
@@ -1506,6 +1816,64 @@ class StonefishApiService:
         polish_gens = max(0, min(3, int(payload.get("polish_generations_after_3star", 0))))
         seed = int(payload.get("seed") or 42)
         challenge = bool(payload.get("challenge_mode", False))
+        locked_rcs = self._parse_rc_set(payload.get("locked_rcs"))
+        req_cids = [str(x).strip() for x in (payload.get("required_char_ids") or ()) if str(x).strip()]
+        spec_dir = str(payload.get("spec_optimize_direction") or "minimize").strip().lower()
+        raw_eval_dt = payload.get("eval_dt")
+        eval_dt = 0.25
+        if raw_eval_dt is not None:
+            try:
+                eval_dt = max(1.0 / 30.0, min(0.50, float(raw_eval_dt)))
+            except (TypeError, ValueError):
+                eval_dt = 0.25
+        use_native = bool(payload.get("use_native", True))
+
+        cand_loadouts: list[OperatorLoadout] | None = None
+        if evo_mode == "squad":
+            pool_cap = max(12, min(120, int(payload.get("candidate_pool_size") or 48)))
+            eng = self.loadout_engine
+            # Pick best loadout per operator across all 8 professions (honoring user's owned roster if restricted)
+            best_by_cid: dict[str, OperatorLoadout] = {}
+            for lo_c in eng.bundle.loadouts:
+                op_c = lo_c.operator
+                if roster.restrict_to_owned and not roster.is_available(op_c.char_id):
+                    continue
+                prev_lo = best_by_cid.get(op_c.char_id)
+                if prev_lo is None or lo_c.skill_slot > prev_lo.skill_slot:
+                    best_by_cid[op_c.char_id] = lo_c
+            by_prof: dict[str, list[OperatorLoadout]] = {}
+            for lo_c in best_by_cid.values():
+                by_prof.setdefault(lo_c.operator.profession, []).append(lo_c)
+            for p_list in by_prof.values():
+                p_list.sort(
+                    key=lambda x: (
+                        x.operator.rarity,
+                        float(x.operator.kit.peak_skill_dps) + float(x.operator.effective_atk),
+                    ),
+                    reverse=True,
+                )
+            picked: list[OperatorLoadout] = list(loadouts)
+            picked_lids = {x.loadout_id for x in picked}
+            # Round-robin across professions so every tactical role is well represented
+            prof_order = ("WARRIOR", "SNIPER", "CASTER", "TANK", "MEDIC", "PIONEER", "SUPPORT", "SPECIAL")
+            idx_by_p = {p: 0 for p in prof_order}
+            while len(picked) < pool_cap:
+                added_any = False
+                for p in prof_order:
+                    pl = by_prof.get(p) or []
+                    while idx_by_p[p] < len(pl):
+                        cand = pl[idx_by_p[p]]
+                        idx_by_p[p] += 1
+                        if cand.loadout_id not in picked_lids:
+                            picked.append(cand)
+                            picked_lids.add(cand.loadout_id)
+                            added_any = True
+                            break
+                    if len(picked) >= pool_cap:
+                        break
+                if not added_any:
+                    break
+            cand_loadouts = picked
 
         evo = evolve_placements_with_simulator(
             stage,
@@ -1524,9 +1892,17 @@ class StonefishApiService:
             seed=seed,
             challenge_mode=challenge,
             seed_placements=seed_hints,
+            locked_rcs=locked_rcs or None,
+            eval_dt=eval_dt,
+            use_native=use_native,
+            evolution_mode=evo_mode,
+            candidate_loadouts=cand_loadouts,
+            required_char_ids=req_cids or None,
+            spec_optimize_direction=spec_dir,
         )
         diff = evo.difficulty
         return {
+            "evolution_mode": evo.evolution_mode,
             "generations_run": evo.generations_run,
             "total_evals": evo.total_evals,
             "cache_hits": evo.cache_hits,
@@ -1564,10 +1940,9 @@ class StonefishApiService:
             "skill_timings": {f"{r},{c}": v for (r, c), v in evo.skill_timings.items()},
             "retreat_policies": {f"{r},{c}": v for (r, c), v in evo.retreat_policies.items()},
             "redeploy_specs": {f"{r},{c}": v for (r, c), v in evo.redeploy_specs.items()},
-            "mine_timings": {
-                f"{r},{c}": round(float(v[0] if isinstance(v, (tuple, list)) else v), 1)
-                for (r, c), v in evo.mine_timings.items()
-            },
+            "mine_timings": self._serialize_mine_timings(evo.mine_timings),
+            "unit_specs": evo.unit_specs,
+            "spec_footprint": round(float(evo.spec_footprint), 4),
             "sim_dt": evo.sim_dt,
             "discovered_clears": [
                 {
@@ -1577,10 +1952,9 @@ class StonefishApiService:
                     "skill_timings": {f"{r},{c}": v for (r, c), v in dc.skill_timings.items()},
                     "retreat_policies": {f"{r},{c}": v for (r, c), v in dc.retreat_policies.items()},
                     "redeploy_specs": {f"{r},{c}": v for (r, c), v in dc.redeploy_specs.items()},
-                    "mine_timings": {
-                        f"{r},{c}": round(float(v[0] if isinstance(v, (tuple, list)) else v), 1)
-                        for (r, c), v in dc.mine_timings.items()
-                    },
+                    "mine_timings": self._serialize_mine_timings(dc.mine_timings),
+                    "unit_specs": dc.unit_specs,
+                    "spec_footprint": round(float(dc.spec_footprint), 4),
                     "placements": [_serialize_placement_hint(p) for p in dc.placements],
                     "sim": _serialize_sim_result(dc.sim_result),
                 }
@@ -2114,7 +2488,18 @@ class StonefishApiService:
             "default_max_level": r.default_max_level,
             "owned_count": sum(1 for e in r.entries.values() if e.owned),
             "entries": {
-                cid: {"char_id": e.char_id, "owned": e.owned, "phase": e.phase, "level": e.level}
+                cid: {
+                    "char_id": e.char_id,
+                    "owned": e.owned,
+                    "phase": e.phase,
+                    "level": e.level,
+                    "favor_percent": int(e.favor_percent),
+                    "skill_level": e.skill_level,
+                    "potential_rank": int(e.potential_rank),
+                    "equip_id": str(e.equip_id or ""),
+                    "equip_level": int(e.equip_level),
+                    "skill_slot_override": e.skill_slot_override,
+                }
                 for cid, e in r.entries.items()
             },
         }
@@ -2130,39 +2515,56 @@ class StonefishApiService:
             for cid, ent in updates.items():
                 if not isinstance(ent, dict):
                     continue
+                prev = r.entries.get(cid)
+                raw_favor = ent.get("favor_percent", prev.favor_percent if prev is not None else 100)
+                favor_pct = max(0, min(100, int(100 if raw_favor is None else raw_favor)))
+
+                if "skill_level" in ent:
+                    raw_sk = ent["skill_level"]
+                    sk_lvl = (
+                        None
+                        if raw_sk is None or str(raw_sk).strip() == "" or int(raw_sk) <= 0
+                        else max(1, min(10, int(raw_sk)))
+                    )
+                else:
+                    sk_lvl = prev.skill_level if prev is not None else None
+
+                raw_pot = ent.get("potential_rank", prev.potential_rank if prev is not None else 0)
+                pot_rank = max(0, min(5, int(0 if raw_pot is None else raw_pot)))
+
+                eq_id = str(
+                    ent.get("equip_id", prev.equip_id if prev is not None else "") or ""
+                ).strip()
+                raw_eq_lv = ent.get("equip_level", prev.equip_level if prev is not None else 0)
+                eq_lv = max(0, min(3, int(0 if raw_eq_lv is None else raw_eq_lv))) if eq_id else 0
+
+                if "skill_slot_override" in ent:
+                    raw_sso = ent["skill_slot_override"]
+                    sso = (
+                        None
+                        if raw_sso is None or str(raw_sso).strip() == ""
+                        else max(0, min(3, int(raw_sso)))
+                    )
+                else:
+                    sso = prev.skill_slot_override if prev is not None else None
+
                 r.entries[cid] = RosterEntry(
                     char_id=cid,
-                    owned=bool(ent.get("owned", True)),
-                    phase=max(0, min(2, int(ent.get("phase", 2)))),
-                    level=max(1, min(90, int(ent.get("level", 60)))),
+                    owned=bool(ent.get("owned", prev.owned if prev is not None else True)),
+                    phase=max(0, min(2, int(ent.get("phase", prev.phase if prev is not None else 2)))),
+                    level=max(1, min(90, int(ent.get("level", prev.level if prev is not None else 60)))),
+                    favor_percent=favor_pct,
+                    skill_level=sk_lvl,
+                    potential_rank=pot_rank,
+                    equip_id=eq_id,
+                    equip_level=eq_lv,
+                    skill_slot_override=sso,
                 )
         self._roster_store.save(r)
         return self.get_roster()
 
-    def scan_roster_base64_images(self, payload: dict[str, Any]) -> dict[str, Any]:
-        raw_imgs = payload.get("images") or []
-        if not raw_imgs:
-            raise ValueError("스캔할 이미지(images)가 필요합니다.")
-        ops = self._all_operators_list()
+    def _format_roster_scan_result(self, res: Any) -> dict[str, Any]:
         cur_roster = self._roster_store.load()
-        with tempfile.TemporaryDirectory() as td:
-            paths: list[Path] = []
-            for idx, item in enumerate(raw_imgs[:12]):
-                data_url = str(item.get("data_url") or item.get("base64") or "")
-                if not data_url:
-                    continue
-                b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
-                raw_bytes = base64.b64decode(b64)
-                ext = ".jpg" if "jpeg" in data_url[:40].lower() else ".png"
-                fp = Path(td) / f"scan_{idx}{ext}"
-                fp.write_bytes(raw_bytes)
-                paths.append(fp)
-            if not paths:
-                raise ValueError("디코딩 가능한 이미지가 없습니다.")
-            from src.vision.roster_scanner import scan_roster_images
-
-            res = scan_roster_images(paths, ops)
-
         return {
             "ok": True,
             "engine_used": res.engine_used,
@@ -2191,6 +2593,63 @@ class StonefishApiService:
                 for it in res.items
             ],
         }
+
+    def scan_roster_base64_images(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raw_imgs = payload.get("images") or []
+        if not raw_imgs:
+            raise ValueError("스캔할 이미지(images)가 필요합니다.")
+        ops = self._all_operators_list()
+        from src.vision.roster_scanner import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, scan_roster_media
+
+        allowed_exts = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+        with tempfile.TemporaryDirectory() as td:
+            paths: list[Path] = []
+            for idx, item in enumerate(raw_imgs[:12]):
+                data_url = str(item.get("data_url") or item.get("base64") or "")
+                if not data_url:
+                    continue
+                b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
+                raw_bytes = base64.b64decode(b64)
+                orig_name = str(item.get("name") or "")
+                orig_ext = Path(orig_name).suffix.lower()
+                if orig_ext in allowed_exts:
+                    ext = orig_ext
+                elif "jpeg" in data_url[:40].lower() or "jpg" in data_url[:40].lower():
+                    ext = ".jpg"
+                elif "mp4" in data_url[:40].lower():
+                    ext = ".mp4"
+                elif "webm" in data_url[:40].lower():
+                    ext = ".webm"
+                else:
+                    ext = ".png"
+                fp = Path(td) / f"scan_{idx}{ext}"
+                fp.write_bytes(raw_bytes)
+                paths.append(fp)
+            if not paths:
+                raise ValueError("디코딩 가능한 미디어 파일이 없습니다.")
+            res = scan_roster_media(paths, ops)
+        return self._format_roster_scan_result(res)
+
+    def scan_roster_raw_media(self, raw_bytes: bytes, *, filename: str = "upload.mp4") -> dict[str, Any]:
+        """Scan a single raw uploaded image or scrolling roster video (MP4/MKV/AVI/MOV/WEBM)."""
+        if not raw_bytes:
+            raise ValueError("업로드된 미디어 파일이 비어 있습니다.")
+        from src.vision.roster_scanner import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, scan_roster_media
+
+        allowed_exts = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+        safe_name = Path(filename or "upload.mp4").name
+        ext = Path(safe_name).suffix.lower()
+        if ext not in allowed_exts:
+            raise ValueError(
+                f"지원하지 않는 파일 형식입니다: '{ext or safe_name}'. "
+                f"지원 형식: {', '.join(sorted(allowed_exts))}"
+            )
+        ops = self._all_operators_list()
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / f"media_0{ext}"
+            fp.write_bytes(raw_bytes)
+            res = scan_roster_media([fp], ops)
+        return self._format_roster_scan_result(res)
 
     def apply_scanned_roster_items(self, payload: dict[str, Any]) -> dict[str, Any]:
         from src.vision.roster_scanner import ScannedRosterItem, apply_scanned_roster
@@ -2243,6 +2702,19 @@ class StonefishApiService:
             "downloaded": int(summary.downloaded),
             "skipped": int(summary.skipped),
             "failed": int(summary.failed),
+        }
+
+    def sync_portrait_index_api(self) -> dict[str, Any]:
+        from src.vision.portrait_matcher import sync_portrait_index
+
+        summary = sync_portrait_index(self._all_operators_list())
+        return {
+            "ok": True,
+            "total_available": int(summary.total_available),
+            "indexed_count": int(summary.indexed_count),
+            "newly_downloaded": int(summary.newly_downloaded),
+            "reused_count": int(summary.reused_count),
+            "failed_count": int(summary.failed_count),
         }
 
     # ------------------------------------------------------------------ 6. Roguelike (IS2~6) Hub & Draft Copilot

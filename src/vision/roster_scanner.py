@@ -2047,5 +2047,9 @@ def apply_scanned_roster(
             level=level,
             favor_percent=prev.favor_percent if prev is not None else 100,
             skill_level=prev.skill_level if prev is not None else None,
+            potential_rank=prev.potential_rank if prev is not None else 0,
+            equip_id=prev.equip_id if prev is not None else "",
+            equip_level=prev.equip_level if prev is not None else 0,
+            skill_slot_override=prev.skill_slot_override if prev is not None else None,
         )
     return updated

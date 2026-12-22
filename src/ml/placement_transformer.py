@@ -2248,6 +2248,7 @@ _SUPPORTED_SIM_TILES: frozenset[str] = frozenset(
         "tile_flystart",
         "tile_end",
         "tile_forbidden",
+        "tile_empty",
         "tile_floor",
         "tile_fence",
         "tile_fence_bound",
@@ -2290,7 +2291,6 @@ _UNSUPPORTED_RUNE_KEYS: frozenset[str] = frozenset(
     }
 )
 _UNSUPPORTED_ENEMY_GIMMICKS: dict[str, str] = {
-    "enemy_1080_sotidp": "유격대 전령병(맵 전체 경보/각성 버프 미구현)",
     "enemy_3001_upeopl": "우르수스 평민(보호 대상 민간인 미구현)",
     "enemy_1313_wdfmr": "노포트 평민(시야/민간인 판별 미구현)",
     "enemy_1314_wdnjd": "밀정(시야 판별 미구현)",

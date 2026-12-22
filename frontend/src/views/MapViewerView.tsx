@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type ActiveLearningQueryItem,
@@ -6,6 +6,8 @@ import {
   type BattleSimResult,
   type CustomSquadEvalResponse,
   type DiscoveredClearVariant,
+  type EvolutionMode,
+  type MineTimingValue,
   type MinSpecResponse,
   type MotifShare,
   type OperatorItem,
@@ -18,8 +20,13 @@ import {
   type StageGalleryResponse,
   type StageListItem,
   type TileCell,
+  type UnitSpecOverride,
 } from "../api/client";
-import { TacticalMapCanvas, type RangeDisplayMode } from "../components/TacticalMapCanvas";
+import {
+  TacticalMapCanvas,
+  type DangerDisplayMode,
+  type RangeDisplayMode,
+} from "../components/TacticalMapCanvas";
 import { getEnumUrlParam, getUrlParam, updateUrlParams } from "../utils/urlState";
 
 const STAGE_TYPES = [
@@ -162,20 +169,29 @@ export const MapViewerView: React.FC<Props> = ({
   // Battle Simulation & Playback + Event Timeline
   const [verifyWithSim, setVerifyWithSim] = useState(true);
   const [challengeMode, setChallengeMode] = useState(false);
+  const [dangerMode, setDangerMode] = useState<DangerDisplayMode>("combined");
+  const [respectInputOrder, setRespectInputOrder] = useState(true);
+  const [lockedRcs, setLockedRcs] = useState<string[]>([]);
+  const [editingRedeployRc, setEditingRedeployRc] = useState<string | null>(null);
   const [simResult, setSimResult] = useState<BattleSimResult | null>(null);
   const [evoResult, setEvoResult] = useState<BattleEvolutionResponse | null>(null);
   const [activeEvoClearIdx, setActiveEvoClearIdx] = useState(0);
   const [simSkillTimings, setSimSkillTimings] = useState<Record<string, string>>({});
   const [simRetreatPolicies, setSimRetreatPolicies] = useState<Record<string, string>>({});
   const [simRedeploySpecs, setSimRedeploySpecs] = useState<Record<string, RedeploySpec>>({});
-  const [simMineTimings, setSimMineTimings] = useState<Record<string, number>>({});
+  const [simMineTimings, setSimMineTimings] = useState<Record<string, MineTimingValue>>({});
+  const [simUnitSpecs, setSimUnitSpecs] = useState<Record<string, UnitSpecOverride>>({});
+  const [evoMode, setEvoMode] = useState<EvolutionMode>("placement");
+  const [evoPopSize, setEvoPopSize] = useState<number>(100);
   const [evoMaxGens, setEvoMaxGens] = useState<number>(35);
   const [simDt, setSimDt] = useState<number | undefined>(undefined);
   const [simFrameIdx, setSimFrameIdx] = useState(0);
   const [simPlaying, setSimPlaying] = useState(false);
-  const [simSpeed, setSimSpeed] = useState(1);
+  const [simSpeed, setSimSpeed] = useState(2);
   const [showSimEvents, setShowSimEvents] = useState(false);
+  const [simEventFilter, setSimEventFilter] = useState<"all" | "key" | "danger" | "deploy">("all");
   const [showEvoDetails, setShowEvoDetails] = useState(true);
+  const prevLoadedStageRef = useRef<string>("");
 
   // Enemy Handbook detail selection
   const [selectedEnemy, setSelectedEnemy] = useState<StageEnemyDetail | null>(null);
@@ -376,20 +392,51 @@ export const MapViewerView: React.FC<Props> = ({
     setSquadEval(null);
     setPatternRec(null);
     setPlacements([]);
+    const stageChanged = prevLoadedStageRef.current !== selectedStageId;
+    prevLoadedStageRef.current = selectedStageId;
     setSimResult(null);
-    setEvoResult(null);
-    setActiveEvoClearIdx(0);
-    setSimSkillTimings({});
-    setSimRetreatPolicies({});
-    setSimDt(undefined);
     setSimPlaying(false);
-    setSelectedTile(null);
-    setSelectedEnemy(null);
-    setCopilotJsonText(null);
+    if (stageChanged) {
+      setEvoResult(null);
+      setActiveEvoClearIdx(0);
+      setSimSkillTimings({});
+      setSimRetreatPolicies({});
+      setSimRedeploySpecs({});
+      setSimMineTimings({});
+      setSimUnitSpecs({});
+      setLockedRcs([]);
+      setEditingRedeployRc(null);
+      setSimDt(undefined);
+      setSelectedTile(null);
+      setSelectedEnemy(null);
+      setCopilotJsonText(null);
+    }
     api
-      .stageDetail(selectedStageId, { grade: isGrade, relicIds: isRelicIds, ingots: isIngots })
+      .stageDetail(selectedStageId, {
+        grade: isGrade,
+        relicIds: isRelicIds,
+        ingots: isIngots,
+        challengeMode,
+      })
       .then((d) => {
-        if (alive) setDetail(d);
+        if (!alive) return;
+        setDetail(d);
+        if (
+          stageChanged &&
+          !(incomingSquad && incomingSquad.length > 0) &&
+          d.predefined_squad &&
+          d.predefined_squad.length > 0
+        ) {
+          setSquad(d.predefined_squad);
+          setPlacements(d.predefined_placements || []);
+          const preCnt = (d.predefined_placements || []).length;
+          setBanner({
+            kind: "info",
+            text: `${d.is_predefined ? "고정 편성" : "사전 배치"} 오퍼레이터 ${d.predefined_squad.length}명${
+              preCnt > 0 ? ` (맵 사전배치 ${preCnt}기)` : ""
+            }을 자동으로 불러왔습니다.`,
+          });
+        }
       })
       .catch((e) => {
         if (alive) setBanner({ kind: "error", text: String(e) });
@@ -400,7 +447,7 @@ export const MapViewerView: React.FC<Props> = ({
     return () => {
       alive = false;
     };
-  }, [selectedStageId, isGrade, isRelicIds, isIngots]);
+  }, [selectedStageId, isGrade, isRelicIds, isIngots, challengeMode]);
 
   useEffect(() => {
     if (!opSearch.trim()) {
@@ -437,6 +484,95 @@ export const MapViewerView: React.FC<Props> = ({
   const handleSimPlaybackEnd = useCallback(() => {
     setSimPlaying(false);
   }, []);
+
+  // Keyboard shortcuts during simulation playback: Space (Play/Pause), Left/Right (Frame Step)
+  useEffect(() => {
+    if (!simResult || simResult.frames.length === 0) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && target.closest("input, select, textarea, [contenteditable]")) return;
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        setSimPlaying((p) => !p);
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        setSimPlaying(false);
+        setSimFrameIdx((idx) => Math.max(0, idx - 1));
+      } else if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        setSimPlaying(false);
+        setSimFrameIdx((idx) => Math.min(simResult.frames.length - 1, idx + 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [simResult]);
+
+  const seekSimToTime = (timeSec: number) => {
+    if (!simResult || simResult.frames.length === 0) return;
+    let bestIdx = 0;
+    let bestDiff = Math.abs(simResult.frames[0].time_sec - timeSec);
+    for (let i = 1; i < simResult.frames.length; i++) {
+      const diff = Math.abs(simResult.frames[i].time_sec - timeSec);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    setSimPlaying(false);
+    setSimFrameIdx(bestIdx);
+  };
+
+  const movePlacementOrder = (idx: number, delta: -1 | 1) => {
+    setPlacements((prev) => {
+      const nextIdx = idx + delta;
+      if (nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+    setSimResult(null);
+  };
+
+  const toggleLockTile = (rcKey: string) => {
+    setLockedRcs((prev) =>
+      prev.includes(rcKey) ? prev.filter((k) => k !== rcKey) : [...prev, rcKey]
+    );
+  };
+
+  const cycleSquadUnitSkill = async (charId: string) => {
+    const curUnit = squad.find((u) => u.char_id === charId);
+    if (!curUnit) return;
+    const maxSlot = curUnit.rarity >= 6 ? 3 : curUnit.rarity >= 4 ? 2 : 1;
+    const nextSlot = curUnit.skill_slot >= maxSlot ? 1 : curUnit.skill_slot + 1;
+    setSquad((prev) =>
+      prev.map((u) => (u.char_id === charId ? { ...u, skill_slot: nextSlot } : u))
+    );
+    const placed = placements.find((p) => !p.is_token && p.char_id === charId);
+    if (placed && detail) {
+      try {
+        const updated = await api.manualPlacementRange({
+          stage_id: detail.stage_id,
+          char_id: charId,
+          skill_slot: nextSlot,
+          row: placed.row,
+          col: placed.col,
+          direction: placed.direction,
+        });
+        setPlacements((prev) =>
+          prev.map((p) =>
+            !p.is_token && p.char_id === charId ? { ...updated, pre_deployed: p.pre_deployed } : p
+          )
+        );
+      } catch {
+        setPlacements((prev) =>
+          prev.map((p) => (!p.is_token && p.char_id === charId ? { ...p, skill_slot: nextSlot } : p))
+        );
+      }
+      setSimResult(null);
+    }
+  };
 
   const tileCommentCounts = useMemo(() => {
     if (!detail) return {};
@@ -513,14 +649,22 @@ export const MapViewerView: React.FC<Props> = ({
     } catch {
       // fallback to basic single-cell range
     }
-    setPlacements((prev) => [
-      ...prev.filter((p) => p.char_id !== unit.char_id && !(p.row === row && p.col === col)),
-      hint,
-    ]);
+    setPlacements((prev) => {
+      const existingIdx = prev.findIndex(
+        (p) => !p.is_token && p.char_id === unit.char_id && p.row === row && p.col === col
+      );
+      if (existingIdx >= 0) {
+        // In-place rotation / update at same tile preserves deploy order and policies
+        const copy = [...prev];
+        copy[existingIdx] = { ...hint, pre_deployed: prev[existingIdx].pre_deployed };
+        return copy;
+      }
+      return [
+        ...prev.filter((p) => p.char_id !== unit.char_id && !(p.row === row && p.col === col)),
+        hint,
+      ];
+    });
     setSimResult(null);
-    setSimSkillTimings({});
-    setSimRetreatPolicies({});
-    setSimDt(undefined);
     setBanner({
       kind: "ok",
       text: `${unit.name} → ${formatMapCoord(row, col)} ${DIR_LABELS[direction % 4]} 배치 완료`,
@@ -588,11 +732,6 @@ export const MapViewerView: React.FC<Props> = ({
         mineHint,
       ]);
       setSimResult(null);
-      setSimSkillTimings({});
-      setSimRetreatPolicies({});
-      setSimRedeploySpecs({});
-      setSimMineTimings({});
-      setSimDt(undefined);
       setBanner({
         kind: "ok",
         text: `${stageCard.name} → ${formatMapCoord(row, col)} 설치 완료 (잔여 ${Math.max(
@@ -620,13 +759,33 @@ export const MapViewerView: React.FC<Props> = ({
   };
 
   const handleRetreatPlacement = (p: PlacementHint) => {
+    const rcKey = `${p.row},${p.col}`;
     setPlacements((prev) =>
       prev.filter((x) => !(x.char_id === p.char_id && x.row === p.row && x.col === p.col))
     );
     setSimResult(null);
-    setSimSkillTimings({});
-    setSimRetreatPolicies({});
-    setSimDt(undefined);
+    setSimSkillTimings((prev) => {
+      const next = { ...prev };
+      delete next[rcKey];
+      return next;
+    });
+    setSimRetreatPolicies((prev) => {
+      const next = { ...prev };
+      delete next[rcKey];
+      return next;
+    });
+    setSimRedeploySpecs((prev) => {
+      const next = { ...prev };
+      delete next[rcKey];
+      return next;
+    });
+    setSimMineTimings((prev) => {
+      const next = { ...prev };
+      delete next[rcKey];
+      return next;
+    });
+    setLockedRcs((prev) => prev.filter((k) => k !== rcKey));
+    if (editingRedeployRc === rcKey) setEditingRedeployRc(null);
     setBanner({ kind: "info", text: `${p.name} 퇴각됨` });
   };
 
@@ -838,14 +997,16 @@ export const MapViewerView: React.FC<Props> = ({
         role_tag: p.role_tag,
         uses_deploy_limit: p.uses_deploy_limit,
         owner_rc: p.owner_rc,
+        pre_deployed: Boolean(p.pre_deployed),
         base_range_cells: p.base_range_cells,
         skill_range_cells: p.skill_range_cells,
       }));
-      const res = await api.runBattleSim(detail.stage_id, payload, challengeMode, isOpts, true, {
+      const res = await api.runBattleSim(detail.stage_id, payload, challengeMode, isOpts, respectInputOrder, {
         skill_timings: Object.keys(simSkillTimings).length > 0 ? simSkillTimings : undefined,
         retreat_policies: Object.keys(simRetreatPolicies).length > 0 ? simRetreatPolicies : undefined,
         redeploy_specs: Object.keys(simRedeploySpecs).length > 0 ? simRedeploySpecs : undefined,
         mine_timings: Object.keys(simMineTimings).length > 0 ? simMineTimings : undefined,
+        unit_specs: Object.keys(simUnitSpecs).length > 0 ? simUnitSpecs : undefined,
         dt: simDt,
       });
       setSimResult(res);
@@ -880,14 +1041,23 @@ export const MapViewerView: React.FC<Props> = ({
         role_tag: p.role_tag,
         uses_deploy_limit: p.uses_deploy_limit,
         owner_rc: p.owner_rc,
+        pre_deployed: Boolean(p.pre_deployed),
         base_range_cells: p.base_range_cells,
         skill_range_cells: p.skill_range_cells,
       }));
-      const res = await api.optimizeBattlePlacements(detail.stage_id, payload, 20, isOpts);
+      const lockedPairs: [number, number][] = lockedRcs
+        .map((k) => k.split(",").map(Number))
+        .filter((a) => a.length === 2 && !Number.isNaN(a[0]) && !Number.isNaN(a[1]))
+        .map((a) => [a[0], a[1]]);
+      const res = await api.optimizeBattlePlacements(detail.stage_id, payload, 24, isOpts, {
+        skill_timings: Object.keys(simSkillTimings).length > 0 ? simSkillTimings : undefined,
+        retreat_policies: Object.keys(simRetreatPolicies).length > 0 ? simRetreatPolicies : undefined,
+        locked_rcs: lockedPairs.length > 0 ? lockedPairs : undefined,
+      });
       setPlacements(res.placements);
       setEvoResult(null);
-      setSimSkillTimings({});
-      setSimRetreatPolicies({});
+      setSimSkillTimings(res.skill_timings || {});
+      setSimRetreatPolicies(res.retreat_policies || {});
       setSimRedeploySpecs({});
       setSimMineTimings({});
       setSimDt(undefined);
@@ -912,7 +1082,27 @@ export const MapViewerView: React.FC<Props> = ({
     setSimRetreatPolicies(variant.retreat_policies || {});
     setSimRedeploySpecs(variant.redeploy_specs || {});
     setSimMineTimings(variant.mine_timings || {});
+    setSimUnitSpecs(variant.unit_specs || {});
     setSimDt(variant.sim_dt);
+    // Sync squad list when squad-evolution swapped operators
+    if (variant.placements.length > 0) {
+      const nextSq: CustomSquadUnit[] = [];
+      for (const p of variant.placements) {
+        if (!p.is_token && !nextSq.some((u) => u.char_id === p.char_id)) {
+          const prevU = squad.find((u) => u.char_id === p.char_id);
+          const sp = variant.unit_specs?.[p.char_id];
+          nextSq.push({
+            char_id: p.char_id,
+            name: p.name,
+            skill_slot: p.skill_slot,
+            rarity: prevU?.rarity ?? 6,
+            phase: sp?.phase ?? prevU?.phase ?? 2,
+            level: sp?.level ?? prevU?.level ?? 60,
+          });
+        }
+      }
+      if (nextSq.length > 0) setSquad(nextSq);
+    }
     setSimResult(variant.sim);
     setSimFrameIdx(0);
     setSimPlaying(true);
@@ -937,21 +1127,51 @@ export const MapViewerView: React.FC<Props> = ({
       return;
     }
     const isLowOp = sqPayload.length <= 3;
+    const modeLabel =
+      evoMode === "squad"
+        ? "편성+배치 진화"
+        : evoMode === "spec"
+        ? "최소 육성(Lv·신뢰) 진화"
+        : "배치 진화";
+    const eliteCnt = Math.max(10, Math.round(evoPopSize * 0.1));
     setBusyMsg(
-      `진화 배치 탐색 실행 중 (최대 ${evoMaxGens}세대 · Rust 병렬 시뮬 · Dynamic Threat${
-        isLowOp ? " · 소수 인원 3★ 탐색" : ""
+      `${modeLabel} 실행 중 (${evoPopSize}개체 × 최대 ${evoMaxGens}세대 · Rust Zero-JSON 병렬${
+        isLowOp ? " · 소수 인원 3★" : ""
       })...`
     );
     setBanner(null);
     setEvoResult(null);
     try {
+      const lockedPairs: [number, number][] = lockedRcs
+        .map((k) => k.split(",").map(Number))
+        .filter((a) => a.length === 2 && !Number.isNaN(a[0]) && !Number.isNaN(a[1]))
+        .map((a) => [a[0], a[1]]);
+      const seedPl =
+        placements.length > 0
+          ? placements.map((p) => ({
+              char_id: p.char_id,
+              skill_slot: p.skill_slot,
+              row: p.row,
+              col: p.col,
+              direction: p.direction,
+              is_token: Boolean(p.is_token),
+              token_name: p.token_name || "",
+              pre_deployed: Boolean(p.pre_deployed),
+            }))
+          : undefined;
       const res = await api.evolveBattlePlacements(detail.stage_id, sqPayload, {
-        populationSize: 100,
-        eliteCount: 10,
+        placements: seedPl,
+        lockedRcs: lockedPairs.length > 0 ? lockedPairs : undefined,
+        evolutionMode: evoMode,
+        candidatePoolSize: 48,
+        requiredCharIds: requiredOps.map((r) => r.char_id),
+        specOptimizeDirection: "minimize",
+        populationSize: evoPopSize,
+        eliteCount: eliteCnt,
         offspringPerElite: 9,
         maxGenerations: evoMaxGens,
-        maximizeClears: !isLowOp,
-        targetClearRatio: 0.7,
+        maximizeClears: evoMode === "placement" ? !isLowOp : true,
+        targetClearRatio: evoMode === "spec" ? 0.95 : 0.7,
         plateauPatience: evoMaxGens >= 25 ? 6 : 3,
         polishGenerations: isLowOp ? 1 : 0,
         challengeMode,
@@ -969,6 +1189,7 @@ export const MapViewerView: React.FC<Props> = ({
         setSimRetreatPolicies(res.retreat_policies || {});
         setSimRedeploySpecs(res.redeploy_specs || {});
         setSimMineTimings(res.mine_timings || {});
+        setSimUnitSpecs(res.unit_specs || {});
         setSimDt(res.sim_dt);
         setSimResult(res.sim);
         setSimFrameIdx(0);
@@ -1420,6 +1641,19 @@ export const MapViewerView: React.FC<Props> = ({
             >
               위험도
             </button>
+            {showDanger && (
+              <select
+                className="sf-select"
+                style={{ padding: "3px 5px", fontSize: 11 }}
+                value={dangerMode}
+                onChange={(e) => setDangerMode(e.target.value as DangerDisplayMode)}
+                title="위험도 오버레이 모드"
+              >
+                <option value="combined">통합</option>
+                <option value="threat">적 위협</option>
+                <option value="exposure">피격 노출</option>
+              </select>
+            )}
             <select
               className="sf-select"
               style={{ padding: "3px 6px", fontSize: 11 }}
@@ -1472,15 +1706,49 @@ export const MapViewerView: React.FC<Props> = ({
             >
               ▶ 모의전투
             </button>
+            <button
+              className="sf-btn sm"
+              disabled={!detail || placements.length === 0 || Boolean(busyMsg)}
+              onClick={handleOptimizeSim}
+              title="현재 배치를 시뮬레이터로 반복 평가하여 배치·방향·순서·전술을 자동 최적화"
+            >
+              🎯 최적화
+            </button>
             {advancedMode && (
               <>
+                <select
+                  className="sf-select"
+                  value={evoMode}
+                  onChange={(e) => setEvoMode(e.target.value as EvolutionMode)}
+                  disabled={Boolean(busyMsg)}
+                  title="진화 탐색 모드 (배치 고정 / 편성 변경 / 최소 레벨·신뢰도 탐색)"
+                  style={{ padding: "2px 5px", fontSize: 11 }}
+                >
+                  <option value="placement">배치 진화</option>
+                  <option value="squad">편성+배치 진화</option>
+                  <option value="spec">최소 육성(Lv·신뢰)</option>
+                </select>
+                <select
+                  className="sf-select"
+                  value={evoPopSize}
+                  onChange={(e) => setEvoPopSize(Number(e.target.value) || 100)}
+                  disabled={Boolean(busyMsg)}
+                  title="세대당 진화 개체수 (Rust Zero-JSON: 500개체 ≈ 0.2초/세대)"
+                  style={{ padding: "2px 5px", fontSize: 11, width: 76 }}
+                >
+                  <option value={100}>100개체</option>
+                  <option value={200}>200개체</option>
+                  <option value={300}>300개체</option>
+                  <option value={500}>500개체</option>
+                  <option value={1000}>1000개체</option>
+                </select>
                 <select
                   className="sf-select"
                   value={evoMaxGens}
                   onChange={(e) => setEvoMaxGens(Number(e.target.value) || 35)}
                   disabled={Boolean(busyMsg)}
-                  title="진화 탐색 최대 세대 수 (Rust 병렬 엔진: 45세대 ≈ 11초)"
-                  style={{ padding: "2px 6px", fontSize: 11, width: 74 }}
+                  title="진화 탐색 최대 세대 수"
+                  style={{ padding: "2px 6px", fontSize: 11, width: 70 }}
                 >
                   <option value={10}>10세대</option>
                   <option value={25}>25세대</option>
@@ -1492,7 +1760,7 @@ export const MapViewerView: React.FC<Props> = ({
                   className="sf-btn sm primary"
                   disabled={!detail || (squad.length === 0 && placements.length === 0) || Boolean(busyMsg)}
                   onClick={handleEvolveSim}
-                  title="무작위 100개 배치에서 Dynamic Threat 기반으로 지뢰 타이밍·재배치·스킬 타이밍까지 진화 탐색"
+                  title="Rust Zero-JSON 병렬 엔진으로 배치·편성·최소 레벨/신뢰도까지 진화 탐색"
                 >
                   🧬 진화 탐색
                 </button>
@@ -1544,6 +1812,111 @@ export const MapViewerView: React.FC<Props> = ({
           </div>
         )}
 
+        {/* Stage Challenge Mode / Rune Modifiers, Predefined Units & Gimmick Audit Notices */}
+        {detail?.runes && (() => {
+          const rn = detail.runes;
+          const chips: string[] = [];
+          if (rn.forbid_locations.length > 0) chips.push(`금지타일 ${rn.forbid_locations.length}곳`);
+          if (rn.global_lifepoint !== null) chips.push(`목표 LP ${rn.global_lifepoint}`);
+          if (rn.global_placable_delta !== 0)
+            chips.push(`배치상한 ${rn.global_placable_delta > 0 ? "+" : ""}${rn.global_placable_delta}`);
+          if (rn.disable_natural_dp) chips.push("자연 DP 회복 불가");
+          else if (Math.abs(rn.cost_recovery_mul - 1) > 0.01)
+            chips.push(`DP 회복 ×${rn.cost_recovery_mul}`);
+          if (rn.global_kill_dp_gain > 0) chips.push(`처치 시 DP +${rn.global_kill_dp_gain}`);
+          if (rn.global_periodic_true_dps > 0)
+            chips.push(`환경 트루딜 ${rn.global_periodic_true_dps}/s`);
+          if (Math.abs(rn.char_hp_mul - 1) > 0.01) chips.push(`아군 HP ×${rn.char_hp_mul}`);
+          if (Math.abs(rn.char_atk_mul - 1) > 0.01) chips.push(`아군 ATK ×${rn.char_atk_mul}`);
+          if (Math.abs(rn.char_def_mul - 1) > 0.01) chips.push(`아군 DEF ×${rn.char_def_mul}`);
+          if (rn.excluded_professions.length > 0)
+            chips.push(`직군 금지: ${rn.excluded_professions.join(", ")}`);
+          if (chips.length === 0 && !challengeMode && !(detail.predefined_units?.length)) return null;
+          return (
+            <div
+              style={{
+                padding: "4px 8px",
+                border: challengeMode
+                  ? "1px solid rgba(251,146,60,0.55)"
+                  : "1px solid rgba(250,204,21,0.28)",
+                background: challengeMode ? "rgba(154,52,18,0.22)" : "rgba(30,24,12,0.45)",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 11,
+              }}
+            >
+              <b style={{ color: challengeMode ? "#fdba74" : "#fde047" }}>
+                {challengeMode ? "⚡ 강습 룬 적용" : "📜 스테이지 룬/특수 규칙"}
+              </b>
+              {chips.map((c) => (
+                <span key={c} className="tag-chip" style={{ fontSize: 10 }}>
+                  {c}
+                </span>
+              ))}
+              {detail.predefined_units && detail.predefined_units.length > 0 && (
+                <button
+                  type="button"
+                  className="tag-chip"
+                  style={{
+                    fontSize: 10,
+                    borderColor: "rgba(56,189,248,0.45)",
+                    color: "#7dd3fc",
+                    cursor: detail.predefined_squad?.length ? "pointer" : "default",
+                    background: "rgba(14,116,144,0.18)",
+                  }}
+                  title={`${detail.predefined_units
+                    .map((u) => `${u.name} E${u.phase} Lv${u.level}`)
+                    .join(", ")}${
+                    detail.predefined_squad?.length ? " — 클릭하여 고정/사전 오퍼 다시 채우기" : ""
+                  }`}
+                  onClick={() => {
+                    if (!detail.predefined_squad?.length) return;
+                    setSquad(detail.predefined_squad);
+                    setPlacements(detail.predefined_placements || []);
+                    setBanner({
+                      kind: "info",
+                      text: `고정/사전 오퍼레이터 ${detail.predefined_squad.length}명을 편성·배치에 다시 적용했습니다.`,
+                    });
+                  }}
+                >
+                  고정/사전 오퍼 {detail.predefined_units.length}명 ↻
+                </button>
+              )}
+            </div>
+          );
+        })()}
+        {detail?.gimmick_audit && !detail.gimmick_audit.is_clean && (
+          <div
+            style={{
+              padding: "4px 8px",
+              border: "1px solid rgba(245,158,11,0.42)",
+              background: "rgba(69,26,3,0.38)",
+              fontSize: 10.5,
+              color: "#fcd34d",
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 6,
+              alignItems: "center",
+            }}
+          >
+            <b>⚠ 시뮬레이터 미지원 기믹 감지:</b>
+            {detail.gimmick_audit.unsupported_tiles.length > 0 && (
+              <span>타일({detail.gimmick_audit.unsupported_tiles.join(", ")})</span>
+            )}
+            {detail.gimmick_audit.unsupported_devices.length > 0 && (
+              <span>장치({detail.gimmick_audit.unsupported_devices.join(", ")})</span>
+            )}
+            {detail.gimmick_audit.unsupported_runes.length > 0 && (
+              <span>룬({detail.gimmick_audit.unsupported_runes.join(", ")})</span>
+            )}
+            {detail.gimmick_audit.unsupported_enemies.length > 0 && (
+              <span>적({detail.gimmick_audit.unsupported_enemies.slice(0, 4).join(", ")})</span>
+            )}
+          </div>
+        )}
+
         {(busyMsg || banner) && (
           <div
             className={`status-banner ${
@@ -1573,6 +1946,8 @@ export const MapViewerView: React.FC<Props> = ({
               selectedTile={selectedTile ? [selectedTile.row, selectedTile.col] : null}
               tileCommentCounts={tileCommentCounts}
               showDanger={showDanger}
+              dangerMode={dangerMode}
+              lockedRcs={lockedRcs}
               showRoutes={showRoutes}
               showCoords={showCoords}
               rangeMode={rangeMode}
@@ -1736,24 +2111,60 @@ export const MapViewerView: React.FC<Props> = ({
                   {simResult.cleared ? `클리어 ${simResult.stars}★` : "방어선 붕괴"}
                 </span>
                 <span style={{ fontSize: 12, color: "#fde047", fontWeight: 700 }}>
-                  t={currentSimFrame.time_sec.toFixed(1)}s · DP {currentSimFrame.dp.toFixed(0)} · LP{" "}
+                  t={currentSimFrame.time_sec.toFixed(1)}s · DP {currentSimFrame.dp.toFixed(0)} · 배치{" "}
+                  {currentSimFrame.deploy_used}/{currentSimFrame.deploy_limit} · LP{" "}
                   {currentSimFrame.life_points} · 처치 {currentSimFrame.killed}/
                   {currentSimFrame.total_enemies}
                 </span>
               </div>
-              <div style={{ display: "flex", gap: 5 }}>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <button
+                  className="sf-btn sm"
+                  title="처음부터 다시 재생"
+                  onClick={() => {
+                    setSimFrameIdx(0);
+                    setSimPlaying(true);
+                  }}
+                >
+                  ↻
+                </button>
+                <button
+                  className="sf-btn sm"
+                  title="이전 프레임 (←)"
+                  disabled={simFrameIdx <= 0}
+                  onClick={() => {
+                    setSimPlaying(false);
+                    setSimFrameIdx((i) => Math.max(0, i - 1));
+                  }}
+                >
+                  ◀
+                </button>
                 <button
                   className="sf-btn sm primary"
+                  title="재생 / 일시정지 (Space)"
                   onClick={() => setSimPlaying((p) => !p)}
                 >
                   {simPlaying ? "⏸ 일시정지" : "▶ 재생"}
                 </button>
                 <button
                   className="sf-btn sm"
-                  onClick={() => setSimSpeed((s) => (s === 1 ? 2 : s === 2 ? 4 : 1))}
-                  title="60fps 키프레임 보간 재생 배속"
+                  title="다음 프레임 (→)"
+                  disabled={simFrameIdx >= simResult.frames.length - 1}
+                  onClick={() => {
+                    setSimPlaying(false);
+                    setSimFrameIdx((i) => Math.min(simResult.frames.length - 1, i + 1));
+                  }}
                 >
-                  {simSpeed}x · 60fps
+                  ▶
+                </button>
+                <button
+                  className="sf-btn sm"
+                  onClick={() =>
+                    setSimSpeed((s) => (s === 0.5 ? 1 : s === 1 ? 2 : s === 2 ? 4 : 0.5))
+                  }
+                  title="60fps 키프레임 보간 재생 배속 (0.5x / 1x / 2x / 4x)"
+                >
+                  {simSpeed}x
                 </button>
                 <button
                   className={`sf-btn sm ${showSimEvents ? "primary" : ""}`}
@@ -1803,8 +2214,9 @@ export const MapViewerView: React.FC<Props> = ({
             />
             <div style={{ fontSize: 11, color: "#a8a29e", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
               <span>
-                진단: {simResult.bottleneck_summary_kr} (소요 {simResult.duration_sec}s · 아군 퇴각{" "}
-                {simResult.ally_deaths}회)
+                진단: {simResult.bottleneck_summary_kr} (소요 {simResult.duration_sec}s · 전투불능{" "}
+                {simResult.ally_deaths}회 · 퇴각 {simResult.retreats}회
+                {simResult.leaked_count > 0 ? ` · 유실 ${simResult.leaked_count}` : ""})
               </span>
               <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
                 ※ 특수 기믹·수동 스킬 타이밍은 일부 근사 계산됩니다
@@ -1866,9 +2278,26 @@ export const MapViewerView: React.FC<Props> = ({
                 {(Object.keys(simSkillTimings).length > 0 ||
                   Object.keys(simRetreatPolicies).length > 0 ||
                   Object.keys(simRedeploySpecs).length > 0 ||
-                  Object.keys(simMineTimings).length > 0) && (
+                  Object.keys(simMineTimings).length > 0 ||
+                  Object.keys(simUnitSpecs).length > 0) && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5, fontSize: 10.5, color: "#d6d3d1" }}>
                     <span style={{ color: "#a8a29e" }}>적용된 전술:</span>
+                    {Object.entries(simUnitSpecs).map(([cid, sp]) => {
+                      const op = placements.find((p) => !p.is_token && p.char_id === cid);
+                      return (
+                        <span
+                          key={`spec-${cid}`}
+                          style={{
+                            padding: "1px 6px",
+                            background: "rgba(16,185,129,0.16)",
+                            border: "1px solid rgba(52,211,153,0.45)",
+                            color: "#6ee7b7",
+                          }}
+                        >
+                          📈 {op ? op.name : cid} E{sp.phase} Lv{sp.level} · 신뢰 {sp.favor_percent}%
+                        </span>
+                      );
+                    })}
                     {Object.entries(simSkillTimings).map(([rc, policy]) => {
                       const [rStr, cStr] = rc.split(",");
                       const op = placements.find(
@@ -1938,17 +2367,23 @@ export const MapViewerView: React.FC<Props> = ({
                             color: "#d8b4fe",
                           }}
                         >
-                          🔄 {op ? op.name : `(${cStr},${rStr})`} @{Math.round(rd.trigger_time_sec)}s → ({rd.new_col},{rd.new_row})
+                          🔄 {op ? op.name : `(${cStr},${rStr})`} @{Math.round(rd.trigger_time_sec)}s →{" "}
+                          {formatMapCoord(rd.new_row, rd.new_col)}
                         </span>
                       );
                     })}
                     {Object.keys(simMineTimings).length > 0 && (() => {
-                      const delayed = Object.values(simMineTimings).filter((t) => t > 0).sort((a, b) => a - b);
+                      const parsed = Object.values(simMineTimings).map((v) =>
+                        Array.isArray(v) ? { delay: Number(v[0]) || 0, kills: Number(v[1]) || 0 } : { delay: Number(v) || 0, kills: 0 }
+                      );
+                      const delayed = parsed.filter((p) => p.delay > 0 || p.kills > 0);
                       if (delayed.length === 0) return null;
+                      const delays = delayed.map((p) => p.delay).sort((a, b) => a - b);
+                      const hasKills = delayed.some((p) => p.kills > 0);
                       const rangeTxt =
-                        delayed.length === 1
-                          ? `${Math.round(delayed[0])}s`
-                          : `${Math.round(delayed[0])}s~${Math.round(delayed[delayed.length - 1])}s`;
+                        delays.length === 1
+                          ? `${Math.round(delays[0])}s`
+                          : `${Math.round(delays[0])}s~${Math.round(delays[delays.length - 1])}s`;
                       return (
                         <span
                           key="mine-timings-chip"
@@ -1959,7 +2394,8 @@ export const MapViewerView: React.FC<Props> = ({
                             color: "#fde047",
                           }}
                         >
-                          💣 시간차 지뢰 {delayed.length}개 ({rangeTxt})
+                          💣 시간차 지뢰 {delayed.length}개 ({rangeTxt}
+                          {hasKills ? " · 킬조건" : ""})
                         </span>
                       );
                     })()}
@@ -2132,31 +2568,109 @@ export const MapViewerView: React.FC<Props> = ({
             {showSimEvents && (
               <div
                 style={{
-                  maxHeight: 110,
-                  overflowY: "auto",
                   borderTop: "1px solid rgba(250,204,21,0.18)",
                   paddingTop: 5,
                   display: "flex",
                   flexDirection: "column",
-                  gap: 3,
+                  gap: 4,
                   fontSize: 11,
                 }}
               >
-                {simResult.events
-                  .filter((ev) => ev.time_sec <= currentSimFrame.time_sec + 0.5)
-                  .slice(-24)
-                  .reverse()
-                  .map((ev, i) => (
-                    <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                      <span>
-                        <b style={{ color: "#fde047" }}>{ev.time_sec.toFixed(1)}s</b> [{ev.kind}]{" "}
-                        <b>{ev.actor}</b> — {ev.detail}
-                      </span>
-                      <span style={{ color: "#78716c" }}>
-                        ({ev.pos[0]},{ev.pos[1]})
-                      </span>
-                    </div>
+                <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                  {(
+                    [
+                      ["all", "전체"],
+                      ["key", "핵심"],
+                      ["danger", "유실·전투불능"],
+                      ["deploy", "배치·퇴각"],
+                    ] as const
+                  ).map(([fk, lbl]) => (
+                    <button
+                      key={fk}
+                      className={`sf-btn sm ${simEventFilter === fk ? "primary" : ""}`}
+                      style={{ padding: "1px 6px", fontSize: 10 }}
+                      onClick={() => setSimEventFilter(fk)}
+                    >
+                      {lbl}
+                    </button>
                   ))}
+                  <span style={{ marginLeft: "auto", fontSize: 10, color: "#a8a29e" }}>
+                    이벤트 클릭 시 해당 시점으로 이동
+                  </span>
+                </div>
+                <div
+                  style={{
+                    maxHeight: 120,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 2,
+                  }}
+                >
+                  {simResult.events
+                    .filter((ev) => {
+                      if (simEventFilter === "key") {
+                        return [
+                          "LEAK",
+                          "ALLY_DOWN",
+                          "BOSS_SPAWN",
+                          "BOSS_KILL",
+                          "REVIVE",
+                          "PIT_KILL",
+                          "REDEPLOY",
+                        ].includes(ev.kind);
+                      }
+                      if (simEventFilter === "danger") {
+                        return ev.kind === "LEAK" || ev.kind === "ALLY_DOWN";
+                      }
+                      if (simEventFilter === "deploy") {
+                        return ["DEPLOY", "REDEPLOY", "RETREAT", "MINE"].includes(ev.kind);
+                      }
+                      return true;
+                    })
+                    .map((ev, i) => {
+                      const isPast = ev.time_sec <= currentSimFrame.time_sec + 0.3;
+                      const isDanger = ev.kind === "LEAK" || ev.kind === "ALLY_DOWN";
+                      return (
+                        <button
+                          key={`${ev.time_sec}-${ev.kind}-${i}`}
+                          type="button"
+                          onClick={() => seekSimToTime(ev.time_sec)}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "2px 5px",
+                            background: isDanger
+                              ? "rgba(225,29,72,0.14)"
+                              : isPast
+                              ? "rgba(255,255,255,0.03)"
+                              : "transparent",
+                            border: "none",
+                            borderLeft: isDanger
+                              ? "2px solid #f43f5e"
+                              : isPast
+                              ? "2px solid rgba(250,204,21,0.5)"
+                              : "2px solid transparent",
+                            color: isPast ? "#e7e5e4" : "#a8a29e",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            fontSize: 11,
+                          }}
+                        >
+                          <span>
+                            <b style={{ color: "#fde047" }}>{ev.time_sec.toFixed(1)}s</b>{" "}
+                            <span style={{ color: isDanger ? "#fda4af" : "#7dd3fc" }}>[{ev.kind}]</span>{" "}
+                            <b>{ev.actor}</b> — {ev.detail}
+                          </span>
+                          <span style={{ color: "#78716c", flexShrink: 0 }}>
+                            {formatMapCoord(ev.pos[1], ev.pos[0])}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
             )}
           </div>
@@ -2598,8 +3112,24 @@ export const MapViewerView: React.FC<Props> = ({
                               if (advancedMode && manualMode) setManualUnitIdx(idx);
                             }}
                           >
-                            {u.name} S{u.skill_slot}
+                            {u.name}
                           </span>
+                          <button
+                            type="button"
+                            title="클릭하여 스킬 슬롯(S1/S2/S3) 변경"
+                            style={{
+                              background: "rgba(250,204,21,0.18)",
+                              border: "1px solid rgba(250,204,21,0.45)",
+                              color: "#fef08a",
+                              padding: "0 4px",
+                              cursor: "pointer",
+                              fontSize: 10,
+                              fontWeight: 700,
+                            }}
+                            onClick={() => void cycleSquadUnitSkill(u.char_id)}
+                          >
+                            S{u.skill_slot}
+                          </button>
                           {!(advancedMode && manualMode) && (
                             <button
                               type="button"
@@ -2630,6 +3160,402 @@ export const MapViewerView: React.FC<Props> = ({
                 </>
               )}
             </div>
+
+            {/* Tactical Placement Order, Skill Timing, Retreat, Redeploy & Mine Editor */}
+            {placements.length > 0 && (
+              <div className="stat-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 6,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <b style={{ color: "#fde047", fontSize: 12 }}>
+                    배치 순서 · 전술 설정 ({placements.length})
+                  </b>
+                  <label
+                    className="sf-check"
+                    style={{ fontSize: 10.5 }}
+                    title="체크 시 아래 목록 순서대로 배치합니다. 해제하면 시뮬레이터가 웨이브에 맞춰 자동 순서를 계산합니다."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={respectInputOrder}
+                      onChange={(e) => setRespectInputOrder(e.target.checked)}
+                    />
+                    배치순서 고정
+                  </label>
+                </div>
+
+                <div
+                  style={{
+                    maxHeight: 300,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 5,
+                  }}
+                >
+                  {placements.map((p, idx) => {
+                    const rcKey = `${p.row},${p.col}`;
+                    const isMine = p.char_id === "trap_012_mine" || p.char_id === "trap_018_bomb";
+                    const isLocked = lockedRcs.includes(rcKey);
+                    const skVal = simSkillTimings[rcKey] || "auto";
+                    const retVal = simRetreatPolicies[rcKey] || "auto";
+                    const redep = simRedeploySpecs[rcKey];
+                    const rawMine = simMineTimings[rcKey];
+                    const mineDelay = Array.isArray(rawMine)
+                      ? Number(rawMine[0]) || 0
+                      : Number(rawMine) || 0;
+                    const mineKills = Array.isArray(rawMine) ? Number(rawMine[1]) || 0 : 0;
+
+                    return (
+                      <div
+                        key={`${p.char_id}-${rcKey}-${idx}`}
+                        style={{
+                          padding: "5px 7px",
+                          border: isLocked
+                            ? "1px solid rgba(56,189,248,0.55)"
+                            : "1px solid rgba(255,255,255,0.10)",
+                          background: "rgba(15,17,23,0.72)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          fontSize: 11,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <span
+                            style={{
+                              fontFamily: "var(--font-mono)",
+                              fontSize: 10,
+                              color: "#fde047",
+                              minWidth: 20,
+                            }}
+                          >
+                            #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            className="sf-btn sm"
+                            style={{ padding: "0 4px", fontSize: 9.5 }}
+                            disabled={idx === 0}
+                            title="배치 순서 위로"
+                            onClick={() => movePlacementOrder(idx, -1)}
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            className="sf-btn sm"
+                            style={{ padding: "0 4px", fontSize: 9.5 }}
+                            disabled={idx === placements.length - 1}
+                            title="배치 순서 아래로"
+                            onClick={() => movePlacementOrder(idx, 1)}
+                          >
+                            ▼
+                          </button>
+                          <b style={{ color: p.is_token ? "#7dd3fc" : "#f5f5f4" }}>
+                            {isMine
+                              ? p.char_id === "trap_018_bomb"
+                                ? "폭탄"
+                                : "방해지뢰"
+                              : p.is_token && p.token_name
+                              ? p.token_name
+                              : p.name}
+                          </b>
+                          {!p.is_token && (
+                            <span style={{ color: "#fde047", fontSize: 10 }}>S{p.skill_slot}</span>
+                          )}
+                          <span style={{ color: "#a8a29e", fontSize: 10 }}>
+                            {formatMapCoord(p.row, p.col)} {DIR_LABELS[p.direction % 4]}
+                          </span>
+                          <div style={{ marginLeft: "auto", display: "flex", gap: 3 }}>
+                            <button
+                              type="button"
+                              className={`sf-btn sm ${isLocked ? "primary" : ""}`}
+                              style={{ padding: "0 5px", fontSize: 10 }}
+                              title={
+                                isLocked
+                                  ? "타일 고정 해제"
+                                  : "최적화/진화 탐색 시 이 배치를 고정 유지"
+                              }
+                              onClick={() => toggleLockTile(rcKey)}
+                            >
+                              {isLocked ? "🔒" : "🔓"}
+                            </button>
+                            {!isMine && (
+                              <button
+                                type="button"
+                                className="sf-btn sm"
+                                style={{ padding: "0 5px", fontSize: 10 }}
+                                title="방향 회전"
+                                onClick={() => handleRotatePlacement(p)}
+                              >
+                                ↻
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="sf-btn sm danger"
+                              style={{ padding: "0 5px", fontSize: 10 }}
+                              title="배치 제거"
+                              onClick={() => handleRetreatPlacement(p)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+
+                        {!p.is_token && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                            <select
+                              className="sf-select"
+                              title="스킬 발동 타이밍"
+                              style={{ padding: "2px 4px", fontSize: 10, flex: "1 1 88px" }}
+                              value={skVal}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setSimSkillTimings((prev) => {
+                                  const next = { ...prev };
+                                  if (v === "auto") delete next[rcKey];
+                                  else next[rcKey] = v;
+                                  return next;
+                                });
+                              }}
+                            >
+                              <option value="auto">스킬: 자동(위협감지)</option>
+                              <option value="immediate">스킬: 즉시발동</option>
+                              <option value="save_high_threat">스킬: 강적대기</option>
+                              <option value="save_emergency">스킬: 위기대응</option>
+                              <option value="wait_boss_p2">스킬: 보스2페대기</option>
+                            </select>
+
+                            <select
+                              className="sf-select"
+                              title="퇴각 정책"
+                              style={{ padding: "2px 4px", fontSize: 10, flex: "1 1 82px" }}
+                              value={retVal}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setSimRetreatPolicies((prev) => {
+                                  const next = { ...prev };
+                                  if (v === "auto") delete next[rcKey];
+                                  else next[rcKey] = v;
+                                  return next;
+                                });
+                              }}
+                            >
+                              <option value="auto">퇴각: 자동</option>
+                              <option value="keep">퇴각: 유지</option>
+                              <option value="swap_out">퇴각: 교대퇴각</option>
+                              <option value="after_skill">퇴각: 스킬후퇴각</option>
+                              <option value="lane_clear">퇴각: 라인종료퇴각</option>
+                            </select>
+
+                            <button
+                              type="button"
+                              className={`sf-btn sm ${redep ? "primary" : ""}`}
+                              style={{ padding: "2px 5px", fontSize: 10 }}
+                              title="중간 재배치(시간 트리거 + 목표 타일) 설정"
+                              onClick={() =>
+                                setEditingRedeployRc((cur) => (cur === rcKey ? null : rcKey))
+                              }
+                            >
+                              {redep ? `🔄 @${Math.round(redep.trigger_time_sec)}s` : "🔄 재배치"}
+                            </button>
+                          </div>
+                        )}
+
+                        {!p.is_token && editingRedeployRc === rcKey && detail && (
+                          <div
+                            style={{
+                              padding: "4px 6px",
+                              background: "rgba(88,28,135,0.18)",
+                              border: "1px solid rgba(192,132,252,0.38)",
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 4,
+                              alignItems: "center",
+                              fontSize: 10,
+                            }}
+                          >
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                              <span>시각(s)</span>
+                              <input
+                                type="number"
+                                className="sf-input"
+                                min={1}
+                                max={600}
+                                value={redep ? Math.round(redep.trigger_time_sec) : 60}
+                                style={{ width: 46, padding: "1px 3px", fontSize: 10 }}
+                                onChange={(e) => {
+                                  const sec = Math.max(1, Number(e.target.value) || 60);
+                                  setSimRedeploySpecs((prev) => ({
+                                    ...prev,
+                                    [rcKey]: {
+                                      trigger_time_sec: sec,
+                                      trigger_kills: redep?.trigger_kills ?? 0,
+                                      new_row: redep?.new_row ?? p.row,
+                                      new_col: redep?.new_col ?? p.col,
+                                      new_direction: redep?.new_direction ?? p.direction,
+                                    },
+                                  }));
+                                }}
+                              />
+                            </label>
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                              <span>X</span>
+                              <input
+                                type="number"
+                                className="sf-input"
+                                min={0}
+                                max={Math.max(0, detail.cols - 1)}
+                                value={redep ? redep.new_col : p.col}
+                                style={{ width: 38, padding: "1px 3px", fontSize: 10 }}
+                                onChange={(e) => {
+                                  const nc = Math.max(
+                                    0,
+                                    Math.min(detail.cols - 1, Number(e.target.value) || 0)
+                                  );
+                                  setSimRedeploySpecs((prev) => ({
+                                    ...prev,
+                                    [rcKey]: {
+                                      trigger_time_sec: redep?.trigger_time_sec ?? 60,
+                                      trigger_kills: redep?.trigger_kills ?? 0,
+                                      new_row: redep?.new_row ?? p.row,
+                                      new_col: nc,
+                                      new_direction: redep?.new_direction ?? p.direction,
+                                    },
+                                  }));
+                                }}
+                              />
+                            </label>
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                              <span>Y</span>
+                              <input
+                                type="number"
+                                className="sf-input"
+                                min={0}
+                                max={Math.max(0, detail.rows - 1)}
+                                value={detail.rows - 1 - (redep ? redep.new_row : p.row)}
+                                style={{ width: 38, padding: "1px 3px", fontSize: 10 }}
+                                onChange={(e) => {
+                                  const unityY = Math.max(
+                                    0,
+                                    Math.min(detail.rows - 1, Number(e.target.value) || 0)
+                                  );
+                                  const nr = detail.rows - 1 - unityY;
+                                  setSimRedeploySpecs((prev) => ({
+                                    ...prev,
+                                    [rcKey]: {
+                                      trigger_time_sec: redep?.trigger_time_sec ?? 60,
+                                      trigger_kills: redep?.trigger_kills ?? 0,
+                                      new_row: nr,
+                                      new_col: redep?.new_col ?? p.col,
+                                      new_direction: redep?.new_direction ?? p.direction,
+                                    },
+                                  }));
+                                }}
+                              />
+                            </label>
+                            <select
+                              className="sf-select"
+                              style={{ padding: "1px 3px", fontSize: 10 }}
+                              value={redep ? redep.new_direction : p.direction}
+                              onChange={(e) => {
+                                const nd = Number(e.target.value) % 4;
+                                setSimRedeploySpecs((prev) => ({
+                                  ...prev,
+                                  [rcKey]: {
+                                    trigger_time_sec: redep?.trigger_time_sec ?? 60,
+                                    trigger_kills: redep?.trigger_kills ?? 0,
+                                    new_row: redep?.new_row ?? p.row,
+                                    new_col: redep?.new_col ?? p.col,
+                                    new_direction: nd,
+                                  },
+                                }));
+                              }}
+                            >
+                              {DIR_LABELS.map((dl, di) => (
+                                <option key={dl} value={di}>
+                                  {dl}
+                                </option>
+                              ))}
+                            </select>
+                            {redep && (
+                              <button
+                                type="button"
+                                className="sf-btn sm danger"
+                                style={{ padding: "1px 5px", fontSize: 10 }}
+                                onClick={() => {
+                                  setSimRedeploySpecs((prev) => {
+                                    const next = { ...prev };
+                                    delete next[rcKey];
+                                    return next;
+                                  });
+                                  setEditingRedeployRc(null);
+                                }}
+                              >
+                                해제
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {isMine && (
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 10 }}>
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                              <span>배치 지연(s)</span>
+                              <input
+                                type="number"
+                                className="sf-input"
+                                min={0}
+                                max={600}
+                                value={mineDelay}
+                                style={{ width: 48, padding: "1px 4px", fontSize: 10 }}
+                                onChange={(e) => {
+                                  const dSec = Math.max(0, Number(e.target.value) || 0);
+                                  setSimMineTimings((prev) => {
+                                    const next = { ...prev };
+                                    if (dSec === 0 && mineKills === 0) delete next[rcKey];
+                                    else next[rcKey] = [dSec, mineKills];
+                                    return next;
+                                  });
+                                }}
+                              />
+                            </label>
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                              <span>최소 처치</span>
+                              <input
+                                type="number"
+                                className="sf-input"
+                                min={0}
+                                max={500}
+                                value={mineKills}
+                                style={{ width: 46, padding: "1px 4px", fontSize: 10 }}
+                                onChange={(e) => {
+                                  const kCnt = Math.max(0, Number(e.target.value) || 0);
+                                  setSimMineTimings((prev) => {
+                                    const next = { ...prev };
+                                    if (mineDelay === 0 && kCnt === 0) delete next[rcKey];
+                                    else next[rcKey] = [mineDelay, kCnt];
+                                    return next;
+                                  });
+                                }}
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Manual Click-Placement Controls (Advanced Mode only; drag-aim dock handles normal use) */}
             {advancedMode && (

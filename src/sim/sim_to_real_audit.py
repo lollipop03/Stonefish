@@ -51,8 +51,10 @@ _SUPPORTED_DEVICES: frozenset[str] = frozenset(
         "trap_014_tower",
         "trap_018_bomb",
         "trap_019_electric",
+        "trap_043_dupilr",
         "trap_050_blizzard",
         "trap_058_gunctrl",
+        "trap_111_wdfarm",
     }
 )
 
@@ -155,7 +157,23 @@ def _resolve_loadout(
     return los[0]
 
 
-def _build_roster_from_squad(squad: Sequence[dict[str, Any]]) -> UserRoster:
+_REALISTIC_EQUIP_TABLE_CACHE: dict[str, Any] | None = None
+
+
+def _build_roster_from_squad(
+    squad: Sequence[dict[str, Any]],
+    *,
+    eng: LoadoutSimilarityEngine | None = None,
+    realistic_roster: bool = False,
+) -> UserRoster:
+    global _REALISTIC_EQUIP_TABLE_CACHE
+    equip_tbl: dict[str, Any] = {}
+    if realistic_roster:
+        if _REALISTIC_EQUIP_TABLE_CACHE is None:
+            from src.sim.battle_sim import _load_excel_json_cached
+
+            _REALISTIC_EQUIP_TABLE_CACHE = _load_excel_json_cached("battle_equip_table.json")
+        equip_tbl = _REALISTIC_EQUIP_TABLE_CACHE
     entries: dict[str, RosterEntry] = {}
     for m in squad:
         cid = str(m.get("char_id") or "")
@@ -163,6 +181,25 @@ def _build_roster_from_squad(squad: Sequence[dict[str, Any]]) -> UserRoster:
             continue
         phase = max(0, min(2, int(m.get("phase", 2))))
         level = max(1, min(90, int(m.get("level", 90))))
+        pot_rank = 0
+        eq_id = ""
+        eq_lv = 0
+        if realistic_roster:
+            # 3*-4* recruit/welfare ops & welfare 6* Gladiia are universally Pot 6 in real clear records
+            rarity = 6
+            if eng is not None:
+                items = eng._char_to_loadouts.get(cid)
+                if items:
+                    lo0 = items[0][1] if isinstance(items[0], tuple) else items[0]
+                    rarity = int(getattr(lo0.operator, "rarity", 6))
+            if rarity <= 4 or cid == "char_474_glady":
+                pot_rank = 5
+            # E2 Lv60+ operators in modern clear records almost universally equip their primary combat module (Lv3)
+            if phase >= 2 and level >= 60 and equip_tbl:
+                cand_eq = f"uniequip_002_{cid.split('_')[-1]}"
+                if cand_eq in equip_tbl:
+                    eq_id = cand_eq
+                    eq_lv = 3
         entries[cid] = RosterEntry(
             char_id=cid,
             owned=True,
@@ -170,6 +207,9 @@ def _build_roster_from_squad(squad: Sequence[dict[str, Any]]) -> UserRoster:
             level=level,
             favor_percent=100,
             skill_level=10,
+            potential_rank=pot_rank,
+            equip_id=eq_id,
+            equip_level=eq_lv,
         )
     return UserRoster(restrict_to_owned=False, default_max_level=True, entries=entries)
 
@@ -209,6 +249,7 @@ def run_sim_to_real_audit(
     include_annihilation: bool = True,
     stage_prefixes: Sequence[str] | None = None,
     use_native: bool = True,
+    realistic_roster: bool = False,
 ) -> dict[str, Any]:
     """Replay cached cleared records through the simulator and return a comprehensive diagnostic report."""
     t_start = time.perf_counter()
@@ -310,7 +351,7 @@ def run_sim_to_real_audit(
             for m in squad:
                 cid = str(m.get("char_id") or "")
                 slot_by_cid[cid] = int(m.get("skill_slot", 1))
-            roster = _build_roster_from_squad(squad)
+            roster = _build_roster_from_squad(squad, eng=eng, realistic_roster=realistic_roster)
 
             is_full_action = bool(rec.get("actions")) and not rec.get("placements")
             if is_full_action and use_rs:
@@ -708,6 +749,7 @@ def main() -> None:
     parser.add_argument("--max-records", type=int, default=None)
     parser.add_argument("--max-per-stage", type=int, default=20)
     parser.add_argument("--no-camp", action="store_true")
+    parser.add_argument("--realistic-roster", action="store_true")
     parser.add_argument("--out", default="artifacts/sim_to_real_report.json")
     args = parser.parse_args()
 
@@ -717,6 +759,7 @@ def main() -> None:
         max_records=args.max_records,
         max_per_stage=args.max_per_stage,
         include_annihilation=not args.no_camp,
+        realistic_roster=bool(args.realistic_roster),
     )
     print(format_report_summary(rep))
     if args.out:

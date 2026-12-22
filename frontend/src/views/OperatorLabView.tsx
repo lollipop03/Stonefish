@@ -1160,6 +1160,38 @@ export const OperatorLabView: React.FC<{ advancedMode?: boolean }> = ({
                         <div style={{ fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
                           {s.description}
                         </div>
+                        {s.sim_summary && (
+                          <div
+                            style={{
+                              marginTop: 5,
+                              fontSize: 10.5,
+                              color: "#7dd3fc",
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 6,
+                              alignItems: "center",
+                            }}
+                          >
+                            <span>⚙ 시뮬 해석: {s.sim_summary}</span>
+                            {s.sim_audit_issues?.map((iss, idx) => (
+                              <span
+                                key={idx}
+                                className="tag-chip"
+                                style={{
+                                  fontSize: 10,
+                                  color: iss.severity === "error" ? "#fca5a5" : "#fcd34d",
+                                  borderColor:
+                                    iss.severity === "error"
+                                      ? "rgba(239,68,68,0.5)"
+                                      : "rgba(245,158,11,0.45)",
+                                }}
+                                title={iss.message}
+                              >
+                                ⚠ {iss.message}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

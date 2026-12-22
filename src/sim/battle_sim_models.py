@@ -155,6 +155,7 @@ class SimRoute:
     motion_mode: str  # "WALK" | "FLY"
     steps: tuple[SimRouteStep, ...]
     cum_dist_from_end: tuple[float, ...] = ()
+    ends_at_defense_goal: bool = True
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,7 @@ class StageRuneModifiers:
     global_kill_dp_gain: float = 0.0
     disable_natural_dp: bool = False
     enabled_hidden_groups: frozenset[str] = frozenset()
+    predef_enable_overrides: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -267,6 +269,7 @@ class SimFrameBlast:
     radius: float
     is_arts: bool
     actor: str
+    shape: str = "circle"  # "circle" | "diamond" | "square"
 
 
 @dataclass(frozen=True)

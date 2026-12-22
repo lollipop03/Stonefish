@@ -10,7 +10,10 @@ use rayon::prelude::*;
 
 use engine::SimWorld;
 use rl_env::{NativeBattleEnv, NativeVecEnv};
-use types::{CompiledStage, EpisodeInput, SimEventOut, SimResultOut};
+use types::{
+    materialize_gene_episode, CompiledLoadoutPool, CompiledStage, EpisodeInput, GeneEpisodeInput,
+    GeneUnitInput, SimEventOut, SimResultOut,
+};
 
 #[pyclass]
 #[derive(Clone)]
@@ -150,12 +153,96 @@ fn run_batch_episodes(
     Ok(outs.into_iter().map(NativeSimResult::from).collect())
 }
 
+type GeneUnitTuple = (
+    usize,                             // pool_idx
+    i32,                               // row
+    i32,                               // col
+    i32,                               // direction
+    i32,                               // level (<0 = template default)
+    i32,                               // favor (<0 = template default)
+    u8,                                // skill_timing_id (0..4)
+    u8,                                // retreat_policy_id (0..4)
+    i32,                               // owner_slot (-1 or unit index)
+    bool,                              // pre_deployed
+    Option<(f64, i32, i32, i32, i32)>, // redeploy (time, kills, new_r, new_c, new_dir)
+    Option<(f64, i32)>,                // mine (delay_sec, trigger_kills)
+);
+
+type GeneEpisodeTuple = (f64, bool, Vec<GeneUnitTuple>);
+
+#[pyfunction]
+#[pyo3(signature = (stage, pool, episodes, record_events = false))]
+fn run_batch_genes(
+    py: Python<'_>,
+    stage: &CompiledStage,
+    pool: &CompiledLoadoutPool,
+    episodes: Vec<GeneEpisodeTuple>,
+    record_events: bool,
+) -> PyResult<Vec<NativeSimResult>> {
+    let parsed: Vec<GeneEpisodeInput> = episodes
+        .into_iter()
+        .map(|(dt, respect_input_order, raw_units)| GeneEpisodeInput {
+            dt,
+            respect_input_order,
+            units: raw_units
+                .into_iter()
+                .map(
+                    |(
+                        pool_idx,
+                        row,
+                        col,
+                        direction,
+                        level,
+                        favor,
+                        skill_timing_id,
+                        retreat_policy_id,
+                        owner_slot,
+                        pre_deployed,
+                        redeploy,
+                        mine_opt,
+                    )| GeneUnitInput {
+                        pool_idx,
+                        row,
+                        col,
+                        direction,
+                        level,
+                        favor,
+                        skill_timing_id,
+                        retreat_policy_id,
+                        owner_slot,
+                        pre_deployed,
+                        redeploy,
+                        mine_delay: mine_opt.map_or(0.0, |m| m.0),
+                        mine_kills: mine_opt.map_or(0, |m| m.1),
+                    },
+                )
+                .collect(),
+        })
+        .collect();
+
+    let stage_arc = Arc::clone(&stage.data);
+    let pool_arc = Arc::clone(&pool.data);
+    let outs: Vec<SimResultOut> = py.allow_threads(move || {
+        parsed
+            .par_iter()
+            .map(|ep| {
+                let inp = materialize_gene_episode(&stage_arc, &pool_arc, ep);
+                let mut world = SimWorld::new(Arc::clone(&stage_arc), &inp, record_events);
+                world.run_to_end(inp.dt.max(1.0 / 60.0))
+            })
+            .collect()
+    });
+    Ok(outs.into_iter().map(NativeSimResult::from).collect())
+}
+
 #[pymodule]
 fn stonefish_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_info, m)?)?;
     m.add_function(wrap_pyfunction!(run_episode, m)?)?;
     m.add_function(wrap_pyfunction!(run_batch_episodes, m)?)?;
+    m.add_function(wrap_pyfunction!(run_batch_genes, m)?)?;
     m.add_class::<CompiledStage>()?;
+    m.add_class::<CompiledLoadoutPool>()?;
     m.add_class::<NativeSimEvent>()?;
     m.add_class::<NativeSimResult>()?;
     m.add_class::<NativeBattleEnv>()?;

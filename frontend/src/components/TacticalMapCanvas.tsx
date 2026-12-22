@@ -13,6 +13,7 @@ import {
 } from "../api/client";
 
 export type RangeDisplayMode = "smart" | "all" | "skill" | "none";
+export type DangerDisplayMode = "combined" | "threat" | "exposure";
 
 interface Props {
   stage: StageDetailResponse;
@@ -21,6 +22,8 @@ interface Props {
   selectedTile: [number, number] | null;
   tileCommentCounts: Record<string, number>;
   showDanger: boolean;
+  dangerMode?: DangerDisplayMode;
+  lockedRcs?: string[];
   showRoutes?: boolean;
   showCoords?: boolean;
   rangeMode?: RangeDisplayMode;
@@ -377,6 +380,31 @@ function tracePoly(ctx: CanvasRenderingContext2D, pts: Pt[]) {
     ctx.lineTo(pts[i][0], pts[i][1]);
   }
   ctx.closePath();
+}
+
+function traceGroundCircle(
+  ctx: CanvasRenderingContext2D,
+  cam: MapCamera3D,
+  colF: number,
+  rowF: number,
+  z: number,
+  radiusTiles: number,
+  segs = 40
+): number {
+  const pts: Pt[] = [];
+  let topY = Infinity;
+  for (let k = 0; k < segs; k++) {
+    const theta = (Math.PI * 2 * k) / segs;
+    const pt = cam.tilePt(
+      colF + Math.cos(theta) * radiusTiles,
+      rowF + Math.sin(theta) * radiusTiles,
+      z
+    );
+    pts.push(pt);
+    if (pt[1] < topY) topY = pt[1];
+  }
+  tracePoly(ctx, pts);
+  return topY;
 }
 
 function drawLine(ctx: CanvasRenderingContext2D, a: Pt, b: Pt) {
@@ -1655,6 +1683,8 @@ function interpolateSimFrames(f0: SimFrame, f1: SimFrame | null, rawAlpha: numbe
       allies.push({
         ...a0,
         hp_ratio: lerpNum(a0.hp_ratio, a1.hp_ratio, alpha),
+        barrier_ratio: lerpNum(a0.barrier_ratio ?? 0, a1.barrier_ratio ?? 0, alpha),
+        shield_stacks: alpha >= 0.5 ? a1.shield_stacks : a0.shield_stacks,
         sp_ratio: sameSkillState
           ? lerpNum(a0.sp_ratio, a1.sp_ratio, alpha)
           : alpha >= 0.5
@@ -1725,6 +1755,7 @@ function interpolateSimFrames(f0: SimFrame, f1: SimFrame | null, rawAlpha: numbe
           col: lerpNum(e0.col, e1.col, alpha),
           row: lerpNum(e0.row, e1.row, alpha),
           hp_ratio: lerpNum(e0.hp_ratio, e1.hp_ratio, alpha),
+          is_reviving: alpha >= 0.5 ? e1.is_reviving : e0.is_reviving,
         });
       }
     } else if (alpha < 0.5) {
@@ -1777,11 +1808,15 @@ function interpolateSimFrames(f0: SimFrame, f1: SimFrame | null, rawAlpha: numbe
     }
   }
 
-  // 4) Gently expand shockwave blasts across the keyframe interval
-  const blasts: SimFrameBlast[] = (f0.blasts || []).map((b) => ({
-    ...b,
-    radius: b.radius * (0.90 + 0.16 * alpha),
-  }));
+  // 4) Gently expand circular shockwaves; keep tile-locked (diamond/square) blast extents fixed
+  const blasts: SimFrameBlast[] = (f0.blasts || []).map((b) =>
+    b.shape === "diamond" || b.shape === "square"
+      ? { ...b }
+      : {
+          ...b,
+          radius: b.radius * (0.90 + 0.16 * alpha),
+        }
+  );
 
   return {
     time_sec: lerpNum(f0.time_sec, f1.time_sec, alpha),
@@ -1791,6 +1826,11 @@ function interpolateSimFrames(f0: SimFrame, f1: SimFrame | null, rawAlpha: numbe
     total_enemies: f0.total_enemies,
     deploy_used: alpha >= 0.5 ? f1.deploy_used : f0.deploy_used,
     deploy_limit: f0.deploy_limit,
+    next_deploy_label: alpha >= 0.5 ? f1.next_deploy_label : f0.next_deploy_label,
+    next_deploy_cost: alpha >= 0.5 ? f1.next_deploy_cost : f0.next_deploy_cost,
+    retreat_count: alpha >= 0.5 ? f1.retreat_count : f0.retreat_count,
+    cooldowns: alpha >= 0.5 ? f1.cooldowns : f0.cooldowns,
+    danger_cells: alpha >= 0.5 ? f1.danger_cells : f0.danger_cells,
     enemies,
     allies,
     blasts,
@@ -1798,33 +1838,182 @@ function interpolateSimFrames(f0: SimFrame, f1: SimFrame | null, rawAlpha: numbe
   };
 }
 
+interface LiveBattleDrawOptions {
+  showDanger: boolean;
+  dangerMode: DangerDisplayMode;
+  rangeMode: RangeDisplayMode;
+  placements: PlacementHint[];
+  hoverRc: [number, number] | null;
+  selectedTile: [number, number] | null;
+}
+
 function drawLiveBattleLayer(
   ctx: CanvasRenderingContext2D,
   cam: MapCamera3D,
   elevCache: Map<string, number>,
-  simFrame: SimFrame
+  simFrame: SimFrame,
+  opts: LiveBattleDrawOptions
 ): void {
+  // 0A) Dynamic Per-Frame Danger Zone Heatmap (`simFrame.danger_cells`)
+  if (opts.showDanger && simFrame.danger_cells && simFrame.danger_cells.length > 0) {
+    ctx.save();
+    for (const [dr, dc, th, ex] of simFrame.danger_cells) {
+      const val =
+        opts.dangerMode === "threat"
+          ? th
+          : opts.dangerMode === "exposure"
+          ? ex
+          : Math.max(th, ex * 0.9);
+      if (val < 0.14) continue;
+      const clamped = Math.max(0, Math.min(1, val));
+      const z = (elevCache.get(`${dr},${dc}`) || 0) + 0.015;
+      if (opts.dangerMode === "threat") {
+        ctx.fillStyle = `rgba(249,115,22,${(clamped * 0.56).toFixed(2)})`;
+      } else if (opts.dangerMode === "exposure") {
+        ctx.fillStyle = `rgba(192,132,252,${(clamped * 0.54).toFixed(2)})`;
+      } else {
+        ctx.fillStyle =
+          clamped >= 0.75
+            ? `rgba(239,68,68,${(clamped * 0.58).toFixed(2)})`
+            : `rgba(251,146,60,${(clamped * 0.48).toFixed(2)})`;
+      }
+      tracePoly(ctx, cam.tileQuad(dc, dr, z, 0.04));
+      ctx.fill();
+      if (clamped >= 0.72) {
+        ctx.strokeStyle =
+          opts.dangerMode === "exposure" ? "rgba(233,213,255,0.85)" : "rgba(254,202,202,0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 0B) Live Attack & Skill Range Overlay for Deployed Allies
+  if (opts.rangeMode !== "none" && opts.placements.length > 0) {
+    const plByRc = new Map<string, PlacementHint>();
+    for (const p of opts.placements) {
+      plByRc.set(`${p.row},${p.col}`, p);
+    }
+    const liveBase = new Set<string>();
+    const liveSkill = new Set<string>();
+    const focusRc = opts.hoverRc || opts.selectedTile;
+    for (const a of simFrame.allies) {
+      const p = plByRc.get(`${a.row},${a.col}`);
+      if (!p) continue;
+      const isFocused = Boolean(focusRc && focusRc[0] === a.row && focusRc[1] === a.col);
+      if (opts.rangeMode === "smart" && !isFocused && !a.skill_active) continue;
+      if (opts.rangeMode === "skill" && !isFocused && !a.skill_active) continue;
+      const cells = a.skill_active && p.skill_range_cells?.length ? p.skill_range_cells : p.base_range_cells || [];
+      if (a.skill_active) {
+        for (const [rr, cc] of cells) liveSkill.add(`${rr},${cc}`);
+      } else {
+        for (const [rr, cc] of cells) liveBase.add(`${rr},${cc}`);
+        if (isFocused && p.skill_range_cells?.length) {
+          for (const [rr, cc] of p.skill_range_cells) {
+            if (!liveBase.has(`${rr},${cc}`)) liveSkill.add(`${rr},${cc}`);
+          }
+        }
+      }
+    }
+    if (liveBase.size > 0 || liveSkill.size > 0) {
+      ctx.save();
+      for (const k of liveBase) {
+        const [rr, cc] = k.split(",").map(Number);
+        const z = (elevCache.get(k) || 0) + 0.02;
+        ctx.fillStyle = "rgba(253,224,71,0.22)";
+        ctx.strokeStyle = "rgba(253,224,71,0.72)";
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        tracePoly(ctx, cam.tileQuad(cc, rr, z, 0.04));
+        ctx.fill();
+        ctx.stroke();
+      }
+      for (const k of liveSkill) {
+        const [rr, cc] = k.split(",").map(Number);
+        const z = (elevCache.get(k) || 0) + 0.022;
+        ctx.fillStyle = "rgba(251,146,60,0.24)";
+        ctx.strokeStyle = "rgba(253,186,116,0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([3, 3]);
+        tracePoly(ctx, cam.tileQuad(cc, rr, z, 0.04));
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 0C) Owner-to-Token / Return-Marker Dashed Tether Lines (`owner_rc`)
+  for (const a of simFrame.allies) {
+    if (!a.owner_rc || a.owner_rc.length < 2) continue;
+    const [orow, ocol] = a.owner_rc;
+    if (orow === a.row && ocol === a.col) continue;
+    const oz = (elevCache.get(`${orow},${ocol}`) || 0) + 0.21;
+    const tz = (elevCache.get(`${a.row},${a.col}`) || 0) + 0.21;
+    const oPt = cam.tilePt(ocol + 0.5, orow + 0.5, oz);
+    const tPt = cam.tilePt(a.col + 0.5, a.row + 0.5, tz);
+    ctx.save();
+    ctx.strokeStyle = a.role_tag === "복귀 위치" ? "rgba(192,132,252,0.78)" : "rgba(56,189,248,0.68)";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
+    drawLine(ctx, oPt, tPt);
+    ctx.restore();
+  }
+
   // 1) Deployed Operators, Tokens & Stage Mines (with clipped avatar portraits!)
   for (const a of simFrame.allies) {
     const mz = (elevCache.get(`${a.row},${a.col}`) || 0) + 0.05;
     const cPt = cam.tilePt(a.col + 0.5, a.row + 0.5, mz + 0.16);
     const isMine = a.icon_id === "trap_012_mine" || a.icon_id === "trap_018_bomb";
-    const rad = Math.max(isMine ? 10 : 14, cam.approxCellPx * (isMine ? 0.24 : 0.34));
+    const isReturnMarker = a.role_tag === "복귀 위치";
+    const rad = Math.max(isMine || isReturnMarker ? 10 : 14, cam.approxCellPx * (isMine || isReturnMarker ? 0.24 : 0.34));
+
+    if (isReturnMarker) {
+      ctx.save();
+      tracePoly(ctx, [
+        [cPt[0], cPt[1] - rad],
+        [cPt[0] + rad, cPt[1]],
+        [cPt[0], cPt[1] + rad],
+        [cPt[0] - rad, cPt[1]],
+      ]);
+      ctx.fillStyle = "rgba(147,51,234,0.78)";
+      ctx.strokeStyle = "#e9d5ff";
+      ctx.lineWidth = 2.0;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#faf5ff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `900 ${Math.max(8, Math.round(rad * 0.68))}px "Malgun Gothic", sans-serif`;
+      ctx.fillText("복귀", cPt[0], cPt[1] + 0.5);
+      ctx.restore();
+      continue;
+    }
 
     if (isMine) {
+      const isBomb = a.icon_id === "trap_018_bomb";
       ctx.save();
       if (a.sp_ready) {
         ctx.beginPath();
         ctx.arc(cPt[0], cPt[1], rad + 4, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(249,115,22,0.28)";
-        ctx.strokeStyle = "#fb923c";
+        ctx.fillStyle = isBomb ? "rgba(239,68,68,0.28)" : "rgba(249,115,22,0.28)";
+        ctx.strokeStyle = isBomb ? "#f87171" : "#fb923c";
         ctx.lineWidth = 1.6;
         ctx.fill();
         ctx.stroke();
       }
       ctx.beginPath();
       ctx.arc(cPt[0], cPt[1], rad, 0, Math.PI * 2);
-      ctx.fillStyle = a.sp_ready ? "#ea580c" : "#7c2d12";
+      ctx.fillStyle = a.sp_ready
+        ? isBomb
+          ? "#dc2626"
+          : "#ea580c"
+        : isBomb
+        ? "#7f1d1d"
+        : "#7c2d12";
       ctx.strokeStyle = a.sp_ready ? "#fef08a" : "#fdba74";
       ctx.lineWidth = 1.8;
       ctx.fill();
@@ -1833,7 +2022,17 @@ function drawLiveBattleLayer(
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = `900 ${Math.max(8, Math.round(rad * 0.72))}px "Malgun Gothic", sans-serif`;
-      ctx.fillText("지뢰", cPt[0], cPt[1] + 0.5);
+      ctx.fillText(isBomb ? "폭탄" : "지뢰", cPt[0], cPt[1] + 0.5);
+      // Draw arming progress bar when trap_012_mine is still arming
+      if (!a.sp_ready && (a.sp_ratio ?? 0) >= 0) {
+        const mbw = Math.max(22, Math.round(rad * 2.1));
+        const mbx = cPt[0] - mbw / 2;
+        const mby = cPt[1] + rad + 2;
+        ctx.fillStyle = "rgba(9,9,12,0.92)";
+        ctx.fillRect(mbx - 0.5, mby - 0.5, mbw + 1, 4);
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(mbx, mby, mbw * Math.max(0, Math.min(1, a.sp_ratio || 0)), 3);
+      }
       ctx.restore();
       continue;
     }
@@ -1913,13 +2112,64 @@ function drawLiveBattleLayer(
       ctx.fillText(DIR_ARROW[a.direction] || "→", cPt[0], cPt[1] + rad * 0.42);
     }
 
-    // HP & SP / Skill Duration / Ammo Gauge (Arknights-accurate!)
+    // Hit-blocking Shields (`shield_stacks`: cyan outer ring + up to 4 orbiting orbs)
+    const shields = a.shield_stacks || 0;
+    if (shields > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cPt[0], cPt[1], rad + 3.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(56,189,248,0.92)";
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      const pipCnt = Math.min(4, shields);
+      for (let si = 0; si < pipCnt; si++) {
+        const ang = -Math.PI / 2 + (si * Math.PI * 2) / pipCnt;
+        const sx = cPt[0] + Math.cos(ang) * (rad + 4.5);
+        const sy = cPt[1] + Math.sin(ang) * (rad + 4.5);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.0, 0, Math.PI * 2);
+        ctx.fillStyle = "#bae6fd";
+        ctx.strokeStyle = "#0284c7";
+        ctx.lineWidth = 1.0;
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Deploy Order Corner Chip (`#1`, `#2`, ...)
+    if ((a.deploy_order || 0) > 0 && !a.is_token) {
+      const chipX = cPt[0] - rad * 0.85;
+      const chipY = cPt[1] - rad * 0.85;
+      ctx.save();
+      ctx.fillStyle = "rgba(9,9,12,0.88)";
+      ctx.strokeStyle = "rgba(250,204,21,0.75)";
+      ctx.lineWidth = 1.0;
+      ctx.fillRect(chipX - 8, chipY - 6, 16, 12);
+      ctx.strokeRect(chipX - 8, chipY - 6, 16, 12);
+      ctx.fillStyle = "#fef08a";
+      ctx.font = "800 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`#${a.deploy_order}`, chipX, chipY + 0.5);
+      ctx.restore();
+    }
+
+    // HP, Absorb Barrier & SP / Skill Duration / Ammo Gauge (Arknights-accurate!)
     const bw = Math.max(34, Math.round(rad * 2.15));
     const bx = cPt[0] - bw / 2;
     const hpY = cPt[1] + rad + 2;
+    const barrierRatio = Math.max(0, Math.min(1, a.barrier_ratio || 0));
+    if (barrierRatio > 0.005) {
+      const barY = hpY - 4;
+      ctx.fillStyle = "rgba(9,9,12,0.92)";
+      ctx.fillRect(bx - 0.5, barY - 0.5, bw + 1, 4);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(bx, barY, bw * barrierRatio, 3);
+    }
     ctx.fillStyle = "rgba(9,9,12,0.94)";
     ctx.fillRect(bx - 0.5, hpY - 0.5, bw + 1, 5);
-    ctx.fillStyle = "#4ade80";
+    ctx.fillStyle = a.hp_ratio > 0.5 ? "#4ade80" : a.hp_ratio > 0.25 ? "#fbbf24" : "#f87171";
     ctx.fillRect(bx, hpY, bw * Math.max(0, Math.min(1, a.hp_ratio)), 4);
 
     const showSpBar = a.has_skill !== false && (!a.is_token || (a.sp_ratio ?? 0) > 0 || a.skill_active);
@@ -2037,6 +2287,30 @@ function drawLiveBattleLayer(
     ctx.fillRect(ep[0] - bw / 2, ep[1] - rad - 6.5, bw, 4);
     ctx.fillStyle = e.is_boss ? "#f43f5e" : "#fb7185";
     ctx.fillRect(ep[0] - bw / 2, ep[1] - rad - 6.5, bw * Math.max(0, Math.min(1, e.hp_ratio)), 4);
+
+    // Boss Phase-2 Revive Invulnerability Overlay (`is_reviving`)
+    if (e.is_reviving) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ep[0], ep[1], rad + 7.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "#fef9c3";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const lblY = ep[1] - rad - 15;
+      ctx.fillStyle = "rgba(15,17,23,0.92)";
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 1.0;
+      ctx.fillRect(ep[0] - 22, lblY - 6, 44, 12);
+      ctx.strokeRect(ep[0] - 22, lblY - 6, 44, 12);
+      ctx.fillStyle = "#fef08a";
+      ctx.font = '800 9px "Malgun Gothic", sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("2P 무적", ep[0], lblY + 0.5);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -2128,10 +2402,8 @@ function drawLiveBattleLayer(
     }
 
     if (kind === "enemy_spear") {
-      const dstPt = cam.tilePt(proj.to_col + 0.5, proj.to_row + 0.5, proj.to_z + 0.02);
-      const pulseR = 14 + (1 - u) * 14;
-      ctx.beginPath();
-      ctx.ellipse(dstPt[0], dstPt[1], pulseR, pulseR * 0.6, 0, 0, Math.PI * 2);
+      const pulseTiles = (14 + (1 - u) * 14) / Math.max(1, cam.approxCellPx);
+      traceGroundCircle(ctx, cam, proj.to_col + 0.5, proj.to_row + 0.5, proj.to_z + 0.02, pulseTiles, 32);
       ctx.strokeStyle = "rgba(244,63,94,0.85)";
       ctx.lineWidth = 2.0;
       ctx.stroke();
@@ -2281,24 +2553,63 @@ function drawLiveBattleLayer(
     ctx.restore();
   }
 
-  // 4) Live blast / shockwave / spear strike rings
+  // 4) Live blast / shockwave / spear strike rings (tile-grid for diamond/square, projected circle otherwise)
+  const minBlastRadTiles = 18 / Math.max(1, cam.approxCellPx);
   for (const b of simFrame.blasts || []) {
-    const bp = cam.tilePt(b.col + 0.5, b.row + 0.5, 0.12);
-    const rx = Math.max(18, b.radius * cam.approxCellPx);
-    const ry = rx * (cam.pitchDeg < 88 ? 0.62 : 1.0);
+    const shape = b.shape || "circle";
+    const fillStyle = b.is_arts ? "rgba(168,85,247,0.22)" : "rgba(251,146,60,0.25)";
+    const strokeStyle = b.is_arts ? "#c084fc" : "#fb923c";
     ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(bp[0], bp[1], rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = b.is_arts ? "rgba(168,85,247,0.18)" : "rgba(251,146,60,0.22)";
-    ctx.strokeStyle = b.is_arts ? "#c084fc" : "#fb923c";
-    ctx.lineWidth = 2.2;
-    ctx.fill();
-    ctx.stroke();
-    if (b.actor) {
-      ctx.fillStyle = b.is_arts ? "#e9d5ff" : "#fed7aa";
-      ctx.font = "800 10px 'Malgun Gothic', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(b.actor, bp[0], bp[1] - ry - 4);
+    ctx.fillStyle = fillStyle;
+    ctx.strokeStyle = strokeStyle;
+
+    if (shape === "diamond" || shape === "square") {
+      const cr = Math.round(b.row);
+      const cc = Math.round(b.col);
+      const span = Math.max(1, Math.round(b.radius));
+      let topY = Infinity;
+      ctx.lineWidth = 1.6;
+      for (let dr = -span; dr <= span; dr++) {
+        for (let dc = -span; dc <= span; dc++) {
+          if (shape === "diamond" && Math.abs(dr) + Math.abs(dc) > span) continue;
+          const r = cr + dr;
+          const c = cc + dc;
+          if (r < 0 || r >= cam.rows || c < 0 || c >= cam.cols) continue;
+          const tz = (elevCache.get(`${r},${c}`) || 0) + 0.04;
+          const quad = cam.tileQuad(c, r, tz, 0.035);
+          for (const pt of quad) {
+            if (pt[1] < topY) topY = pt[1];
+          }
+          tracePoly(ctx, quad);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      if (b.actor && topY < Infinity) {
+        const ir = Math.max(0, Math.min(cam.rows - 1, cr));
+        const ic = Math.max(0, Math.min(cam.cols - 1, cc));
+        const bp = cam.tilePt(cc + 0.5, cr + 0.5, (elevCache.get(`${ir},${ic}`) || 0) + 0.08);
+        ctx.fillStyle = b.is_arts ? "#e9d5ff" : "#fed7aa";
+        ctx.font = "800 10px 'Malgun Gothic', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(b.actor, bp[0], topY - 4);
+      }
+    } else {
+      const ir = Math.max(0, Math.min(cam.rows - 1, Math.round(b.row)));
+      const ic = Math.max(0, Math.min(cam.cols - 1, Math.round(b.col)));
+      const bz = (elevCache.get(`${ir},${ic}`) || 0) + 0.08;
+      const radTiles = Math.max(minBlastRadTiles, b.radius);
+      const bp = cam.tilePt(b.col + 0.5, b.row + 0.5, bz);
+      const topY = traceGroundCircle(ctx, cam, b.col + 0.5, b.row + 0.5, bz, radTiles, 40);
+      ctx.lineWidth = 2.2;
+      ctx.fill();
+      ctx.stroke();
+      if (b.actor) {
+        ctx.fillStyle = b.is_arts ? "#e9d5ff" : "#fed7aa";
+        ctx.font = "800 10px 'Malgun Gothic', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(b.actor, bp[0], topY - 4);
+      }
     }
     ctx.restore();
   }
@@ -2315,6 +2626,8 @@ export const TacticalMapCanvas: React.FC<Props> = ({
   selectedTile,
   tileCommentCounts,
   showDanger,
+  dangerMode = "combined",
+  lockedRcs = [],
   showRoutes = true,
   showCoords = false,
   rangeMode = "smart",
@@ -2482,6 +2795,15 @@ export const TacticalMapCanvas: React.FC<Props> = ({
     [highlightCells]
   );
 
+  const lockedSet = useMemo(() => new Set(lockedRcs), [lockedRcs]);
+
+  const forbidSet = useMemo(
+    () => new Set((stage.runes?.forbid_locations || []).map(([r, c]) => `${r},${c}`)),
+    [stage.runes?.forbid_locations]
+  );
+
+  const hasLiveDanger = Boolean(simFrame && simFrame.danger_cells && simFrame.danger_cells.length > 0);
+
   const { baseRangeSet, skillRangeSet } = useMemo(() => {
     const base = new Set<string>();
     const skill = new Set<string>();
@@ -2606,20 +2928,57 @@ export const TacticalMapCanvas: React.FC<Props> = ({
 
     const drawTileOverlay = (cell: TileCell, r: number, c: number, z: number) => {
       const key = `${r},${c}`;
-      // Danger Zone 3D Heat Overlay
-      if (showDanger && cell.danger > 0.08) {
-        const d = Math.max(0, Math.min(1, cell.danger));
-        ctx.fillStyle = `rgba(239,68,68,${(d * 0.55).toFixed(2)})`;
-        tracePoly(ctx, cam.tileQuad(c, r, z + 0.011, 0.03));
+      // Challenge Mode Forbidden Tile Overlay (`runes.forbid_locations`)
+      if (forbidSet.has(key)) {
+        const quad = cam.tileQuad(c, r, z + 0.013, 0.05);
+        ctx.save();
+        ctx.fillStyle = "rgba(185,28,28,0.46)";
+        ctx.strokeStyle = "#f87171";
+        ctx.lineWidth = 1.8;
+        tracePoly(ctx, quad);
         ctx.fill();
-        if (d >= 0.45 && cam.approxCellPx >= 26) {
-          const p = cam.tilePt(c + 0.5, r + 0.5, z + 0.015);
-          ctx.fillStyle = "#fecdd3";
-          ctx.font = `800 ${Math.max(9, Math.round(cam.approxCellPx * 0.2))}px "Segoe UI", sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(`${Math.round(d * 100)}`, p[0], p[1]);
+        ctx.stroke();
+        drawLine(ctx, quad[0], quad[2]);
+        drawLine(ctx, quad[1], quad[3]);
+        ctx.restore();
+      }
+      // Danger Zone 3D Heat Overlay (Static; skipped when live simFrame has dynamic danger_cells)
+      if (showDanger && !hasLiveDanger) {
+        const rawD =
+          dangerMode === "threat"
+            ? cell.threat
+            : dangerMode === "exposure"
+            ? cell.exposure
+            : cell.danger;
+        if (rawD > 0.08) {
+          const d = Math.max(0, Math.min(1, rawD));
+          ctx.fillStyle =
+            dangerMode === "threat"
+              ? `rgba(249,115,22,${(d * 0.56).toFixed(2)})`
+              : dangerMode === "exposure"
+              ? `rgba(192,132,252,${(d * 0.54).toFixed(2)})`
+              : `rgba(239,68,68,${(d * 0.55).toFixed(2)})`;
+          tracePoly(ctx, cam.tileQuad(c, r, z + 0.011, 0.03));
+          ctx.fill();
+          if (d >= 0.45 && cam.approxCellPx >= 26) {
+            const p = cam.tilePt(c + 0.5, r + 0.5, z + 0.015);
+            ctx.fillStyle =
+              dangerMode === "threat" ? "#fed7aa" : dangerMode === "exposure" ? "#e9d5ff" : "#fecdd3";
+            ctx.font = `800 ${Math.max(9, Math.round(cam.approxCellPx * 0.2))}px "Segoe UI", sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(`${Math.round(d * 100)}`, p[0], p[1]);
+          }
         }
+      }
+      // Locked Tile Indicator (pinned against optimizer/evolution)
+      if (lockedSet.has(key)) {
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.0;
+        tracePoly(ctx, cam.tileQuad(c, r, z + 0.017, 0.03));
+        ctx.stroke();
+        ctx.restore();
       }
       // 3x3 / 4x3 Motif Pattern Highlight
       if (hlSet.has(key)) {
@@ -2943,6 +3302,10 @@ export const TacticalMapCanvas: React.FC<Props> = ({
     pan,
     isometric3D,
     showDanger,
+    dangerMode,
+    lockedSet,
+    forbidSet,
+    hasLiveDanger,
     showRoutes,
     showCoords,
     hlSet,
@@ -3009,11 +3372,18 @@ export const TacticalMapCanvas: React.FC<Props> = ({
           const hasImg = !isMineCard && cachedAvatar instanceof HTMLImageElement;
 
           if (isMineCard) {
+            const isBombCard = p.char_id === "trap_018_bomb";
             const mRad = Math.max(11, cam.approxCellPx * 0.27);
             ctx.save();
             ctx.beginPath();
             ctx.arc(discC[0], discC[1], mRad, 0, Math.PI * 2);
-            ctx.fillStyle = isHov ? "#fb923c" : "#ea580c";
+            ctx.fillStyle = isHov
+              ? isBombCard
+                ? "#f87171"
+                : "#fb923c"
+              : isBombCard
+              ? "#dc2626"
+              : "#ea580c";
             ctx.strokeStyle = isHov ? "#ffffff" : "#fef08a";
             ctx.lineWidth = isHov ? 2.4 : 1.8;
             ctx.fill();
@@ -3022,7 +3392,7 @@ export const TacticalMapCanvas: React.FC<Props> = ({
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.font = `900 ${Math.max(8, Math.round(mRad * 0.72))}px "Malgun Gothic", sans-serif`;
-            ctx.fillText("지뢰", discC[0], discC[1] + 0.5);
+            ctx.fillText(isBombCard ? "폭탄" : "지뢰", discC[0], discC[1] + 0.5);
             ctx.restore();
           } else if (hasImg) {
             ctx.save();
@@ -3092,7 +3462,14 @@ export const TacticalMapCanvas: React.FC<Props> = ({
           placementHits.push({ p, cx: discC[0], cy: discC[1], rad });
         });
       } else {
-        drawLiveBattleLayer(ctx, cam, elevCache, frameToDraw);
+        drawLiveBattleLayer(ctx, cam, elevCache, frameToDraw, {
+          showDanger,
+          dangerMode,
+          rangeMode,
+          placements,
+          hoverRc,
+          selectedTile,
+        });
       }
 
       // Aiming overlay when dragging/deploying a unit onto a tile
@@ -3122,7 +3499,18 @@ export const TacticalMapCanvas: React.FC<Props> = ({
       placementHitsRef.current = placementHits;
       ctx.restore();
     },
-    [stage.rows, stage.cols, placements, hoveredOpIdx, aimState]
+    [
+      stage.rows,
+      stage.cols,
+      placements,
+      hoveredOpIdx,
+      aimState,
+      showDanger,
+      dangerMode,
+      rangeMode,
+      hoverRc,
+      selectedTile,
+    ]
   );
 
   // LAYER 2A: Composite on static/paused/hover/zoom/icon updates
@@ -3161,7 +3549,7 @@ export const TacticalMapCanvas: React.FC<Props> = ({
       if (!alive) return;
       const dtReal = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
       lastNow = now;
-      playTime += dtReal * (simSpeedRef.current || 1) * 2.0;
+      playTime += dtReal * (simSpeedRef.current || 1);
 
       if (playTime >= endTime) {
         const finalFr = simFrames[simFrames.length - 1];
@@ -3451,6 +3839,57 @@ export const TacticalMapCanvas: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Top-Left Live Simulation Queue & Redeploy Cooldowns HUD */}
+      {simFrame && (simFrame.next_deploy_label || (simFrame.cooldowns && simFrame.cooldowns.length > 0)) && (
+        <div
+          style={{
+            position: "absolute",
+            left: 10,
+            top: 10,
+            pointerEvents: "none",
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+            zIndex: 6,
+          }}
+        >
+          {simFrame.next_deploy_label && (
+            <div
+              style={{
+                padding: "4px 8px",
+                background: "rgba(9, 10, 14, 0.86)",
+                border: "1px solid rgba(250, 204, 21, 0.42)",
+                fontSize: 11,
+                color: "#fef08a",
+                fontWeight: 700,
+              }}
+            >
+              다음 배치: {simFrame.next_deploy_label}{" "}
+              <span style={{ color: "#a8a29e", fontWeight: 500 }}>
+                (DP {simFrame.next_deploy_cost ?? 0})
+              </span>
+            </div>
+          )}
+          {simFrame.cooldowns && simFrame.cooldowns.length > 0 && (
+            <div
+              style={{
+                padding: "3px 8px",
+                background: "rgba(9, 10, 14, 0.84)",
+                border: "1px solid rgba(56, 189, 248, 0.42)",
+                fontSize: 10.5,
+                color: "#bae6fd",
+              }}
+            >
+              재배치 쿨:{" "}
+              {simFrame.cooldowns
+                .slice(0, 4)
+                .map(([lbl, sec]) => `${lbl} ${sec.toFixed(1)}s`)
+                .join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Floating Tile / Gimmick Inspector HUD */}
       {hoverCell && (
         <div
@@ -3475,6 +3914,11 @@ export const TacticalMapCanvas: React.FC<Props> = ({
               {hoverCell.height_type}
             </span>
           </div>
+          {forbidSet.has(`${hoverCell.row},${hoverCell.col}`) && (
+            <div style={{ color: "#fca5a5", fontWeight: 700, marginTop: 2 }}>
+              ✕ 강습/룬 배치 금지 타일
+            </div>
+          )}
           {stage.tile_info?.[hoverCell.tile_key]?.description && (
             <div style={{ color: "#d6d3d1", marginTop: 2 }}>
               {stage.tile_info[hoverCell.tile_key].description}

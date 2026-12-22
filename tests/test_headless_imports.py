@@ -38,12 +38,3 @@ def test_battle_vision_imports_without_pyqt5():
         [sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stderr
-
-
-def test_gui_renderer_reexports_geometry_helpers():
-    pytest.importorskip("PyQt5")
-    import src.core.geometry as geometry
-    import src.legacy_qt.gui_map_renderer as renderer
-
-    assert renderer.route_passes_cell is geometry.route_passes_cell
-    assert renderer.DIR_VECTORS is geometry.DIR_VECTORS

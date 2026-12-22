@@ -1,5 +1,4 @@
 -r requirements-data.txt
 opencv-python>=4.5.0
-PyQt5>=5.15.0  # GUI용
 pytesseract>=0.3.8
 pillow>=8.0.0

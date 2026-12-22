@@ -291,118 +291,6 @@ def test_non_roster_screens_never_pollute_roster(all_operators: list[OperatorSta
     assert len(reverted.entries) == 0
 
 
-def test_headless_qt_live_monitor_dialog(all_operators: list[OperatorStats]) -> None:
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-
-    from src.operators.loadout import build_all_loadouts
-    from src.legacy_qt.map_viewer_ai_panel import LiveMonitorDialog
-
-    app = QApplication.instance() or QApplication([])
-    by_name = {o.name: o for o in all_operators}
-    subset = [by_name["머드락"], by_name["백파이프"], by_name["크루스"]]
-    loadouts = build_all_loadouts(subset)
-
-    dlg = LiveMonitorDialog(
-        subset,
-        loadouts,
-        UserRoster(),
-        known_stage_map={"ca-5": ("wk_fly_5", "CA-5")},
-    )
-    assert dlg.win_combo.count() >= 1  # Always includes '[전체 주 모니터 화면]'
-
-    saved_records = []
-    dlg.record_saved.connect(lambda rec: saved_records.append(rec))
-
-    # Simulate squad prep + victory result through the dialog's session
-    prep_words = [
-        OcrWord("CA-5", 40, 28, 70, 26),
-        OcrWord("머드락", 100, 260, 80, 24),
-        OcrWord("작전", 1040, 620, 50, 28),
-        OcrWord("개시", 1096, 620, 50, 28),
-    ]
-    evs1 = dlg._session.process_frame(_make_prep_frame(), now_ts=10.0, force_analyze=True, ocr_words_override=prep_words)
-    dlg._on_events_ready(evs1)
-    assert "CA-5" in dlg.prep_lbl.text()
-
-    vic_words = [OcrWord("작전", 80, 140, 70, 36), OcrWord("성공", 160, 140, 70, 36), OcrWord("CA-5", 80, 200, 90, 30)]
-    evs2 = dlg._session.process_frame(_make_victory_frame(3), now_ts=50.0, force_analyze=True, ocr_words_override=vic_words)
-    dlg._on_events_ready(evs2)
-    assert dlg.draft_table.rowCount() == 1
-
-    # Save draft directly -> emits ClearRecord with source="live_monitor"
-    dlg._save_selected_draft_direct()
-    assert len(saved_records) == 1
-    assert saved_records[0].stage_id == "wk_fly_5"
-    assert saved_records[0].cleared is True
-    assert saved_records[0].source == "live_monitor"
-    assert len(saved_records[0].squad) == 1
-    dlg.close()
-    app.processEvents()
-
-
-def test_standalone_live_monitor_main_window(all_operators: list[OperatorStats], tmp_path: Path) -> None:
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-
-    from src.ml.clear_records import ClearRecordStore
-    from src.legacy_qt.live_monitor_app import LiveMonitorMainWindow
-    from src.core.roster import UserRosterStore
-
-    app = QApplication.instance() or QApplication([])
-    by_name = {o.name: o for o in all_operators}
-    subset = [by_name["머드락"], by_name["백파이프"], by_name["수르트"], by_name["크루스"]]
-
-    roster_store = UserRosterStore(tmp_path / "user_roster.json")
-    clear_store = ClearRecordStore(tmp_path / "records")
-
-    win = LiveMonitorMainWindow(
-        operators=subset,
-        roster_store=roster_store,
-        clear_store=clear_store,
-    )
-    win._known_stage_map = {"ca-5": ("wk_fly_5", "CA-5")}
-    win.session.known_stage_map = dict(win._known_stage_map)
-
-    # 1. Unscanned tab initially shows all 4 unregistered operators
-    assert win.roster_table.rowCount() == 4
-
-    # 2. Register Surtr inline -> saved to temp user_roster.json & removed from unscanned tab
-    win._register_operator_inline(by_name["수르트"], 2, 90)
-    assert roster_store.load().effective_phase_level(by_name["수르트"]) == (2, 90)
-    assert win.roster_table.rowCount() == 3
-
-    # 3. Feed squad prep + victory result -> draft appears and saves directly into temp ClearRecordStore
-    prep_words = [
-        OcrWord("CA-5", 40, 28, 70, 26),
-        OcrWord("수르트", 100, 260, 80, 24),
-        OcrWord("S3", 186, 260, 32, 24),
-        OcrWord("작전", 1040, 620, 50, 28),
-        OcrWord("개시", 1096, 620, 50, 28),
-    ]
-    evs_p = win.session.process_frame(_make_prep_frame(), now_ts=10.0, force_analyze=True, ocr_words_override=prep_words)
-    win._on_events_ready(evs_p)
-    assert "CA-5" in win.prep_summary_lbl.text()
-
-    vic_words = [OcrWord("MISSION", 80, 140, 150, 36), OcrWord("ACCOMPLISHED", 240, 140, 220, 36), OcrWord("CA-5", 80, 200, 90, 30)]
-    evs_v = win.session.process_frame(_make_victory_frame(3), now_ts=45.0, force_analyze=True, ocr_words_override=vic_words)
-    win._on_events_ready(evs_v)
-    assert win.draft_table.rowCount() == 1
-
-    win._save_selected_draft_direct()
-    saved_all = clear_store.load_all()
-    assert len(saved_all) == 1
-    assert saved_all[0].stage_id == "wk_fly_5"
-    assert saved_all[0].cleared is True
-    assert saved_all[0].squad[0].char_id == by_name["수르트"].char_id
-    assert (saved_all[0].squad[0].phase, saved_all[0].squad[0].level, saved_all[0].squad[0].skill_slot) == (2, 90, 3)
-
-    win.close()
-    app.processEvents()
-
-
 def test_orange_start_bright_squad_prep_detection_and_empty_slot_filtering() -> None:
     """Verify authentic bright-canvas Battle Prep (orange START anchor + empty '+' slots)."""
     from src.vision.live_monitor import detect_squad_prep_cards
@@ -486,14 +374,8 @@ def test_single_process_capture_isolation_and_no_full_desktop(monkeypatch) -> No
     assert res_ok.frame is not None
 
 
-def test_adaptive_poll_interval_and_dialog_options(all_operators: list[OperatorStats]) -> None:
-    pytest.importorskip("PyQt5")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
-
+def test_adaptive_poll_interval() -> None:
     from src.vision.live_monitor import compute_adaptive_poll_interval
-    from src.operators.loadout import build_all_loadouts
-    from src.legacy_qt.map_viewer_ai_panel import LiveMonitorDialog
 
     assert compute_adaptive_poll_interval(ScreenKind.IN_BATTLE, idle_sec=0.0) == 3.0
     assert compute_adaptive_poll_interval(ScreenKind.ROSTER_LIST, idle_sec=0.0, had_events=True) == 0.35
@@ -501,15 +383,6 @@ def test_adaptive_poll_interval_and_dialog_options(all_operators: list[OperatorS
     assert compute_adaptive_poll_interval(ScreenKind.OTHER_MENU, idle_sec=6.0) == 2.0
     assert compute_adaptive_poll_interval(ScreenKind.BATTLE_RESULT, idle_sec=0.0) == 1.0
     assert compute_adaptive_poll_interval(ScreenKind.UNKNOWN, idle_sec=0.0) == 0.75
-
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
-    subset = all_operators[:3]
-    dlg = LiveMonitorDialog(subset, build_all_loadouts(subset), UserRoster())
-    assert dlg.interval_combo.currentData() == "auto"
-    vals = [dlg.interval_combo.itemData(i) for i in range(dlg.interval_combo.count())]
-    assert "auto" in vals and 0.35 in vals
-    dlg.close()
 
 
 

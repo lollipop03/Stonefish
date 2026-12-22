@@ -529,3 +529,146 @@ def test_api_recommend_temperature_diversity_and_determinism(tmp_path: Path) -> 
         seen_pat.add(tuple(sorted(m["loadout_id"] for m in p["members"])))
     assert len(seen_pat) >= 2
 
+
+def test_stage1_roster_spec_preservation_and_sim_api_fields(tmp_path: Path) -> None:
+    from src.vision.roster_scanner import ScannedRosterItem, apply_scanned_roster
+
+    svc = StonefishApiService(record_store=ClearRecordStore(tmp_path / "records"))
+    svc._roster_store = UserRosterStore(tmp_path / "user_roster.json")
+
+    # 1) Full RosterEntry save & partial update preservation (no silent wipe of mastery/module/pot/favor)
+    saved = svc.save_roster(
+        {
+            "restrict_to_owned": True,
+            "entries": {
+                "char_172_svrash": {
+                    "owned": True,
+                    "phase": 2,
+                    "level": 90,
+                    "favor_percent": 85,
+                    "skill_level": 10,
+                    "potential_rank": 4,
+                    "equip_id": "uniequip_002_svrash",
+                    "equip_level": 3,
+                    "skill_slot_override": 3,
+                }
+            },
+        }
+    )
+    ent = saved["entries"]["char_172_svrash"]
+    assert ent["favor_percent"] == 85
+    assert ent["skill_level"] == 10
+    assert ent["potential_rank"] == 4
+    assert ent["equip_id"] == "uniequip_002_svrash"
+    assert ent["equip_level"] == 3
+    assert ent["skill_slot_override"] == 3
+
+    # Partial update touching only level must preserve all other training specs
+    partial = svc.save_roster(
+        {
+            "entries": {
+                "char_172_svrash": {"owned": True, "phase": 2, "level": 60},
+            }
+        }
+    )
+    ent2 = partial["entries"]["char_172_svrash"]
+    assert ent2["level"] == 60
+    assert ent2["favor_percent"] == 85
+    assert ent2["skill_level"] == 10
+    assert ent2["potential_rank"] == 4
+    assert ent2["equip_id"] == "uniequip_002_svrash"
+    assert ent2["equip_level"] == 3
+    assert ent2["skill_slot_override"] == 3
+
+    # apply_scanned_roster must also preserve potential/module/skill_slot_override
+    loaded = svc._roster_store.load()
+    scanned = apply_scanned_roster(
+        loaded,
+        [
+            ScannedRosterItem(
+                char_id="char_172_svrash",
+                name="실버애쉬",
+                rarity=6,
+                profession="WARRIOR",
+                phase=2,
+                level=70,
+                confidence=0.98,
+            )
+        ],
+    )
+    sc_ent = scanned.entries["char_172_svrash"]
+    assert sc_ent.level == 70
+    assert sc_ent.potential_rank == 4
+    assert sc_ent.equip_id == "uniequip_002_svrash"
+    assert sc_ent.equip_level == 3
+    assert sc_ent.skill_slot_override == 3
+
+    # 2) Operator listing includes module summary
+    op_list = svc.list_operators(q="char_172_svrash", limit=5)
+    assert op_list["items"]
+    assert "modules" in op_list["items"][0]
+    assert "equip_ids" in op_list["items"][0]["modules"]
+
+    # 3) Battle sim serialization restores all frame/result fields & allows 30Hz dt
+    rec = svc.recommend_custom_placements(
+        {"stage_id": "1-7", "squad": ["실버애쉬#S3", "사리아#S1"]}
+    )
+    sim = svc.run_battle_simulation(
+        {
+            "stage_id": "1-7",
+            "placements": rec["placements"],
+            "dt": 1.0 / 30.0,
+            "snapshot_interval": 0.5,
+        }
+    )
+    for k in ("peak_dp_wait_sec", "deploy_order_labels", "unkilled_damage_progress", "boss_damage_progress"):
+        assert k in sim
+    assert sim["frames"]
+    fr0 = sim["frames"][0]
+    for k in ("next_deploy_label", "next_deploy_cost", "retreat_count", "cooldowns", "danger_cells"):
+        assert k in fr0
+    any_ally = next((a for fr in sim["frames"] for a in fr["allies"]), None)
+    assert any_ally is not None
+    for k in ("role_tag", "deploy_order", "owner_rc", "shield_stacks", "barrier_ratio"):
+        assert k in any_ally
+    any_enemy = next((e for fr in sim["frames"] for e in fr["enemies"]), None)
+    assert any_enemy is not None
+    assert "is_reviving" in any_enemy
+
+    # 4) Optimizer returns full tactical policy fields
+    opt = svc.optimize_battle_placements(
+        {"stage_id": "1-7", "placements": rec["placements"], "max_evals": 6}
+    )
+    for k in (
+        "initial_leaks",
+        "final_leaks",
+        "initial_duration_sec",
+        "final_duration_sec",
+        "speed_bonus",
+        "total_score",
+        "clear_variants_found",
+        "retreat_policies",
+        "skill_timings",
+        "redeploy_targets",
+    ):
+        assert k in opt
+
+    # 5) Mine timing tuple serialization preserves (delay_sec, trigger_kills)
+    mt = StonefishApiService._serialize_mine_timings({(2, 3): (15.0, 12), (4, 5): 30.0})
+    assert mt["2,3"] == [15.0, 12]
+    assert mt["4,5"] == [30.0, 0]
+
+    # 6) Stage detail includes challenge_mode runes, danger hotspots, predefined_units, gimmick_audit
+    st_cm = svc.get_stage_detail("1-7", challenge_mode=True)
+    assert st_cm["challenge_mode"] is True
+    assert "is_predefined" in st_cm
+    assert isinstance(st_cm["predefined_units"], list)
+    assert isinstance(st_cm["danger_hotspots"], list)
+    assert "runes" in st_cm
+    for rk in ("forbid_locations", "excluded_professions", "cost_recovery_mul", "global_periodic_true_dps"):
+        assert rk in st_cm["runes"]
+    assert "gimmick_audit" in st_cm
+    assert "is_clean" in st_cm["gimmick_audit"]
+
+
+

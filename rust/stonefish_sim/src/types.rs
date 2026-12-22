@@ -153,6 +153,17 @@ impl RetreatPolicy {
             _ => Self::Auto,
         }
     }
+
+    #[inline]
+    pub fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::Keep,
+            2 => Self::SwapOut,
+            3 => Self::AfterSkill,
+            4 => Self::LaneClear,
+            _ => Self::Auto,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -172,6 +183,17 @@ impl SkillTiming {
             "save_high_threat" => Self::SaveHighThreat,
             "save_emergency" => Self::SaveEmergency,
             "wait_boss_p2" => Self::WaitBossP2,
+            _ => Self::Auto,
+        }
+    }
+
+    #[inline]
+    pub fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::Immediate,
+            2 => Self::SaveHighThreat,
+            3 => Self::SaveEmergency,
+            4 => Self::WaitBossP2,
             _ => Self::Auto,
         }
     }
@@ -246,6 +268,8 @@ pub enum DeviceKind {
     Blizzard,
     Electric,
     Crate,
+    Pillar,
+    Supply,
 }
 
 #[inline]
@@ -269,6 +293,15 @@ fn js(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+#[inline]
+fn default_one_f64() -> f64 {
+    1.0
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct TileCellSpec {
     pub row: i32,
@@ -278,9 +311,33 @@ pub struct TileCellSpec {
     pub is_fly_only: bool,
     pub is_wall: bool,
     pub is_hole: bool,
+    #[serde(default)]
+    pub is_endpoint: bool,
     pub is_ice: bool,
     pub is_forbidden: bool,
     pub danger_threat: f64,
+    #[serde(default = "default_one_f64")]
+    pub tile_def_mult: f64,
+    #[serde(default)]
+    pub tile_regen_hps: f64,
+    #[serde(default)]
+    pub tile_regen_pct_per_sec: f64,
+    #[serde(default)]
+    pub tile_hazard_dps: f64,
+    #[serde(default)]
+    pub tile_volcano_dmg: f64,
+    #[serde(default)]
+    pub tile_volcano_cd: f64,
+    #[serde(default)]
+    pub tile_aspd_bonus: f64,
+    #[serde(default = "default_one_f64")]
+    pub tile_atk_mult: f64,
+    #[serde(default = "default_one_f64")]
+    pub tile_air_atk_mult: f64,
+    #[serde(default)]
+    pub tile_camouflage: bool,
+    #[serde(default)]
+    pub tile_force_bonus: i32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -298,6 +355,8 @@ pub struct RouteSpec {
     pub motion: MotionMode,
     pub steps: Vec<RouteStepSpec>,
     pub cum_dist_from_end: Vec<f64>,
+    #[serde(default = "default_true_bool")]
+    pub ends_at_defense_goal: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -407,6 +466,7 @@ pub struct EnemySpec {
     pub dmg_red_only_unblocked: bool,
     pub grants_blocker_block: bool,
     pub death_spawn_count: i32,
+    pub self_destruct_on_attack: bool,
     pub death_spawn_spec_idx: Option<usize>,
     pub not_count_in_total: bool,
     pub elemental_type: ElemType,
@@ -469,6 +529,9 @@ pub struct EnemySpec {
     pub summon_count: i32,
     pub summon_cooldown: f64,
     pub summon_init_cd: f64,
+    pub can_devour_blocker: bool,
+    pub devour_def_bonus: f64,
+    pub devour_move_speed_delta: f64,
     pub threat_weight: f64,
 }
 
@@ -544,6 +607,7 @@ impl EnemySpec {
             dmg_red_only_unblocked: jb(v, "dmg_red_only_unblocked", false),
             grants_blocker_block: jb(v, "grants_blocker_block", false),
             death_spawn_count: ji(v, "death_spawn_count", 0),
+            self_destruct_on_attack: jb(v, "self_destruct_on_attack", false),
             death_spawn_spec_idx: v.get("death_spawn_spec_idx").and_then(Value::as_u64).map(|x| x as usize),
             not_count_in_total: jb(v, "not_count_in_total", false),
             elemental_type: ElemType::from_str_opt(v.get("elemental_type").and_then(Value::as_str)),
@@ -606,6 +670,9 @@ impl EnemySpec {
             summon_count: ji(v, "summon_count", 0),
             summon_cooldown: jf(v, "summon_cooldown", 0.0),
             summon_init_cd: jf(v, "summon_init_cd", 0.0),
+            can_devour_blocker: jb(v, "can_devour_blocker", false),
+            devour_def_bonus: jf(v, "devour_def_bonus", 0.0),
+            devour_move_speed_delta: jf(v, "devour_move_speed_delta", 0.0),
             threat_weight: jf(v, "threat_weight", 1.0),
         }
     }
@@ -887,6 +954,7 @@ pub enum AutoSpawnTrigger {
     OnSkillCast,
     OnSkillAttack,
     OnKillInRange,
+    OnDeploy,
 }
 
 impl AutoSpawnTrigger {
@@ -895,6 +963,7 @@ impl AutoSpawnTrigger {
             "ON_SKILL_CAST" => Self::OnSkillCast,
             "ON_SKILL_ATTACK" => Self::OnSkillAttack,
             "ON_KILL_IN_RANGE" => Self::OnKillInRange,
+            "ON_DEPLOY" => Self::OnDeploy,
             _ => Self::None,
         }
     }
@@ -905,6 +974,7 @@ pub struct AutoSpawnSpec {
     pub trigger: AutoSpawnTrigger,
     pub spawn_count: usize,
     pub max_active: usize,
+    pub spawn_on_deploy_count: usize,
     pub position_ranged: bool,
     pub position_all: bool,
     pub adjacent_only: bool,
@@ -945,6 +1015,7 @@ impl AutoSpawnSpec {
             trigger: trig,
             spawn_count: ju(v, "spawn_count", 1).max(1),
             max_active: ju(v, "max_active", 1).max(1),
+            spawn_on_deploy_count: ju(v, "spawn_on_deploy_count", 0),
             position_ranged: jb(v, "position_ranged", false),
             position_all: jb(v, "position_all", false),
             adjacent_only: jb(v, "adjacent_only", false),
@@ -1097,6 +1168,13 @@ pub struct AllySpec {
     pub skill_hp_drain_ramp_sec: f64,
     pub skill_zone_dps_ratio: f64,
     pub skill_invuln_startup: f64,
+    pub skill_invuln_slow_pct: f64,
+    pub skill_invuln_wakeup_stun_sec: f64,
+    pub skill_attacks_use_base_cells: bool,
+    pub skill_end_self_stun_sec: f64,
+    pub skill_cast_aoe_atk_scale: f64,
+    pub skill_cast_aoe_stun_sec: f64,
+    pub skill_cast_aoe_ground_only: bool,
     pub is_liberator: bool,
     pub liberator_skill_trait_mult: f64,
     pub is_phalanx: bool,
@@ -1146,6 +1224,15 @@ pub struct AllySpec {
     pub skill_ep_scale_mult: f64,
     pub skill_enemy_dot_dps: f64,
     pub skill_enemy_dot_dur: f64,
+    pub talent_enemy_dot_dps: f64,
+    pub talent_enemy_dot_dur: f64,
+    pub talent_on_hit_slow_pct: f64,
+    pub talent_on_hit_slow_dur: f64,
+    pub skill_dp_on_hit: f64,
+    pub skill_dodge_prob: f64,
+    pub skill_dodge_phys_only: bool,
+    pub skill_splash_radius: f64,
+    pub skill_evolve_cast_cnt: i32,
     pub range_ally_def_flat: f64,
     pub skill_range_ally_def_pct: f64,
     pub range_ally_res_flat: f64,
@@ -1183,6 +1270,8 @@ pub struct AllySpec {
     pub talent_revive_hp_mult: f64,
     pub talent_revive_aspd: f64,
     pub talent_revive_def_pct: f64,
+    pub talent_revive_freeze_sec: f64,
+    pub talent_on_damaged_cold_sec: f64,
     pub periodic_sp_gain: f64,
     pub periodic_sp_interval: f64,
     pub time_stack_interval: f64,
@@ -1240,6 +1329,9 @@ pub struct AllySpec {
     pub on_kill_stat_max_stacks: i32,
     pub on_kill_abyssal_share: f64,
     pub is_abyssal_hunter: bool,
+    pub abyssal_aura_regen_pct: f64,
+    pub abyssal_aura_dmg_red: f64,
+    pub skill_lifesteal_ratio: f64,
     pub is_anchor_dash_skill: bool,
     pub anchor_impact_atk_scale: f64,
     pub anchor_impact_stun_sec: f64,
@@ -1385,6 +1477,13 @@ impl AllySpec {
             skill_hp_drain_ramp_sec: jf(v, "skill_hp_drain_ramp_sec", 0.0),
             skill_zone_dps_ratio: jf(v, "skill_zone_dps_ratio", 0.0),
             skill_invuln_startup: jf(v, "skill_invuln_startup", 0.0),
+            skill_invuln_slow_pct: jf(v, "skill_invuln_slow_pct", 0.0),
+            skill_invuln_wakeup_stun_sec: jf(v, "skill_invuln_wakeup_stun_sec", 0.0),
+            skill_attacks_use_base_cells: jb(v, "skill_attacks_use_base_cells", false),
+            skill_end_self_stun_sec: jf(v, "skill_end_self_stun_sec", 0.0),
+            skill_cast_aoe_atk_scale: jf(v, "skill_cast_aoe_atk_scale", 0.0),
+            skill_cast_aoe_stun_sec: jf(v, "skill_cast_aoe_stun_sec", 0.0),
+            skill_cast_aoe_ground_only: jb(v, "skill_cast_aoe_ground_only", false),
             is_liberator: jb(v, "is_liberator", false),
             liberator_skill_trait_mult: jf(v, "liberator_skill_trait_mult", 1.0),
             is_phalanx: jb(v, "is_phalanx", false),
@@ -1434,6 +1533,15 @@ impl AllySpec {
             skill_ep_scale_mult: jf(v, "skill_ep_scale_mult", 1.0),
             skill_enemy_dot_dps: jf(v, "skill_enemy_dot_dps", 0.0),
             skill_enemy_dot_dur: jf(v, "skill_enemy_dot_dur", 0.0),
+            talent_enemy_dot_dps: jf(v, "talent_enemy_dot_dps", 0.0),
+            talent_enemy_dot_dur: jf(v, "talent_enemy_dot_dur", 0.0),
+            talent_on_hit_slow_pct: jf(v, "talent_on_hit_slow_pct", 0.0),
+            talent_on_hit_slow_dur: jf(v, "talent_on_hit_slow_dur", 0.0),
+            skill_dp_on_hit: jf(v, "skill_dp_on_hit", 0.0),
+            skill_dodge_prob: jf(v, "skill_dodge_prob", 0.0),
+            skill_dodge_phys_only: jb(v, "skill_dodge_phys_only", false),
+            skill_splash_radius: jf(v, "skill_splash_radius", 0.0),
+            skill_evolve_cast_cnt: ji(v, "skill_evolve_cast_cnt", 0),
             range_ally_def_flat: jf(v, "range_ally_def_flat", 0.0),
             skill_range_ally_def_pct: jf(v, "skill_range_ally_def_pct", 0.0),
             range_ally_res_flat: jf(v, "range_ally_res_flat", 0.0),
@@ -1471,6 +1579,8 @@ impl AllySpec {
             talent_revive_hp_mult: jf(v, "talent_revive_hp_mult", 0.5),
             talent_revive_aspd: jf(v, "talent_revive_aspd", 0.0),
             talent_revive_def_pct: jf(v, "talent_revive_def_pct", 0.0),
+            talent_revive_freeze_sec: jf(v, "talent_revive_freeze_sec", 0.0),
+            talent_on_damaged_cold_sec: jf(v, "talent_on_damaged_cold_sec", 0.0),
             periodic_sp_gain: jf(v, "periodic_sp_gain", 0.0),
             periodic_sp_interval: jf(v, "periodic_sp_interval", 0.0),
             time_stack_interval: jf(v, "time_stack_interval", 0.0),
@@ -1528,6 +1638,9 @@ impl AllySpec {
             on_kill_stat_max_stacks: ji(v, "on_kill_stat_max_stacks", 0),
             on_kill_abyssal_share: jf(v, "on_kill_abyssal_share", 0.0),
             is_abyssal_hunter: jb(v, "is_abyssal_hunter", false),
+            abyssal_aura_regen_pct: jf(v, "abyssal_aura_regen_pct", 0.0),
+            abyssal_aura_dmg_red: jf(v, "abyssal_aura_dmg_red", 0.0),
+            skill_lifesteal_ratio: jf(v, "skill_lifesteal_ratio", 0.0),
             is_anchor_dash_skill: jb(v, "is_anchor_dash_skill", false),
             anchor_impact_atk_scale: jf(v, "anchor_impact_atk_scale", 0.0),
             anchor_impact_stun_sec: jf(v, "anchor_impact_stun_sec", 0.0),
@@ -1645,6 +1758,7 @@ pub struct SimFrameBlastOut {
     pub radius: f64,
     pub is_arts: bool,
     pub actor: String,
+    pub shape: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1699,4 +1813,540 @@ pub struct SimResultOut {
     pub boss_damage_progress: f64,
     pub events: Vec<SimEventOut>,
     pub frames_json: String,
+}
+
+// ---------------------------------------------------------------------------
+// Zero-JSON CompiledLoadoutPool & Gene Materializer (for fast multi-mode GA)
+// ---------------------------------------------------------------------------
+
+#[inline]
+pub fn rotate_offset_to_topdown(row_off: i32, col_off: i32, direction: i32) -> (i32, i32) {
+    match direction.rem_euclid(4) {
+        0 => (-row_off, col_off),
+        1 => (col_off, row_off),
+        2 => (row_off, -col_off),
+        _ => (-col_off, -row_off),
+    }
+}
+
+pub fn project_range_to_grid(
+    anchor_row: i32,
+    anchor_col: i32,
+    direction: i32,
+    offsets: &[(i32, i32)],
+    rows: i32,
+    cols: i32,
+) -> Vec<(i32, i32)> {
+    let mut out: Vec<(i32, i32)> = Vec::with_capacity(offsets.len());
+    for &(r_off, c_off) in offsets {
+        let (dr, dc) = rotate_offset_to_topdown(r_off, c_off, direction);
+        let nr = anchor_row + dr;
+        let nc = anchor_col + dc;
+        if nr >= 0 && nr < rows && nc >= 0 && nc < cols && !out.contains(&(nr, nc)) {
+            out.push((nr, nc));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+pub struct PhaseStatCurve {
+    pub phase: i32,
+    pub max_level: i32,
+    pub min_hp: f64,
+    pub max_hp: f64,
+    pub min_atk: f64,
+    pub max_atk: f64,
+    pub min_def: f64,
+    pub max_def: f64,
+    pub min_res: f64,
+    pub max_res: f64,
+    pub favor_hp: f64,
+    pub favor_atk: f64,
+    pub favor_def: f64,
+    pub favor_res: f64,
+    pub bonus_hp: f64,
+    pub bonus_atk: f64,
+    pub bonus_def: f64,
+    pub bonus_res: f64,
+    pub tal_hp_mul: f64,
+    pub tal_atk_mul: f64,
+    pub tal_def_mul: f64,
+    pub ref_hp: f64,
+    pub ref_base_atk: f64,
+    pub ref_base_def: f64,
+    pub rune_hp_mul: f64,
+    pub rune_atk_mul: f64,
+    pub rune_def_mul: f64,
+}
+
+impl PhaseStatCurve {
+    pub fn from_value(v: &Value) -> Self {
+        Self {
+            phase: ji(v, "phase", 2),
+            max_level: ji(v, "max_level", 90).max(1),
+            min_hp: jf(v, "min_hp", 1000.0),
+            max_hp: jf(v, "max_hp", 2000.0),
+            min_atk: jf(v, "min_atk", 400.0),
+            max_atk: jf(v, "max_atk", 700.0),
+            min_def: jf(v, "min_def", 100.0),
+            max_def: jf(v, "max_def", 300.0),
+            min_res: jf(v, "min_res", 0.0),
+            max_res: jf(v, "max_res", 0.0),
+            favor_hp: jf(v, "favor_hp", 0.0),
+            favor_atk: jf(v, "favor_atk", 0.0),
+            favor_def: jf(v, "favor_def", 0.0),
+            favor_res: jf(v, "favor_res", 0.0),
+            bonus_hp: jf(v, "bonus_hp", 0.0),
+            bonus_atk: jf(v, "bonus_atk", 0.0),
+            bonus_def: jf(v, "bonus_def", 0.0),
+            bonus_res: jf(v, "bonus_res", 0.0),
+            tal_hp_mul: jf(v, "tal_hp_mul", 1.0),
+            tal_atk_mul: jf(v, "tal_atk_mul", 1.0),
+            tal_def_mul: jf(v, "tal_def_mul", 1.0),
+            ref_hp: jf(v, "ref_hp", 2000.0).max(1.0),
+            ref_base_atk: jf(v, "ref_base_atk", 500.0).max(1.0),
+            ref_base_def: jf(v, "ref_base_def", 200.0).max(1.0),
+            rune_hp_mul: jf(v, "rune_hp_mul", 1.0),
+            rune_atk_mul: jf(v, "rune_atk_mul", 1.0),
+            rune_def_mul: jf(v, "rune_def_mul", 1.0),
+        }
+    }
+
+    pub fn apply_to_ally(&self, ally: &mut AllySpec, level: i32, favor_percent: i32) {
+        let lvl = level.clamp(1, self.max_level);
+        let t = if self.max_level <= 1 {
+            0.0
+        } else {
+            ((lvl - 1) as f64) / ((self.max_level - 1) as f64)
+        };
+        let u = (favor_percent.clamp(0, 100) as f64) / 100.0;
+
+        let mut hp = ((self.min_hp + t * (self.max_hp - self.min_hp) + u * self.favor_hp).round()
+            + self.bonus_hp)
+            .max(300.0);
+        let mut b_atk = ((self.min_atk + t * (self.max_atk - self.min_atk) + u * self.favor_atk).round()
+            + self.bonus_atk)
+            .max(50.0);
+        let mut b_def = ((self.min_def + t * (self.max_def - self.min_def) + u * self.favor_def).round()
+            + self.bonus_def)
+            .max(0.0);
+        let res = ((self.min_res + t * (self.max_res - self.min_res) + u * self.favor_res).round()
+            + self.bonus_res)
+            .max(0.0);
+
+        if (self.tal_hp_mul - 1.0).abs() > 1e-6 {
+            hp = (hp * self.tal_hp_mul).round();
+        }
+        if (self.tal_atk_mul - 1.0).abs() > 1e-6 {
+            b_atk = (b_atk * self.tal_atk_mul).round();
+        }
+        if (self.tal_def_mul - 1.0).abs() > 1e-6 {
+            b_def = (b_def * self.tal_def_mul).round();
+        }
+
+        if (self.rune_hp_mul - 1.0).abs() > 1e-6 {
+            hp = (hp * self.rune_hp_mul).max(100.0);
+        }
+        if (self.rune_atk_mul - 1.0).abs() > 1e-6 {
+            b_atk *= self.rune_atk_mul;
+        }
+        if (self.rune_def_mul - 1.0).abs() > 1e-6 {
+            b_def *= self.rune_def_mul;
+        }
+
+        let hp_scale = hp / self.ref_hp.max(1.0);
+        let atk_scale = b_atk / self.ref_base_atk.max(1.0);
+        let def_scale = if self.ref_base_def > 1.0 {
+            b_def / self.ref_base_def
+        } else {
+            1.0
+        };
+
+        ally.max_hp = hp;
+        ally.base_atk = b_atk;
+        ally.active_atk = (ally.active_atk * atk_scale).max(b_atk * 0.5);
+        if ally.second_cast_atk > 0.0 {
+            ally.second_cast_atk *= atk_scale;
+        }
+        ally.base_def = b_def;
+        ally.active_def *= def_scale;
+        if ally.second_cast_def > 0.0 {
+            ally.second_cast_def *= def_scale;
+        }
+        ally.res = res;
+        if ally.self_hps > 0.0 {
+            ally.self_hps *= hp_scale;
+        }
+        if ally.unblocked_regen_hps > 0.0 {
+            ally.unblocked_regen_hps *= hp_scale;
+        }
+        if ally.global_regen_hps > 0.0 {
+            ally.global_regen_hps *= hp_scale;
+        }
+        if ally.skill_regen_hps > 0.0 {
+            ally.skill_regen_hps *= hp_scale;
+        }
+        if ally.skill_hp_drain_hps > 0.0 {
+            ally.skill_hp_drain_hps *= hp_scale;
+        }
+        if ally.skill_enemy_dot_dps > 0.0 {
+            ally.skill_enemy_dot_dps *= atk_scale;
+        }
+        if ally.talent_enemy_dot_dps > 0.0 {
+            ally.talent_enemy_dot_dps *= atk_scale;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LoadoutTemplateData {
+    pub ally: AllySpec,
+    pub base_offsets: Vec<(i32, i32)>,
+    pub skill_offsets: Vec<(i32, i32)>,
+    pub stat_curve: Option<PhaseStatCurve>,
+    pub is_card_device: bool,
+    pub card_kind: DeviceKind,
+    pub card_device_id: String,
+    pub card_cost: f64,
+    pub card_arm_sec: f64,
+    pub base_ling_dragon_cost: f64,
+    pub token_respawn_delta: f64,
+}
+
+impl LoadoutTemplateData {
+    pub fn from_value(v: &Value) -> Self {
+        let is_card = jb(v, "is_card_device", false);
+        let ally = if is_card {
+            AllySpec::default()
+        } else {
+            v.get("ally").map(AllySpec::from_value).unwrap_or_default()
+        };
+        let stat_curve = v
+            .get("stat_curve")
+            .filter(|sv| sv.is_object())
+            .map(PhaseStatCurve::from_value);
+        let card_kind: DeviceKind = v
+            .get("card_kind")
+            .and_then(|kv| serde_json::from_value(kv.clone()).ok())
+            .unwrap_or(DeviceKind::Other);
+        let base_ling_dragon_cost = jf(v, "base_ling_dragon_cost", ally.deploy_cost);
+        let token_respawn_delta = jf(v, "token_respawn_delta", 0.0);
+        Self {
+            ally,
+            base_offsets: parse_cells(v, "base_offsets"),
+            skill_offsets: parse_cells(v, "skill_offsets"),
+            stat_curve,
+            is_card_device: is_card,
+            card_kind,
+            card_device_id: js(v, "card_device_id"),
+            card_cost: jf(v, "card_cost", 5.0),
+            card_arm_sec: jf(v, "card_arm_sec", 0.0),
+            base_ling_dragon_cost,
+            token_respawn_delta,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LoadoutPoolData {
+    pub templates: Vec<LoadoutTemplateData>,
+    pub stage_card_stocks: Vec<(String, i32)>,
+}
+
+impl LoadoutPoolData {
+    pub fn from_json_str(json_str: &str) -> Result<Self, String> {
+        let v: Value =
+            serde_json::from_str(json_str).map_err(|e| format!("LoadoutPool JSON error: {e}"))?;
+        let templates = v
+            .get("templates")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().map(LoadoutTemplateData::from_value).collect())
+            .unwrap_or_default();
+        let mut stage_card_stocks: Vec<(String, i32)> = Vec::new();
+        if let Some(obj) = v.get("stage_card_stocks").and_then(Value::as_object) {
+            for (k, cnt) in obj {
+                if let Some(n) = cnt.as_i64() {
+                    if n > 0 {
+                        stage_card_stocks.push((k.clone(), n as i32));
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            templates,
+            stage_card_stocks,
+        })
+    }
+}
+
+#[pyclass]
+#[derive(Clone)]
+pub struct CompiledLoadoutPool {
+    pub data: Arc<LoadoutPoolData>,
+}
+
+#[pymethods]
+impl CompiledLoadoutPool {
+    #[staticmethod]
+    pub fn from_json(json_str: &str) -> PyResult<Self> {
+        let data = LoadoutPoolData::from_json_str(json_str)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok(Self {
+            data: Arc::new(data),
+        })
+    }
+
+    #[getter]
+    pub fn size(&self) -> usize {
+        self.data.templates.len()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GeneUnitInput {
+    pub pool_idx: usize,
+    pub row: i32,
+    pub col: i32,
+    pub direction: i32,
+    pub level: i32,          // < 0 means keep template's precompiled stats
+    pub favor: i32,          // < 0 means keep template's precompiled stats
+    pub skill_timing_id: u8, // 0..4
+    pub retreat_policy_id: u8, // 0..4
+    pub owner_slot: i32,     // -1 or slot index in episode's units
+    pub pre_deployed: bool,
+    pub redeploy: Option<(f64, i32, i32, i32, i32)>, // (trigger_time_sec, trigger_kills, new_row, new_col, new_dir)
+    pub mine_delay: f64,
+    pub mine_kills: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GeneEpisodeInput {
+    pub dt: f64,
+    pub respect_input_order: bool,
+    pub units: Vec<GeneUnitInput>,
+}
+
+pub fn materialize_gene_episode(
+    stage: &StageData,
+    pool: &LoadoutPoolData,
+    ep: &GeneEpisodeInput,
+) -> EpisodeInput {
+    let mut allies: Vec<AllySpec> = Vec::with_capacity(ep.units.len());
+    let mut card_devices: Vec<CardDeviceDeploySpec> = Vec::new();
+    let mut slot_to_uid: Vec<i32> = vec![-1; ep.units.len()];
+    let mut slot_level: Vec<i32> = vec![-1; ep.units.len()];
+    let mut slot_phase: Vec<i32> = vec![-1; ep.units.len()];
+    let mut stock_left: Vec<(String, i32)> = pool.stage_card_stocks.clone();
+
+    for (slot_i, gu) in ep.units.iter().enumerate() {
+        let Some(tmpl) = pool.templates.get(gu.pool_idx) else {
+            continue;
+        };
+        if tmpl.is_card_device {
+            if gu.row >= 0 && gu.row < stage.rows && gu.col >= 0 && gu.col < stage.cols {
+                if let Some((_, rem)) = stock_left
+                    .iter_mut()
+                    .find(|(id, _)| *id == tmpl.card_device_id)
+                {
+                    if *rem > 0 {
+                        *rem -= 1;
+                        card_devices.push(CardDeviceDeploySpec {
+                            kind: tmpl.card_kind,
+                            device_id: tmpl.card_device_id.clone(),
+                            row: gu.row,
+                            col: gu.col,
+                            cost: tmpl.card_cost,
+                            arm_sec: tmpl.card_arm_sec,
+                            scripted: false,
+                            min_kills: gu.mine_kills.max(0),
+                            min_time_sec: gu.mine_delay.max(0.0),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
+        let uid = allies.len();
+        slot_to_uid[slot_i] = uid as i32;
+        slot_level[slot_i] = gu.level;
+        slot_phase[slot_i] = tmpl.stat_curve.as_ref().map_or(2, |c| c.phase);
+
+        let mut a = tmpl.ally.clone();
+        a.uid = uid;
+        a.row = gu.row;
+        a.col = gu.col;
+        a.direction = gu.direction.rem_euclid(4);
+        if gu.pre_deployed {
+            a.pre_deployed = true;
+        }
+        a.skill_timing = SkillTiming::from_id(gu.skill_timing_id);
+        a.retreat_policy = RetreatPolicy::from_id(gu.retreat_policy_id);
+
+        // Dynamic (level, favor_percent) scaling if requested
+        if (gu.level >= 1 || gu.favor >= 0) && !a.is_token {
+            if let Some(curve) = &tmpl.stat_curve {
+                let eff_lvl = if gu.level >= 1 { gu.level } else { curve.max_level };
+                let eff_fav = if gu.favor >= 0 { gu.favor } else { 100 };
+                curve.apply_to_ally(&mut a, eff_lvl, eff_fav);
+            }
+        }
+
+        // Project exact rotated attack & skill ranges from template offsets
+        a.base_cells = project_range_to_grid(
+            a.row,
+            a.col,
+            a.direction,
+            &tmpl.base_offsets,
+            stage.rows,
+            stage.cols,
+        );
+        a.skill_cells = if tmpl.skill_offsets.is_empty() {
+            a.base_cells.clone()
+        } else {
+            project_range_to_grid(
+                a.row,
+                a.col,
+                a.direction,
+                &tmpl.skill_offsets,
+                stage.rows,
+                stage.cols,
+            )
+        };
+
+        // Apply exact tile environment modifiers from CompiledStage tile grid
+        if let Some(cell) = stage.cell(a.row, a.col) {
+            a.tile_def_mult = cell.tile_def_mult;
+            a.tile_regen_hps = cell.tile_regen_hps;
+            a.tile_regen_pct_per_sec = cell.tile_regen_pct_per_sec;
+            a.tile_hazard_dps = cell.tile_hazard_dps;
+            a.tile_volcano_dmg = cell.tile_volcano_dmg;
+            a.tile_volcano_cd = cell.tile_volcano_cd;
+            a.tile_aspd_bonus = cell.tile_aspd_bonus;
+            a.tile_atk_mult = cell.tile_atk_mult;
+            a.tile_air_atk_mult = cell.tile_air_atk_mult;
+            a.tile_camouflage = cell.tile_camouflage;
+            a.tile_force_bonus = cell.tile_force_bonus;
+        }
+
+        // Optional timed mid-battle redeploy relocation
+        if let Some((trig_t, trig_k, nr, nc, nd)) = gu.redeploy {
+            if nr >= 0 && nr < stage.rows && nc >= 0 && nc < stage.cols {
+                let nd4 = nd.rem_euclid(4);
+                let new_base = project_range_to_grid(
+                    nr,
+                    nc,
+                    nd4,
+                    &tmpl.base_offsets,
+                    stage.rows,
+                    stage.cols,
+                );
+                let new_skill = if tmpl.skill_offsets.is_empty() {
+                    new_base.clone()
+                } else {
+                    project_range_to_grid(
+                        nr,
+                        nc,
+                        nd4,
+                        &tmpl.skill_offsets,
+                        stage.rows,
+                        stage.cols,
+                    )
+                };
+                a.redeploy = Some(RedeploySpec {
+                    trigger_time_sec: trig_t.max(0.0),
+                    trigger_kills: trig_k.max(0),
+                    new_row: nr,
+                    new_col: nc,
+                    new_direction: nd4,
+                    new_base_cells: new_base,
+                    new_skill_cells: new_skill,
+                });
+            }
+        }
+
+        allies.push(a);
+    }
+
+    // Resolve token -> owner links + token_respawn_delta + Ling E2 Lv60 dragon cost discount
+    for (slot_i, gu) in ep.units.iter().enumerate() {
+        let uid_i32 = slot_to_uid[slot_i];
+        if uid_i32 < 0 {
+            continue;
+        }
+        let uid = uid_i32 as usize;
+        if !allies[uid].is_token {
+            continue;
+        }
+        let mut resolved_owner: i32 = -1;
+        if gu.owner_slot >= 0 && (gu.owner_slot as usize) < slot_to_uid.len() {
+            resolved_owner = slot_to_uid[gu.owner_slot as usize];
+        }
+        if resolved_owner < 0 {
+            let cid = allies[uid].char_id.clone();
+            for other in &allies {
+                if !other.is_token && other.char_id == cid {
+                    resolved_owner = other.uid as i32;
+                    break;
+                }
+            }
+        }
+        allies[uid].owner_uid = resolved_owner;
+        if resolved_owner >= 0 {
+            let ouid = resolved_owner as usize;
+            let orow = allies[ouid].row;
+            let ocol = allies[ouid].col;
+            allies[uid].owner_rc = Some((orow, ocol));
+            let o_slot_opt = (0..slot_to_uid.len()).find(|&si| slot_to_uid[si] == resolved_owner);
+            if let Some(o_slot) = o_slot_opt {
+                if let Some(otmpl) = pool.templates.get(ep.units[o_slot].pool_idx) {
+                    let rdelta = otmpl.token_respawn_delta;
+                    if rdelta.abs() > 1e-6 {
+                        allies[uid].respawn_time = (allies[uid].respawn_time + rdelta).max(1.0);
+                    }
+                }
+            }
+            if allies[uid].is_ling_dragon {
+                if let Some(tmpl) = pool.templates.get(gu.pool_idx) {
+                    if let Some(o_slot) = o_slot_opt {
+                        if slot_level[o_slot] >= 1 {
+                            let op_ph = slot_phase[o_slot];
+                            let op_lv = slot_level[o_slot];
+                            allies[uid].deploy_cost = if op_ph >= 2 && op_lv >= 60 {
+                                (tmpl.base_ling_dragon_cost - 5.0).max(4.0)
+                            } else {
+                                tmpl.base_ling_dragon_cost
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Build deploy_order_uids: operators first, then tokens (preserving input order)
+    let mut deploy_order_uids: Vec<usize> = Vec::with_capacity(allies.len());
+    for a in &allies {
+        if !a.is_token {
+            deploy_order_uids.push(a.uid);
+        }
+    }
+    for a in &allies {
+        if a.is_token {
+            deploy_order_uids.push(a.uid);
+        }
+    }
+
+    EpisodeInput {
+        allies,
+        deploy_order_uids,
+        card_devices,
+        script_actions: Vec::new(),
+        respect_input_order: ep.respect_input_order,
+        dt: ep.dt,
+        snapshot_interval: 9999.0,
+        record_frames: false,
+        manual_control: false,
+    }
 }
