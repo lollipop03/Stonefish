@@ -1,0 +1,85 @@
+{
+  "purpose": "same-file replacement for records/placement_transformer.pt (PlacementPolicyValueTransformer)",
+  "compatibility": {
+    "class": "PlacementPolicyValueTransformer",
+    "checkpoint_keys": [
+      "state_dict",
+      "trained_examples",
+      "expert_examples",
+      "trained_stage_ids",
+      "last_loss",
+      "last_top1_acc"
+    ],
+    "state_dict_keys": 92,
+    "state_dict_keys_identical_to_previous": true,
+    "loads_via": "PlacementModelManager.load_if_exists / PlacementModelManager(model_path=records/placement_transformer.pt)"
+  },
+  "data": {
+    "source": "data/zoot-plus-store MAA guides -> parse_copilot -> PlacementExample",
+    "train_examples": 5986,
+    "train_stages": 558,
+    "holdout_examples": 520,
+    "holdout_expert": 516,
+    "holdout_stages": 44,
+    "holdout_rule": "stage_id absent from the shipped checkpoint's trained_stage_ids (never seen by the old model); 1/4 of cached unseen stages"
+  },
+  "training": {
+    "init": "shipped records/placement_transformer.pt (warm start)",
+    "epochs": 3,
+    "lr": 0.0003,
+    "batch_size": 32,
+    "method": "PlacementModelManager.train_from_examples(reset_before_train=False)"
+  },
+  "metrics": {
+    "holdout": {
+      "old": {
+        "top1_acc": 0.1005,
+        "loss": 9.1934,
+        "value_mae": 3.12,
+        "beam1_count": 520,
+        "beam1_cleared": 16,
+        "beam1_clear_recall": 0.0308,
+        "beam1_star3": 5,
+        "beam1_star3_recall": 0.0096,
+        "beam1_avg_kill_ratio": 0.0593
+      },
+      "new": {
+        "top1_acc": 0.1132,
+        "loss": 8.6552,
+        "value_mae": 1.57,
+        "beam1_count": 520,
+        "beam1_cleared": 17,
+        "beam1_clear_recall": 0.0327,
+        "beam1_star3": 5,
+        "beam1_star3_recall": 0.0096,
+        "beam1_avg_kill_ratio": 0.0604
+      }
+    },
+    "train_reported": {
+      "old": {
+        "trained_examples": 1209,
+        "expert_examples": 1115,
+        "stages": 629,
+        "last_loss": 5.3267,
+        "last_top1_acc": 0.2273
+      },
+      "new": {
+        "trained_examples": 5986,
+        "expert_examples": 5920,
+        "stages": 558,
+        "last_loss": 6.4614,
+        "last_top1_acc": 0.185
+      }
+    }
+  },
+  "caveats": [
+    "Top-1 and loss are teacher-forced candidate metrics measured on a held-out stage split; +1.3pp top-1 is small (not tested for significance).",
+    "beam-1 simulation clear rates are very low (16->17 of 520) and within noise; star3 unchanged (5); kill ratio 0.0593->0.0604.",
+    "value_mae is NOT a valid quality claim: the zoot-derived examples use a proxy total_score (40*stars) so all 3-star examples share one score target; the value head collapses toward a constant. Value head ranking in beam search (0.03*pred_sc + 1.2*c_prob) loses discrimination. Adding failed layouts / real simulated total_score is the next required step.",
+    "All guide examples are 3-star clears; no negative (failed) layouts were included."
+  ],
+  "reproduce": {
+    "eval_top1": "see docs/placement-transformer-upgrade.md",
+    "eval_beam1": "see docs/placement-transformer-upgrade.md"
+  }
+}
