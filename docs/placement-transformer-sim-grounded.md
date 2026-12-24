@@ -64,15 +64,29 @@ At `beam_width>1` (the width `battle_sim_optimizer._build_transformer_beam_candi
 +18.8%, 3★ +33.3%, kill ratio +11.8%, deaths −9.7%, leaks −0.8%. At `beam_width=1` the run is a
 statistical tie (the value head is not consulted at width 1, so only the delta changed).
 
-**Value-head discrimination** on the 5,986-record mixed simulator set (was: constant):
+**Value-head discrimination, held out** — measured on the 3,518 completed beam candidates the
+three checkpoints actually propose across the 44 unseen stages (the exact distribution
+`predict_layout_value` ranks at inference; 769 of them are true sim 3★ clears). The scoring runs
+under `model.eval()` + `no_grad()`; the layout pool is shared, so every value head is scored on
+identical layouts.
 
-| metric | `main` | this |
-|---|---:|---:|
-| clear-prob AUC | 0.5599 | **0.7299** |
-| score Pearson | 0.1706 | **0.3836** |
-| score MAE | 48.48 | **44.49** |
-| `mean P(3★)` positives / negatives | 0.99 / 0.97 | 0.351 / 0.248 |
-| policy top-1 (teacher forced) | 0.166 | 0.200 |
+| checkpoint | clear-prob AUC | score Pearson | score MAE | `1.2c+0.03p` pairwise acc |
+|---|---:|---:|---:|---:|
+| `main` (collapsed) | 0.5433 | −0.0725 | 83.10 | 0.5089 |
+| **this (`cb5fa52`)** | **0.6697** | 0.1631 | 46.76 | 0.5473 |
+| round-2 policy+value (`rest_r2`) | 0.7022 | **0.2623** | **40.99** | 0.5721 |
+| round-2 value-only (`rest_vonly`) | 0.6642 | 0.1882 | 44.87 | **0.5902** |
+
+`1.2c+0.03p` is the exact blend `generate_beam_operator_placements` uses to rank beams, so its
+pairwise accuracy against the true sim score is the decision-relevant number. `main` is worse than
+chance on score Pearson (`-0.07`, its predicted score is constant at ~113-119) and ~0.51 pairwise
+accuracy (i.e. it does not rank beams at all). This checkpoint fixes both.
+
+> **Caveat on the in-sample numbers.** An earlier revision of this doc quoted
+> in-sample values (AUC 0.7299 / Pearson 0.3836 / MAE 44.49) computed on the 5,986-record training
+> set. Those are optimistic: the held-out figures above (AUC 0.6697 / Pearson 0.1631 / MAE 46.76)
+> are the ones to quote. The same table of in-sample values for the shipped checkpoint is:
+> `main` 0.5599/0.1706/48.48 → this 0.7299/0.3836/44.49, policy top-1 0.166 → 0.200.
 
 ## Notes and caveats
 
@@ -89,3 +103,43 @@ statistical tie (the value head is not consulted at width 1, so only the delta c
   (they construct their own managers under `tmp_path`).
 - Training scripts are intentionally not committed (weights-only change); the objective above is
   fully specified so it can be re-run.
+
+## Round 2 on Colab CPU (on-policy ReST-EM) — evaluated, not shipped
+
+A second round on Colab (2 vCPU, 12 GB RAM) added an on-policy data stage:
+
+- **On-policy sampling** from `sample_operator_placements` (6 samples, temperatures
+  `0.7,1.2,1.8,2.5`, `top_k=8`) plus `generate_beam_operator_placements(beam_width=2)` across all
+  559 training stages → 4,359 model-proposed layouts, sim-verified through upstream's
+  `simulate_stage_battle`; 865 were new sim 3★ clears (19.8%). Total training corpus 10,110
+  layouts / 2,491 sim 3★ (24.6%).
+- **Validation split** carved out for selection (40 stages, disjoint from the 44-stage unseen
+  holdout): the trainer restored the best epoch by validation `AUC+Pearson`.
+- **Two candidates**:
+  - `rest_r2`: policy + value trained (motif-mirrored logits, score-weighted ReST-EM positives
+    including the 865 on-policy clears, unlikelihood 0.2 on 600 model failures, pairwise blend
+    margin 0.5 on 11,010 layouts, 3 epochs, best epoch restored).
+  - `rest_vonly`: policy tensors **frozen** from `cb5fa52`, only the 9 `value_*` tensors trained
+    6 epochs (pure value-head calibration; beam search proposal is byte-identical).
+
+| checkpoint | bw1 clears/3★/kill | bw4 clears/3★/kill | bw4 leaks/deaths | held-out value AUC/Pearson/MAE |
+|---|---:|---:|---:|---:|
+| `main` | 16 / 5 / 0.0593 | 16 / 6 / 0.0602 | 1573 / 372 | 0.543 / −0.07 / 83.1 |
+| **`cb5fa52` (shipped)** | 16 / 4 / 0.0587 | **19 / 8 / 0.0673** | **1561 / 336** | 0.670 / 0.163 / 46.8 |
+| `rest_r2` | 15 / 4 / 0.0586 | 16 / 5 / 0.0627 | 1568 / 348 | 0.702 / 0.262 / 41.0 |
+| `rest_vonly` | 16 / 4 / 0.0587 | 18 / 7 / 0.0653 | 1567 / 335 | 0.664 / 0.188 / 44.9 |
+
+**Gate outcome: not shipped.** Both round-2 checkpoints calibrate the value head *better* on
+held-out data (`rest_r2` AUC 0.702 / Pearson 0.262, and `rest_vonly` the best blend pairwise
+accuracy 0.590), yet both **lose 1–3 clears at `beam_width=4`** versus `cb5fa52` — so per the
+"cleanly beat on the unseen holdout" bar the shipped `records/placement_transformer.pt` stays at
+`cb5fa52`. With 16–19 clears of 520, ±1–3 clears is inside one binomial SE, so this is better read
+as "no measured gain" than as proof of regression; the value-head improvement is real and
+reproducible, but it did not convert into sim clears at width 4 on this holdout.
+
+Interpretation for the next round: on-policy sampling did widen the corpus and lift policy top-1
+(0.20 → 0.27 teacher-forced), but the volume of new 3★ data (865 layouts / 559 stages ≈ 1.5 per
+stage) is too thin to move a 95K-parameter policy at `lr=1.2e-4` without drowning the guide
+signal. The value head is the piece that is now demonstrably better; a policy that actually
+*uses* it at width 1 needs far more on-policy 3★ per stage (target 5–10 clears/stage, i.e. much
+wider sampling or a better acceptance criterion), or a wider inference beam.
