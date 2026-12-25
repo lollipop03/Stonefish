@@ -1856,6 +1856,26 @@ pub fn rotate_offset_to_topdown(row_off: i32, col_off: i32, direction: i32) -> (
     }
 }
 
+pub fn project_range_to_grid_into(
+    out: &mut Vec<(i32, i32)>,
+    anchor_row: i32,
+    anchor_col: i32,
+    direction: i32,
+    offsets: &[(i32, i32)],
+    rows: i32,
+    cols: i32,
+) {
+    out.clear();
+    for &(r_off, c_off) in offsets {
+        let (dr, dc) = rotate_offset_to_topdown(r_off, c_off, direction);
+        let nr = anchor_row + dr;
+        let nc = anchor_col + dc;
+        if nr >= 0 && nr < rows && nc >= 0 && nc < cols && !out.contains(&(nr, nc)) {
+            out.push((nr, nc));
+        }
+    }
+}
+
 pub fn project_range_to_grid(
     anchor_row: i32,
     anchor_col: i32,
@@ -1865,14 +1885,7 @@ pub fn project_range_to_grid(
     cols: i32,
 ) -> Vec<(i32, i32)> {
     let mut out: Vec<(i32, i32)> = Vec::with_capacity(offsets.len());
-    for &(r_off, c_off) in offsets {
-        let (dr, dc) = rotate_offset_to_topdown(r_off, c_off, direction);
-        let nr = anchor_row + dr;
-        let nc = anchor_col + dc;
-        if nr >= 0 && nr < rows && nc >= 0 && nc < cols && !out.contains(&(nr, nc)) {
-            out.push((nr, nc));
-        }
-    }
+    project_range_to_grid_into(&mut out, anchor_row, anchor_col, direction, offsets, rows, cols);
     out
 }
 

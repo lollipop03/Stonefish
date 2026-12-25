@@ -81,7 +81,7 @@ impl GridMask {
 
 #[derive(Clone, Debug)]
 pub struct AllyState {
-    pub spec: AllySpec,
+    pub spec: Arc<AllySpec>,
     pub row: i32,
     pub col: i32,
     pub direction: i32,
@@ -153,6 +153,17 @@ pub struct AllyState {
     pub deploy_def_buff_left: f64,
     pub deploy_def_buff_total: f64,
     pub hunter_ammo: i32,
+    pub tile_def_mult: f64,
+    pub tile_regen_hps: f64,
+    pub tile_regen_pct_per_sec: f64,
+    pub tile_hazard_dps: f64,
+    pub tile_volcano_dmg: f64,
+    pub tile_volcano_cd: f64,
+    pub tile_aspd_bonus: f64,
+    pub tile_atk_mult: f64,
+    pub tile_air_atk_mult: f64,
+    pub tile_camouflage: bool,
+    pub tile_force_bonus: i32,
     pub tile_volcano_timer: f64,
     pub was_engaging: bool,
     pub on_damaged_dot_cd: f64,
@@ -181,6 +192,18 @@ pub struct AllyState {
 
 impl AllyState {
     pub fn from_spec(spec: AllySpec, rows: i32, cols: i32) -> Self {
+        let spec = Arc::new(spec);
+        let tile_def_mult = spec.tile_def_mult;
+        let tile_regen_hps = spec.tile_regen_hps;
+        let tile_regen_pct_per_sec = spec.tile_regen_pct_per_sec;
+        let tile_hazard_dps = spec.tile_hazard_dps;
+        let tile_volcano_dmg = spec.tile_volcano_dmg;
+        let tile_volcano_cd = spec.tile_volcano_cd;
+        let tile_aspd_bonus = spec.tile_aspd_bonus;
+        let tile_atk_mult = spec.tile_atk_mult;
+        let tile_air_atk_mult = spec.tile_air_atk_mult;
+        let tile_camouflage = spec.tile_camouflage;
+        let tile_force_bonus = spec.tile_force_bonus;
         let base_mask = GridMask::from_cells(rows, cols, &spec.base_cells);
         let skill_mask = GridMask::from_cells(rows, cols, &spec.skill_cells);
         let max_hp = spec.max_hp;
@@ -267,6 +290,17 @@ impl AllyState {
             deploy_def_buff_left: 0.0,
             deploy_def_buff_total: 0.0,
             hunter_ammo,
+            tile_def_mult,
+            tile_regen_hps,
+            tile_regen_pct_per_sec,
+            tile_hazard_dps,
+            tile_volcano_dmg,
+            tile_volcano_cd,
+            tile_aspd_bonus,
+            tile_atk_mult,
+            tile_air_atk_mult,
+            tile_camouflage,
+            tile_force_bonus,
             tile_volcano_timer,
             was_engaging: false,
             on_damaged_dot_cd: 0.0,
@@ -326,7 +360,7 @@ impl AllyState {
         if self.devoured_by_eid >= 0 {
             return true;
         }
-        if self.spec.tile_camouflage || self.spec.innate_stealth {
+        if self.tile_camouflage || self.spec.innate_stealth {
             return true;
         }
         if self.spec.skill_stealth && self.is_skill_active() {
@@ -1323,7 +1357,7 @@ impl SimWorld {
             al.spec.active_def
         };
         let mut d_val = (if sk_on { eff_act_def } else { al.spec.base_def })
-            * al.spec.tile_def_mult
+            * al.tile_def_mult
             * al.def_mult_override;
         if al.spec.is_phalanx && !sk_on {
             d_val *= 3.0;
@@ -1865,7 +1899,7 @@ impl SimWorld {
             return;
         }
 
-        let mut force_lv = caster.spec.shift_force_level + caster.spec.tile_force_bonus;
+        let mut force_lv = caster.spec.shift_force_level + caster.tile_force_bonus;
         if caster.spec.shift_race_force_bonus > 0 && esp.is_infected_creature {
             force_lv += caster.spec.shift_race_force_bonus;
         }
@@ -3030,7 +3064,7 @@ impl SimWorld {
             let a = &self.allies[uid];
             let flat_add = (a.kill_stat_stacks as f64) * a.spec.on_kill_atk_flat + a.abyssal_bonus_atk_flat;
             let atk_ratio = a.spec.active_atk / a.spec.base_atk.max(1.0);
-            let mut b = (a.spec.base_atk + flat_add) * atk_ratio * a.spec.talent_crit_mult * a.spec.tile_atk_mult;
+            let mut b = (a.spec.base_atk + flat_add) * atk_ratio * a.spec.talent_crit_mult * a.tile_atk_mult;
             if prof_bonus > 0.0 {
                 b *= 1.0 + prof_bonus;
             }
@@ -3995,13 +4029,13 @@ impl SimWorld {
                 } else {
                     self.buffs.range_heal_hps[uid]
                 };
-                let tile_pct_hps = a.max_hp * a.spec.tile_regen_pct_per_sec;
+                let tile_pct_hps = a.max_hp * a.tile_regen_pct_per_sec;
                 let abyssal_hps = if a.spec.is_abyssal_hunter && self.buffs.abyssal_regen_pct > 0.0 {
                     a.max_hp * self.buffs.abyssal_regen_pct
                 } else {
                     0.0
                 };
-                let total_hps = a.spec.tile_regen_hps
+                let total_hps = a.tile_regen_hps
                     + tile_pct_hps
                     + a.spec.self_hps
                     + abyssal_hps
@@ -4016,8 +4050,8 @@ impl SimWorld {
                 if a.spec.is_geek && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
                     a.hp -= a.max_hp * 0.03 * dt;
                 }
-                if a.spec.tile_hazard_dps > 0.0 && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
-                    a.hp -= a.spec.tile_hazard_dps * dt;
+                if a.tile_hazard_dps > 0.0 && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                    a.hp -= a.tile_hazard_dps * dt;
                 }
                 if self.stage.global_periodic_true_dps > 0.0
                     && a.skill_invuln_left <= 0.0
@@ -4026,11 +4060,11 @@ impl SimWorld {
                 {
                     a.hp -= self.stage.global_periodic_true_dps * dt;
                 }
-                if a.spec.tile_volcano_dmg > 0.0 && a.spec.tile_volcano_cd > 0.0 && a.skill_invuln_left <= 0.0 {
+                if a.tile_volcano_dmg > 0.0 && a.tile_volcano_cd > 0.0 && a.skill_invuln_left <= 0.0 {
                     a.tile_volcano_timer -= dt;
                     if a.tile_volcano_timer <= 1e-6 {
-                        a.tile_volcano_timer = a.spec.tile_volcano_cd;
-                        volcano_dmg = a.spec.tile_volcano_dmg;
+                        a.tile_volcano_timer = a.tile_volcano_cd;
+                        volcano_dmg = a.tile_volcano_dmg;
                     }
                 }
                 if sk_on_now {
@@ -5145,6 +5179,17 @@ impl SimWorld {
             }
         }
 
+        let mut occ_grid = GridMask::new(rows, cols);
+        for a in &self.allies {
+            if a.deployed && !a.spec.is_trap && a.devoured_by_eid < 0 {
+                occ_grid.set(a.row, a.col);
+                if a.spec.is_anchor_dash_skill && a.anchor_dashed {
+                    occ_grid.set(a.orig_row, a.orig_col);
+                }
+            }
+        }
+        let mut b_cells: Vec<(i32, i32)> = Vec::with_capacity(32);
+        let mut s_cells: Vec<(i32, i32)> = Vec::with_capacity(32);
         let mut best: Option<(f64, i32, i32, i32, Vec<(i32, i32)>, Vec<(i32, i32)>)> = None;
         for rr in 0..rows {
             for cc in 0..cols {
@@ -5162,7 +5207,7 @@ impl SimWorld {
                 } else {
                     matches!(cell.buildable, BuildableType::Melee | BuildableType::All)
                 };
-                if !legal || self.is_tile_occupied_now(rr, cc) {
+                if !legal || occ_grid.contains(rr, cc) {
                     continue;
                 }
                 let mut base_sc = 0.0;
@@ -5180,12 +5225,13 @@ impl SimWorld {
                 }
                 let here_idx = (rr * cols + cc) as usize;
                 for d_c in 0..4 {
-                    let b_cells = project_range_to_grid(rr, cc, d_c, &b_offs, rows, cols);
-                    let s_cells = if has_dist_sk {
-                        project_range_to_grid(rr, cc, d_c, &s_offs, rows, cols)
+                    project_range_to_grid_into(&mut b_cells, rr, cc, d_c, &b_offs, rows, cols);
+                    if has_dist_sk {
+                        project_range_to_grid_into(&mut s_cells, rr, cc, d_c, &s_offs, rows, cols);
                     } else {
-                        b_cells.clone()
-                    };
+                        s_cells.clear();
+                        s_cells.extend_from_slice(&b_cells);
+                    }
                     let mut sc = base_sc;
                     if is_pure_heal {
                         for &(pr, pc) in &b_cells {
@@ -5230,7 +5276,7 @@ impl SimWorld {
                         Some(b) => sc > b.0,
                     };
                     if better {
-                        best = Some((sc, rr, cc, d_c, b_cells, s_cells));
+                        best = Some((sc, rr, cc, d_c, b_cells.clone(), s_cells.clone()));
                     }
                 }
             }
@@ -5255,17 +5301,17 @@ impl SimWorld {
                 u.relocated_once = true;
             }
             if let Some(cell) = self.stage.cell(br, bc) {
-                u.spec.tile_def_mult = cell.tile_def_mult;
-                u.spec.tile_regen_hps = cell.tile_regen_hps;
-                u.spec.tile_regen_pct_per_sec = cell.tile_regen_pct_per_sec;
-                u.spec.tile_hazard_dps = cell.tile_hazard_dps;
-                u.spec.tile_volcano_dmg = cell.tile_volcano_dmg;
-                u.spec.tile_volcano_cd = cell.tile_volcano_cd;
-                u.spec.tile_aspd_bonus = cell.tile_aspd_bonus;
-                u.spec.tile_atk_mult = cell.tile_atk_mult;
-                u.spec.tile_air_atk_mult = cell.tile_air_atk_mult;
-                u.spec.tile_camouflage = cell.tile_camouflage;
-                u.spec.tile_force_bonus = cell.tile_force_bonus;
+                u.tile_def_mult = cell.tile_def_mult;
+                u.tile_regen_hps = cell.tile_regen_hps;
+                u.tile_regen_pct_per_sec = cell.tile_regen_pct_per_sec;
+                u.tile_hazard_dps = cell.tile_hazard_dps;
+                u.tile_volcano_dmg = cell.tile_volcano_dmg;
+                u.tile_volcano_cd = cell.tile_volcano_cd;
+                u.tile_aspd_bonus = cell.tile_aspd_bonus;
+                u.tile_atk_mult = cell.tile_atk_mult;
+                u.tile_air_atk_mult = cell.tile_air_atk_mult;
+                u.tile_camouflage = cell.tile_camouflage;
+                u.tile_force_bonus = cell.tile_force_bonus;
             }
         }
         true
@@ -5604,6 +5650,9 @@ impl SimWorld {
 
     fn tick_devices(&mut self, dt: f64) {
         let n_dev = self.devices.len();
+        if n_dev == 0 {
+            return;
+        }
         let dep_copy = self.deployed_uids.clone();
         let live_copy = self.live_eids.clone();
 
@@ -6298,6 +6347,9 @@ impl SimWorld {
     }
 
     fn tick_enemies_move_and_block(&mut self, dt: f64, rows: i32, cols: i32) {
+        if self.live_eids.is_empty() {
+            return;
+        }
         let live_copy = self.live_eids.clone();
         let dep_copy = self.deployed_uids.clone();
 
@@ -6866,6 +6918,9 @@ impl SimWorld {
     }
 
     fn tick_ally_attacks_and_heals(&mut self, dt: f64) {
+        if self.deployed_uids.is_empty() {
+            return;
+        }
         let dep_copy = self.deployed_uids.clone();
         let w_red_global = if dep_copy
             .iter()
@@ -6935,7 +6990,7 @@ impl SimWorld {
                 } else {
                     a.spec.base_atk
                 };
-                let mut atk = base_live_atk * a.spec.talent_crit_mult * a.spec.tile_atk_mult;
+                let mut atk = base_live_atk * a.spec.talent_crit_mult * a.tile_atk_mult;
                 if a.spec.is_liberator && use_active {
                     let full_lib = 1.0 + 2.0 * a.spec.liberator_skill_trait_mult;
                     let cur_lib = 1.0 + 2.0 * a.liberator_charge * a.spec.liberator_skill_trait_mult;
@@ -6957,7 +7012,7 @@ impl SimWorld {
                     a.spec.active_bat
                 };
                 let mut bat = if use_active { eff_act_bat } else { a.spec.base_bat };
-                let mut dyn_aspd = a.spec.tile_aspd_bonus;
+                let mut dyn_aspd = a.tile_aspd_bonus;
                 if a.spec.berserk_max_aspd > 0.0 {
                     let hp_r = (a.hp / a.max_hp.max(1.0)).clamp(a.spec.berserk_min_hp_ratio, 1.0);
                     let span = (1.0 - a.spec.berserk_min_hp_ratio).max(0.05);
@@ -7832,6 +7887,9 @@ impl SimWorld {
     }
 
     fn tick_enemy_deaths(&mut self) {
+        if self.live_eids.is_empty() {
+            return;
+        }
         let live_copy = self.live_eids.clone();
         let dep_copy = self.deployed_uids.clone();
 
@@ -7987,6 +8045,9 @@ impl SimWorld {
     }
 
     fn tick_enemy_actions(&mut self, dt: f64) {
+        if self.live_eids.is_empty() {
+            return;
+        }
         let live_copy = self.live_eids.clone();
         let dep_copy = self.deployed_uids.clone();
 

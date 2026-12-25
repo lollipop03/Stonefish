@@ -134,22 +134,18 @@ fn run_batch_episodes(
     episode_jsons: Vec<String>,
     record_events: bool,
 ) -> PyResult<Vec<NativeSimResult>> {
-    let mut inputs = Vec::with_capacity(episode_jsons.len());
-    for j in episode_jsons {
-        let inp = EpisodeInput::from_json_str(&j)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        inputs.push(inp);
-    }
     let stage_arc = Arc::clone(&stage.data);
-    let outs: Vec<SimResultOut> = py.allow_threads(move || {
-        inputs
+    let outs: Result<Vec<SimResultOut>, String> = py.allow_threads(move || {
+        episode_jsons
             .par_iter()
-            .map(|inp| {
-                let mut world = SimWorld::new(Arc::clone(&stage_arc), inp, record_events);
-                world.run_to_end(inp.dt.max(1.0 / 60.0))
+            .map(|j| {
+                let inp = EpisodeInput::from_json_str(j)?;
+                let mut world = SimWorld::new(Arc::clone(&stage_arc), &inp, record_events);
+                Ok(world.run_to_end(inp.dt.max(1.0 / 60.0)))
             })
             .collect()
     });
+    let outs = outs.map_err(pyo3::exceptions::PyValueError::new_err)?;
     Ok(outs.into_iter().map(NativeSimResult::from).collect())
 }
 
@@ -179,54 +175,50 @@ fn run_batch_genes(
     episodes: Vec<GeneEpisodeTuple>,
     record_events: bool,
 ) -> PyResult<Vec<NativeSimResult>> {
-    let parsed: Vec<GeneEpisodeInput> = episodes
-        .into_iter()
-        .map(|(dt, respect_input_order, raw_units)| GeneEpisodeInput {
-            dt,
-            respect_input_order,
-            units: raw_units
-                .into_iter()
-                .map(
-                    |(
-                        pool_idx,
-                        row,
-                        col,
-                        direction,
-                        level,
-                        favor,
-                        skill_timing_id,
-                        retreat_policy_id,
-                        owner_slot,
-                        pre_deployed,
-                        redeploy,
-                        mine_opt,
-                    )| GeneUnitInput {
-                        pool_idx,
-                        row,
-                        col,
-                        direction,
-                        level,
-                        favor,
-                        skill_timing_id,
-                        retreat_policy_id,
-                        owner_slot,
-                        pre_deployed,
-                        redeploy,
-                        mine_delay: mine_opt.map_or(0.0, |m| m.0),
-                        mine_kills: mine_opt.map_or(0, |m| m.1),
-                    },
-                )
-                .collect(),
-        })
-        .collect();
-
     let stage_arc = Arc::clone(&stage.data);
     let pool_arc = Arc::clone(&pool.data);
     let outs: Vec<SimResultOut> = py.allow_threads(move || {
-        parsed
-            .par_iter()
-            .map(|ep| {
-                let inp = materialize_gene_episode(&stage_arc, &pool_arc, ep);
+        episodes
+            .into_par_iter()
+            .map(|(dt, respect_input_order, raw_units)| {
+                let ep = GeneEpisodeInput {
+                    dt,
+                    respect_input_order,
+                    units: raw_units
+                        .into_iter()
+                        .map(
+                            |(
+                                pool_idx,
+                                row,
+                                col,
+                                direction,
+                                level,
+                                favor,
+                                skill_timing_id,
+                                retreat_policy_id,
+                                owner_slot,
+                                pre_deployed,
+                                redeploy,
+                                mine_opt,
+                            )| GeneUnitInput {
+                                pool_idx,
+                                row,
+                                col,
+                                direction,
+                                level,
+                                favor,
+                                skill_timing_id,
+                                retreat_policy_id,
+                                owner_slot,
+                                pre_deployed,
+                                redeploy,
+                                mine_delay: mine_opt.map_or(0.0, |m| m.0),
+                                mine_kills: mine_opt.map_or(0, |m| m.1),
+                            },
+                        )
+                        .collect(),
+                };
+                let inp = materialize_gene_episode(&stage_arc, &pool_arc, &ep);
                 let mut world = SimWorld::new(Arc::clone(&stage_arc), &inp, record_events);
                 world.run_to_end(inp.dt.max(1.0 / 60.0))
             })

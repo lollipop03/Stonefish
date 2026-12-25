@@ -7,11 +7,18 @@ step-based RL rollouts run at native multi-threaded speed while preserving full 
 
 from __future__ import annotations
 
+import copy
 import json
 import math
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from src.core.ranges import (
+    get_loadout_range_offsets,
+    resolve_auto_spawn_token_spec,
+    resolve_token_deploy_spec,
+)
 from src.core.roster import RosterEntry, UserRoster, resolve_operator_spec
 from src.ml.active_learner import TilePlacementHint
 from src.operators.loadout import OperatorLoadout
@@ -63,10 +70,23 @@ def native_engine_info() -> str:
 
 # Cache compiled stages keyed by (stage_id, challenge_mode)
 _COMPILED_STAGE_CACHE: dict[tuple[str, bool], tuple[Any, StageBattleSchedule, StageRuneModifiers]] = {}
+# Placement-dependent ally templates & range offsets reused across optimiser evaluations.
+_ALLY_TEMPLATE_CACHE: OrderedDict[tuple[Any, ...], tuple[Any, ...]] = OrderedDict()
+_ALLY_TEMPLATE_CACHE_MAX = 256
+_RANGE_OFFSET_CACHE: OrderedDict[int, tuple[Any, Any, Any]] = OrderedDict()
+_RANGE_OFFSET_CACHE_MAX = 512
+_TOKEN_SPEC_CACHE: OrderedDict[int, tuple[Any, Any]] = OrderedDict()
+_TOKEN_SPEC_CACHE_MAX = 256
+_ALLY_UNIT_JSON_CACHE: OrderedDict[tuple[Any, ...], tuple[Any, Any, Any, str]] = OrderedDict()
+_ALLY_UNIT_JSON_CACHE_MAX = 2048
 
 
 def clear_native_stage_cache() -> None:
     _COMPILED_STAGE_CACHE.clear()
+    _ALLY_TEMPLATE_CACHE.clear()
+    _RANGE_OFFSET_CACHE.clear()
+    _TOKEN_SPEC_CACHE.clear()
+    _ALLY_UNIT_JSON_CACHE.clear()
 
 
 def _device_kind_str(device_id: str) -> str:
@@ -118,6 +138,94 @@ def _skill_type_str(val: str) -> str:
     if up in ("MANUAL", "AUTO", "PASSIVE"):
         return up
     return "MANUAL"
+
+
+def _compute_tile_props(stage: StageProfile, row: int, col: int) -> tuple[Any, ...]:
+    """Placement-derived `_AllyUnit` fields, mirroring the top of `_build_ally_unit`."""
+    cell = stage.tile_grid[row][col]
+    tk = cell.tile_key
+    tbb_cell = cell.blackboard or {}
+    tile_def_m = (
+        1.25
+        if tk == "tile_defup"
+        else (
+            max(0.25, 1.0 + float(tbb_cell.get("def", -0.25)))
+            if tk in ("tile_corrosion", "tile_corrosion_2", "tile_defbreak")
+            and float(tbb_cell.get("def", -0.25)) < 0.0
+            and abs(float(tbb_cell.get("def", -0.25))) <= 1.0
+            else (0.75 if tk in ("tile_corrosion", "tile_corrosion_2", "tile_defbreak") else 1.0)
+        )
+    )
+    tile_regen_pct = float(tbb_cell.get("HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO", 0.0)) if tk == "tile_healing" else 0.0
+    tile_regen = 0.0 if tile_regen_pct > 0.0 else (45.0 if tk == "tile_healing" else 0.0)
+    tile_volc_dmg = float(tbb_cell.get("damage", 0.0)) if tk in ("tile_volcano", "tile_volspread") else 0.0
+    tile_volc_cd = (
+        0.5 * (float(tbb_cell.get("cd_min", 10.0)) + float(tbb_cell.get("cd_max", 10.0)))
+        if tile_volc_dmg > 0.0
+        else 0.0
+    )
+    if tk in ("tile_toxic", "tile_toxichill", "tile_toxicroad", "tile_toxicwall"):
+        tile_haz = max(15.0, float(tbb_cell.get("damage", 40.0)))
+    elif tile_volc_dmg > 0.0:
+        tile_haz = 0.0
+    elif tk in HAZARD_TILE_KEYS and tk not in (
+        "tile_corrosion",
+        "tile_corrosion_2",
+        "tile_defbreak",
+        "tile_mire",
+        "tile_quicksand",
+    ):
+        tile_haz = 35.0
+    else:
+        tile_haz = 0.0
+    tile_air_m = max(1.0, float(tbb_cell.get("atk_scale", 1.20))) if tk == "tile_gazebo" else 1.0
+    tile_aspd_b = (
+        float(tbb_cell.get("attack_speed", 0.0))
+        if tk == "tile_gazebo"
+        else (-30.0 if tk in ("tile_deepwater", "tile_deepsea") else 0.0)
+    )
+    tile_force_b = int(round(float(tbb_cell.get("base_force_level", 1.0)))) if tk == "tile_bigforce" else 0
+    return (
+        tile_def_m,
+        tile_regen,
+        tile_regen_pct,
+        tile_haz,
+        tile_air_m,
+        tile_aspd_b,
+        1.0,
+        tile_volc_dmg,
+        tile_volc_cd,
+        tk in CAMOUFLAGE_TILE_KEYS,
+        tile_force_b,
+    )
+
+
+def _cached_range_offsets(loadout: OperatorLoadout) -> tuple[tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+    key = id(loadout)
+    cached = _RANGE_OFFSET_CACHE.get(key)
+    if cached is not None and cached[0] is loadout:
+        _RANGE_OFFSET_CACHE.move_to_end(key)
+        return cached[1], cached[2]
+    b_offs, s_offs, _, _ = get_loadout_range_offsets(loadout)
+    b_t = tuple(b_offs)
+    s_t = tuple(s_offs)
+    _RANGE_OFFSET_CACHE[key] = (loadout, b_t, s_t)
+    while len(_RANGE_OFFSET_CACHE) > _RANGE_OFFSET_CACHE_MAX:
+        _RANGE_OFFSET_CACHE.popitem(last=False)
+    return b_t, s_t
+
+
+def _cached_token_deploy_spec(loadout: OperatorLoadout) -> Any:
+    key = id(loadout)
+    cached = _TOKEN_SPEC_CACHE.get(key)
+    if cached is not None and cached[0] is loadout:
+        _TOKEN_SPEC_CACHE.move_to_end(key)
+        return cached[1]
+    spec = resolve_token_deploy_spec(loadout)
+    _TOKEN_SPEC_CACHE[key] = (loadout, spec)
+    while len(_TOKEN_SPEC_CACHE) > _TOKEN_SPEC_CACHE_MAX:
+        _TOKEN_SPEC_CACHE.popitem(last=False)
+    return spec
 
 
 def _serialize_enemy_spec(
@@ -648,8 +756,6 @@ def _serialize_auto_spawn(u: _AllyUnit) -> dict[str, Any] | None:
 
 
 def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool = False) -> dict[str, Any]:
-    from src.core.ranges import get_loadout_range_offsets, resolve_token_deploy_spec
-
     a_icon_id = u.hint.loadout.operator.char_id
     if u.is_token:
         tok_m = next(
@@ -658,11 +764,11 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         )
         if tok_m is not None:
             a_icon_id = tok_m.token_id
-        tok_spec = resolve_token_deploy_spec(u.hint.loadout)
+        tok_spec = _cached_token_deploy_spec(u.hint.loadout)
         b_offs = tok_spec.range_offsets if tok_spec is not None else ((0, 0),)
         s_offs = b_offs
     else:
-        b_offs, s_offs, _, _ = get_loadout_range_offsets(u.hint.loadout)
+        b_offs, s_offs = _cached_range_offsets(u.hint.loadout)
     rm_label = ""
     rm_icon = ""
     if u.auto_spawn_spec is not None and u.auto_spawn_spec.trigger == "RETURN_MARKER":
@@ -963,6 +1069,53 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
     }
 
 
+def _patch_serialized_ally(
+    aj: dict[str, Any],
+    u: _AllyUnit,
+    *,
+    excluded: bool,
+    pre_deployed_override: bool,
+) -> dict[str, Any]:
+    """Overwrite placement/rune-dependent keys of a cached `_serialize_ally` dict."""
+    hint = u.hint
+    aj["uid"] = int(u.uid)
+    aj["label"] = u.label
+    aj["role_tag"] = hint.role_tag or ""
+    aj["owner_rc"] = [int(hint.owner_rc[0]), int(hint.owner_rc[1])] if hint.owner_rc is not None else None
+    aj["row"] = int(hint.row)
+    aj["col"] = int(hint.col)
+    aj["direction"] = int(hint.direction)
+    aj["pre_deployed"] = bool(hint.pre_deployed or pre_deployed_override)
+    aj["owner_uid"] = int(u.owner_uid)
+    aj["deploy_cost"] = float(u.deploy_cost)
+    aj["max_hp"] = float(u.max_hp)
+    aj["base_atk"] = float(u.base_atk)
+    aj["active_atk"] = float(u.active_atk)
+    aj["base_def"] = float(u.base_def)
+    aj["active_def"] = float(u.active_def)
+    aj["respawn_time"] = float(u.respawn_time)
+    aj["base_block"] = int(u.base_block)
+    aj["active_block"] = int(u.active_block)
+    aj["base_cells"] = [[int(r), int(c)] for (r, c) in u.base_cells]
+    aj["skill_cells"] = [[int(r), int(c)] for (r, c) in u.skill_cells]
+    aj["retreat_policy"] = u.retreat_policy
+    aj["skill_timing"] = u.skill_timing
+    aj["tile_def_mult"] = float(u.tile_def_mult)
+    aj["tile_regen_hps"] = float(u.tile_regen_hps)
+    aj["tile_regen_pct_per_sec"] = float(u.tile_regen_pct_per_sec)
+    aj["tile_hazard_dps"] = float(u.tile_hazard_dps)
+    aj["tile_air_atk_mult"] = float(u.tile_air_atk_mult)
+    aj["tile_aspd_bonus"] = float(u.tile_aspd_bonus)
+    aj["tile_atk_mult"] = float(u.tile_atk_mult)
+    aj["tile_volcano_dmg"] = float(u.tile_volcano_dmg)
+    aj["tile_volcano_cd"] = float(u.tile_volcano_cd)
+    aj["tile_camouflage"] = bool(u.tile_camouflage)
+    aj["unlock_at_sec"] = float(u.unlock_at_sec)
+    aj["tile_force_bonus"] = int(u.tile_force_bonus)
+    aj["excluded"] = bool(excluded)
+    return aj
+
+
 def compile_episode_json(
     stage: StageProfile,
     placements: Sequence[TilePlacementHint],
@@ -981,8 +1134,6 @@ def compile_episode_json(
     manual_control: bool = False,
 ) -> tuple[str, list[str]]:
     """Build JSON payload for `EpisodeInput` + ordered operator labels."""
-    from src.core.ranges import resolve_auto_spawn_token_spec
-
     eff_roster = apply_predefined_roster_overlay(stage, roster)
     rows = len(stage.tile_grid)
     cols = len(stage.tile_grid[0]) if rows else 0
@@ -993,6 +1144,8 @@ def compile_episode_json(
             stage_card_stock[pdev.device_id] = stage_card_stock.get(pdev.device_id, 0) + int(pdev.initial_cnt)
 
     allies: list[_AllyUnit] = []
+    ally_bases: list[dict[str, Any] | None] = []
+    ally_keys: list[tuple[Any, ...] | None] = []
     owner_uid_by_rc: dict[tuple[int, int], int] = {}
     owner_uid_by_char: dict[str, int] = {}
     card_devices: list[dict[str, Any]] = []
@@ -1024,7 +1177,59 @@ def compile_episode_json(
         if hint.is_token and resolve_auto_spawn_token_spec(hint.loadout) is not None:
             continue
         uid = len(allies)
-        unit = _build_ally_unit(uid, hint, stage, eff_roster)
+        base_json: dict[str, Any] | None = None
+        cache_key: tuple[Any, ...] | None = None
+        if hint.is_token:
+            unit = _build_ally_unit(uid, hint, stage, eff_roster)
+        else:
+            cache_key = (
+                id(hint.loadout),
+                id(roster),
+                stage.stage_id,
+                hint.role_tag,
+                hint.pre_deployed,
+                hint.owner_rc,
+            )
+            cached = _ALLY_TEMPLATE_CACHE.get(cache_key)
+            if cached is not None and cached[0] is hint.loadout and cached[1] is roster and cached[2] is stage:
+                _ALLY_TEMPLATE_CACHE.move_to_end(cache_key)
+                tmpl = cached[3]
+                base_json = cached[4]
+                unit = copy.copy(tmpl)
+                unit.uid = uid
+                unit.hint = hint
+                unit.original_rc = (hint.row, hint.col)
+                unit.base_cells = frozenset(hint.base_range_cells or ((hint.row, hint.col),))
+                unit.skill_cells = frozenset(hint.skill_range_cells or hint.base_range_cells or ((hint.row, hint.col),))
+                unit.hp = float(tmpl.max_hp)
+                unit.anchor_origin_hint = hint if getattr(tmpl, "is_anchor_dash_skill", False) else None
+                unit.first_hit_eids = set()
+                unit.blocked_enemy_ids = []
+                (
+                    unit.tile_def_mult,
+                    unit.tile_regen_hps,
+                    unit.tile_regen_pct_per_sec,
+                    unit.tile_hazard_dps,
+                    unit.tile_air_atk_mult,
+                    unit.tile_aspd_bonus,
+                    unit.tile_atk_mult,
+                    unit.tile_volcano_dmg,
+                    unit.tile_volcano_cd,
+                    unit.tile_camouflage,
+                    unit.tile_force_bonus,
+                ) = _compute_tile_props(stage, hint.row, hint.col)
+                unit.tile_volcano_timer = unit.tile_volcano_cd * 0.5 if unit.tile_volcano_cd > 0.0 else 0.0
+            else:
+                unit = _build_ally_unit(uid, hint, stage, eff_roster)
+                if not unit.is_trap:
+                    tmpl = copy.copy(unit)
+                    tmpl.first_hit_eids = set()
+                    tmpl.blocked_enemy_ids = []
+                    tmpl.anchor_origin_hint = None
+                    base_json = _serialize_ally(tmpl, excluded=False)
+                    _ALLY_TEMPLATE_CACHE[cache_key] = (hint.loadout, roster, stage, tmpl, base_json)
+                    while len(_ALLY_TEMPLATE_CACHE) > _ALLY_TEMPLATE_CACHE_MAX:
+                        _ALLY_TEMPLATE_CACHE.popitem(last=False)
         if not unit.is_trap:
             if runes.char_hp_mul != 1.0:
                 unit.max_hp = max(100.0, unit.max_hp * runes.char_hp_mul)
@@ -1058,6 +1263,8 @@ def compile_episode_json(
         if sk_tm in ("auto", "immediate", "save_high_threat", "save_emergency", "wait_boss_p2"):
             unit.skill_timing = sk_tm
         allies.append(unit)
+        ally_bases.append(base_json)
+        ally_keys.append(cache_key)
         if not hint.is_token:
             owner_uid_by_rc[rc_key] = uid
             owner_uid_by_char[h_cid] = uid
@@ -1107,35 +1314,107 @@ def compile_episode_json(
                 used_t.add(tu.uid)
 
     pre_dep_set = set(pre_deployed_rcs or ())
-    allies_json = []
-    for u in allies:
-        aj = _serialize_ally(
-            u,
-            excluded=(
-                (not u.is_token)
-                and (
-                    u.hint.loadout.operator.char_id in runes.excluded_char_ids
-                    or u.profession in runes.excluded_professions
-                )
-            ),
-            pre_deployed_override=((u.hint.row, u.hint.col) in pre_dep_set),
+    allies_json: list[str] = []
+    for idx_u, u in enumerate(allies):
+        excluded_u = (
+            (not u.is_token)
+            and (
+                u.hint.loadout.operator.char_id in runes.excluded_char_ids
+                or u.profession in runes.excluded_professions
+            )
         )
-        if not u.is_token and (u.hint.row, u.hint.col) in redep_map:
-            aj["redeploy"] = redep_map[(u.hint.row, u.hint.col)]
-        allies_json.append(aj)
+        pre_dep_u = (u.hint.row, u.hint.col) in pre_dep_set
+        base_json = ally_bases[idx_u]
+        template_key = ally_keys[idx_u]
+        rc_key_u = (u.hint.row, u.hint.col)
+        redep_val = redep_map.get(rc_key_u) if (not u.is_token) else None
+        unit_key: tuple[Any, ...] | None = None
+        if base_json is not None and template_key is not None and redep_val is None:
+            owner_rc_u = u.hint.owner_rc
+            unit_key = (
+                template_key,
+                int(u.uid),
+                u.label,
+                u.hint.role_tag or "",
+                (int(owner_rc_u[0]), int(owner_rc_u[1])) if owner_rc_u is not None else None,
+                int(u.hint.row),
+                int(u.hint.col),
+                int(u.hint.direction),
+                pre_dep_u,
+                int(u.owner_uid),
+                float(u.deploy_cost),
+                float(u.max_hp),
+                float(u.base_atk),
+                float(u.active_atk),
+                float(u.base_def),
+                float(u.active_def),
+                float(u.respawn_time),
+                int(u.base_block),
+                int(u.active_block),
+                u.base_cells,
+                u.skill_cells,
+                u.retreat_policy,
+                u.skill_timing,
+                float(u.tile_def_mult),
+                float(u.tile_regen_hps),
+                float(u.tile_regen_pct_per_sec),
+                float(u.tile_hazard_dps),
+                float(u.tile_air_atk_mult),
+                float(u.tile_aspd_bonus),
+                float(u.tile_atk_mult),
+                float(u.tile_volcano_dmg),
+                float(u.tile_volcano_cd),
+                bool(u.tile_camouflage),
+                float(u.unlock_at_sec),
+                int(u.tile_force_bonus),
+                bool(excluded_u),
+            )
+        cached_entry = _ALLY_UNIT_JSON_CACHE.get(unit_key) if unit_key is not None else None
+        cached_unit_json = (
+            cached_entry[3]
+            if cached_entry is not None
+            and cached_entry[0] is u.hint.loadout
+            and cached_entry[1] is roster
+            and cached_entry[2] is stage
+            else None
+        )
+        if cached_unit_json is not None:
+            _ALLY_UNIT_JSON_CACHE.move_to_end(unit_key)  # type: ignore[arg-type]
+            allies_json.append(cached_unit_json)
+        else:
+            if base_json is None:
+                aj = _serialize_ally(u, excluded=excluded_u, pre_deployed_override=pre_dep_u)
+            else:
+                aj = _patch_serialized_ally(
+                    base_json.copy(),
+                    u,
+                    excluded=excluded_u,
+                    pre_deployed_override=pre_dep_u,
+                )
+            if redep_val is not None:
+                aj["redeploy"] = redep_val
+            unit_json = json.dumps(aj, ensure_ascii=False)
+            if unit_key is not None:
+                _ALLY_UNIT_JSON_CACHE[unit_key] = (u.hint.loadout, roster, stage, unit_json)
+                while len(_ALLY_UNIT_JSON_CACHE) > _ALLY_UNIT_JSON_CACHE_MAX:
+                    _ALLY_UNIT_JSON_CACHE.popitem(last=False)
+            allies_json.append(unit_json)
     rec_frames = bool(0.0 < float(snapshot_interval) < 900.0)
-    payload = {
-        "allies": allies_json,
-        "deploy_order_uids": [int(u.uid) for u in deploy_queue],
-        "card_devices": card_devices,
-        "respect_input_order": bool(respect_input_order),
-        "dt": float(dt),
-        "snapshot_interval": float(snapshot_interval),
-        "record_frames": rec_frames,
-        "manual_control": bool(manual_control),
-    }
+    tail = json.dumps(
+        {
+            "deploy_order_uids": [int(u.uid) for u in deploy_queue],
+            "card_devices": card_devices,
+            "respect_input_order": bool(respect_input_order),
+            "dt": float(dt),
+            "snapshot_interval": float(snapshot_interval),
+            "record_frames": rec_frames,
+            "manual_control": bool(manual_control),
+        },
+        ensure_ascii=False,
+    )
+    payload_json = '{"allies": [' + ", ".join(allies_json) + "], " + tail[1:]
     labels = [u.label for u in deploy_queue if not u.is_token]
-    return json.dumps(payload, ensure_ascii=False), labels
+    return payload_json, labels
 
 
 def _native_res_to_battle_sim_result(
@@ -1175,91 +1454,100 @@ def _native_res_to_battle_sim_result(
     frames: list[SimFrameSnapshot] = []
     fjson = getattr(nres, "frames_json", "") or ""
     if fjson:
+        snap_cls = SimFrameSnapshot
+        enemy_cls = SimFrameEnemy
+        ally_cls = SimFrameAlly
+        blast_cls = SimFrameBlast
+        proj_cls = SimFrameProjectile
         for fr in json.loads(fjson):
+            enemies = [
+                enemy_cls(
+                    e["col"],
+                    e["row"],
+                    e["hp_ratio"],
+                    e["is_fly"],
+                    e["is_boss"],
+                    e["is_stealth"],
+                    e["name"],
+                    e["is_reviving"],
+                    e["enemy_id"],
+                    e.get("uid", -1),
+                )
+                for e in (fr.get("enemies") or ())
+            ]
+            allies = [
+                ally_cls(
+                    a["col"],
+                    a["row"],
+                    a["hp_ratio"],
+                    a["skill_active"],
+                    a["is_token"],
+                    a["label"],
+                    a["direction"],
+                    a["role_tag"],
+                    a["deploy_order"],
+                    (a["owner_rc"][0], a["owner_rc"][1]) if a.get("owner_rc") is not None else None,
+                    a["shield_stacks"],
+                    a["barrier_ratio"],
+                    a["has_skill"],
+                    a["sp_ratio"],
+                    a["sp_ready"],
+                    a["skill_ratio"],
+                    a["ammo_left"],
+                    a["ammo_max"],
+                    a["is_infinite_active"],
+                    a["icon_id"],
+                )
+                for a in (fr.get("allies") or ())
+            ]
+            blasts = [
+                blast_cls(
+                    b["col"],
+                    b["row"],
+                    b["radius"],
+                    b["is_arts"],
+                    b["actor"],
+                    b.get("shape") or "circle",
+                    b.get("id", 0),
+                    b.get("progress", 0.0),
+                    b.get("dur", 0.8),
+                )
+                for b in (fr.get("blasts") or ())
+            ]
+            projectiles = [
+                proj_cls(
+                    p["from_col"],
+                    p["from_row"],
+                    p.get("from_z", 0.2),
+                    p["to_col"],
+                    p["to_row"],
+                    p.get("to_z", 0.14),
+                    p["progress"],
+                    p["kind"],
+                    p.get("skill_boost", False),
+                    p.get("id", 0),
+                    p.get("dur", 0.40),
+                )
+                for p in (fr.get("projectiles") or ())
+            ]
             frames.append(
-                SimFrameSnapshot(
-                    time_sec=float(fr["time_sec"]),
-                    dp=float(fr["dp"]),
-                    life_points=int(fr["life_points"]),
-                    killed=int(fr["killed"]),
-                    total_enemies=int(fr["total_enemies"]),
-                    enemies=tuple(
-                        SimFrameEnemy(
-                            col=float(e["col"]),
-                            row=float(e["row"]),
-                            hp_ratio=float(e["hp_ratio"]),
-                            is_fly=bool(e["is_fly"]),
-                            is_boss=bool(e["is_boss"]),
-                            is_stealth=bool(e["is_stealth"]),
-                            name=str(e["name"]),
-                            is_reviving=bool(e["is_reviving"]),
-                            enemy_id=str(e["enemy_id"]),
-                            uid=int(e.get("uid", -1)),
-                        )
-                        for e in fr.get("enemies") or ()
-                    ),
-                    allies=tuple(
-                        SimFrameAlly(
-                            col=int(a["col"]),
-                            row=int(a["row"]),
-                            hp_ratio=float(a["hp_ratio"]),
-                            skill_active=bool(a["skill_active"]),
-                            is_token=bool(a["is_token"]),
-                            label=str(a["label"]),
-                            direction=int(a["direction"]),
-                            role_tag=str(a["role_tag"]),
-                            deploy_order=int(a["deploy_order"]),
-                            owner_rc=(int(a["owner_rc"][0]), int(a["owner_rc"][1])) if a.get("owner_rc") is not None else None,
-                            shield_stacks=int(a["shield_stacks"]),
-                            barrier_ratio=float(a["barrier_ratio"]),
-                            has_skill=bool(a["has_skill"]),
-                            sp_ratio=float(a["sp_ratio"]),
-                            sp_ready=bool(a["sp_ready"]),
-                            skill_ratio=float(a["skill_ratio"]),
-                            ammo_left=int(a["ammo_left"]),
-                            ammo_max=int(a["ammo_max"]),
-                            is_infinite_active=bool(a["is_infinite_active"]),
-                            icon_id=str(a["icon_id"]),
-                        )
-                        for a in fr.get("allies") or ()
-                    ),
-                    deploy_used=int(fr["deploy_used"]),
-                    deploy_limit=int(fr["deploy_limit"]),
-                    next_deploy_label=str(fr["next_deploy_label"]),
-                    next_deploy_cost=int(fr["next_deploy_cost"]),
-                    retreat_count=int(fr["retreat_count"]),
-                    blasts=tuple(
-                        SimFrameBlast(
-                            col=float(b["col"]),
-                            row=float(b["row"]),
-                            radius=float(b["radius"]),
-                            is_arts=bool(b["is_arts"]),
-                            actor=str(b["actor"]),
-                            shape=str(b.get("shape") or "circle"),
-                            id=int(b.get("id", 0)),
-                            progress=float(b.get("progress", 0.0)),
-                            dur=float(b.get("dur", 0.8)),
-                        )
-                        for b in fr.get("blasts") or ()
-                    ),
-                    projectiles=tuple(
-                        SimFrameProjectile(
-                            from_col=float(p["from_col"]),
-                            from_row=float(p["from_row"]),
-                            from_z=float(p.get("from_z", 0.2)),
-                            to_col=float(p["to_col"]),
-                            to_row=float(p["to_row"]),
-                            to_z=float(p.get("to_z", 0.14)),
-                            progress=float(p["progress"]),
-                            kind=str(p["kind"]),
-                            skill_boost=bool(p.get("skill_boost", False)),
-                            id=int(p.get("id", 0)),
-                            dur=float(p.get("dur", 0.40)),
-                        )
-                        for p in fr.get("projectiles") or ()
-                    ),
-                    cooldowns=tuple((str(c[0]), float(c[1])) for c in fr.get("cooldowns") or ()),
-                    danger_cells=tuple((int(d[0]), int(d[1]), float(d[2]), float(d[3])) for d in fr.get("danger_cells") or ()),
+                snap_cls(
+                    fr["time_sec"],
+                    fr["dp"],
+                    fr["life_points"],
+                    fr["killed"],
+                    fr["total_enemies"],
+                    tuple(enemies),
+                    tuple(allies),
+                    fr["deploy_used"],
+                    fr["deploy_limit"],
+                    fr["next_deploy_label"],
+                    fr["next_deploy_cost"],
+                    fr["retreat_count"],
+                    tuple(blasts),
+                    tuple(projectiles),
+                    tuple((c[0], c[1]) for c in (fr.get("cooldowns") or ())),
+                    tuple((d[0], d[1], d[2], d[3]) for d in (fr.get("danger_cells") or ())),
                 )
             )
 
