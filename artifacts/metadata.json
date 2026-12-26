@@ -3,10 +3,10 @@
   "repo": "ArknightsAssets/ArknightsGamedata",
   "branch": "master",
   "server": "kr",
-  "commit_sha": "50489b289cc4283a6a2fa00d5ab543de3b190b33",
-  "committed_at": "2026-11-30T15:55:15Z",
-  "operator_count": 418,
-  "loadout_count": 936,
+  "commit_sha": "40b8daff438a09f3b560b807a8b1c69f16545fda",
+  "committed_at": "2026-12-24T06:36:53Z",
+  "operator_count": 421,
+  "loadout_count": 944,
   "stat_groups": {
     "offense": [
       "effective_atk",
@@ -225,6 +225,7 @@
     "subprof:splashcaster",
     "subprof:stalker",
     "subprof:summoner",
+    "subprof:supportiveranger",
     "subprof:sword",
     "subprof:tactician",
     "subprof:traper",
@@ -233,5 +234,5 @@
     "subprof:wandermedic",
     "subprof:watchman"
   ],
-  "total_dimensions": 134
+  "total_dimensions": 135
 }
