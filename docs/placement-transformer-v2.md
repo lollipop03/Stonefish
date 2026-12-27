@@ -1,6 +1,6 @@
 # Placement transformer v2.5 base + v2.6 large-squad specialist
 
-Branch: `feat/placement-transformer-v2` (base: `upstream/main`).
+Branch: `feat/placement-map-expansion` (follow-up to `feat/placement-transformer-v2`; base: `upstream/main`).
 
 This branch keeps the placement transformer's **input/output layer modules unchanged**
 (`tile_in`, `op_in`, `board_proj`, `action_proj`, `dir_embed`, `policy_out`, `value_head`,
@@ -42,8 +42,16 @@ freezing modes, portfolio legality, and shipped active weights.
 - Added **414 sequential self-play layouts** replayed/verified on native Rust
   `stonefish_sim` over those squads (beam-2 + 4 temperature samples per squad).
 - Added **30 real-stage holdout layouts** (6 unseen real stages) and 1 `main_06-15` val row.
-- Merged/deduplicated: **913 rows / 48 stages** (500 3★, 112 2★, 301 0★), SHA-256
-  `1fdfea78abd71b5c76ca2002d0fb7cb29219aff85efce4de846f944a97130ea6`.
+- Merged/deduplicated baseline corpus: **913 rows / 48 stages** (500 3★, 112 2★, 301 0★).
+- **Map-expansion pass** (`tools/expand_placement_maps.py`, branch `feat/placement-map-expansion`):
+  selected 64 simulator-compatible `main_*` stages absent from the dataset/holdouts; generated 375
+  raw rows (3 cost modes × distill/init); filtered 334 valid rows (dropped 31 duplicate-cell, 6
+  predefined-unit stage, 4 too-few-units, 1 too-many-units, 1 duplicate-char), deduplicated 2
+  same-grid stages to 324, then re-simulated at dt=0.2 vs 1/30 and excluded 35 dt-flip rows,
+  leaving **289 added rows / 61 new unique tile grids** (168 3★, 40 2★, 81 0★; all 10–12 units,
+  0 illegal tiles, 0 duplicate cells/chars, 0 unresolved exact-slot loadouts). Final dataset:
+  **1202 rows / 109 stage IDs / 106 unique tile grids** (668 3★, 152 2★, 382 0★), SHA-256
+  `463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a`.
 
 Holdout split (never trained on):
 
@@ -55,11 +63,18 @@ Holdout split (never trained on):
 ## Training
 
 - **Base checkpoint**: prior v2.5 warm-start from `upstream/main` (`gentle_v1`) preserved.
-- **Large-squad specialist**: warm-start from `upstream/main`, trained on 699 unique
-  non-test/non-val rows (with tutorial self-play rows duplicated 2× for domain balance,
-  ~946 example visits) for 1 epoch, `lr=2e-4`, `adapter_lr_multiplier=5.0`, `seed=43`,
-  calibrated `sim_grounded` objective (`motif_weight=0.0`, `unlikelihood_weight=0.12`,
+- **Large-squad specialist (pre-map-expansion baseline)**: warm-start from `upstream/main`,
+  trained on 699 unique non-test/non-val rows (with tutorial self-play rows duplicated 2× for
+  domain balance, ~946 example visits) for 1 epoch, `lr=2e-4`, `adapter_lr_multiplier=5.0`,
+  `seed=43`, calibrated `sim_grounded` objective (`motif_weight=0.0`, `unlikelihood_weight=0.12`,
   `rank_weight=0.20`, `score_diff_weight=0.80`).
+- **Map-expansion retrain (shipped large checkpoint)**: warm-start from the prior large
+  specialist, train on 721 large-squad real train rows (432 old real train + 289 new-map rows
+  over 80 stages) for 1 epoch, `lr=5e-5`, `adapter_lr_multiplier=4.0`, `seed=44`,
+  `freeze_v1_backbone=True` (legacy 92 keys and all I/O modules untouched; only v2.5 hidden
+  adapters updated), same calibrated objective, **no D4 augmentation** because D4 transformed
+  labels were not re-simulated through `level_json`. A fresh from-upstream specialist on all
+  1227 train visits was also tried and rejected (beam-4 39 cleared / 23 3★ / avg 26.71).
 - Value pairwise terms: logistic ranking on `clear_logit` (3★ vs non-3★ only) + score-difference
   consistency MSE on `norm_score`, avoiding the prior saturating hinge that hurt Pearson/MAE.
 - Failed-layout unlikelihood skips any move present in a verified 3★ layout on that stage.
@@ -86,29 +101,29 @@ Teacher-forced metrics:
 |---|---:|---:|---:|
 | policy top-1 | 0.3229 | **0.3750** | +5.2 pp |
 | policy top-1 (motif logits) | 0.3021 | **0.3438** | +4.2 pp |
-| policy CE | 5.2822 | **4.5973** | −0.685 |
-| policy CE (motif) | 5.2714 | **4.5874** | −0.684 |
+| policy CE | 5.2822 | **4.5945** | −0.688 |
+| policy CE (motif) | 5.2714 | **4.5841** | −0.687 |
 | value AUC | **0.7983** | 0.7727 | −2.6 pp |
-| value Pearson | 0.3098 | **0.3990** | +8.9 pp |
-| value MAE | 70.56 | **43.80** | −26.8 |
+| value Pearson | 0.3098 | **0.4023** | +9.3 pp |
+| value MAE | 70.56 | **43.10** | −27.5 |
 | value pairwise acc | 0.6415 | **0.7925** | +15.1 pp |
-| mean predicted score | 113.9 | **85.4** | better calibrated |
+| mean predicted score | 113.9 | **84.26** | better calibrated |
 
 Native Rust beam simulation (30 real layouts × 4 beams):
 
 | method | beams | cleared | 3★ | avg stars | leaks | deaths | avg sim score |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | base v2.5 beam-4 | 120 | 36 | 21 | 0.78 | 318 | 828 | 25.19 |
-| **large specialist beam-4** | 120 | **43** | **26** | **0.93** | **289** | 913 | **28.31** |
+| **large specialist beam-4** | 120 | **43** | **26** | **0.93** | **289** | 925 | **28.31** |
 | base v2.5 beam-1 | 30 | 10 | 6 | 0.87 | 78 | 203 | 28.43 |
-| large specialist beam-1 | 30 | 8 | 6 | 0.73 | 75 | 255 | 23.21 |
+| large specialist beam-1 | 30 | **9** | **7** | **0.83** | **74** | 271 | **25.24** |
 
-Real VAL73 routed metrics (selection set): policy top-1 0.4205, CE 2.4466, value AUC 0.7184,
-Pearson 0.2945, MAE 59.85, pairwise 0.734.
+Real VAL73 routed metrics (selection set): policy top-1 0.4205, CE 2.450, value AUC 0.7184,
+Pearson 0.3010, MAE 59.16, pairwise 0.7307.
 
-Optimizer (`optimize_placements_with_simulator`, `max_evals=10`) on the same 30 layouts:
-base 18 cleared / 11 3★ / avg score 50.06 vs large 17 / 10 / 47.70 — a one-clear difference,
-not claimed as an improvement.
+Optimizer (`optimize_placements_with_simulator`, `max_evals=10`) on the same 30 layouts was
+run for the pre-map-expansion checkpoint (base 18 cleared / 11 3★ / avg 50.06 vs large
+17 / 10 / 47.70); it was not re-run after the map-expansion retrain.
 
 ## Caveats
 
@@ -116,11 +131,21 @@ not claimed as an improvement.
   on real multi-operator formations and did not beat base v2.5 on tutorials when trained directly.
 - Real holdout is only 30 layouts / 6 stages (8 3★ labels); differences are noisy and not
   significance-tested.
-- Beam-4 improves, but beam-1 and the 10-eval optimizer slightly regress on real test.
+- Beam-4 improves over base (43 vs 36 cleared); beam-1 (9 cleared) remains below base (10) and the 10-eval optimizer was not re-run after map expansion.
 - Routing threshold `K >= 10` comes from the observed distributions (tutorials ≤9 deployable,
   real formations 12); real stages with smaller squads still use base v2.5.
 - `structure_refiner` is active only in the large-squad checkpoint; base checkpoint keeps its
   gates zero for exact legacy/tutorial behavior.
+- Map-expansion report: upstream gamedata has 313 playable `main_*` entries (266 unique tile
+  grids); only 64 conservative-compatible stages were selected, 61 unique grids added. New
+  rows were audited for legality (`can_place_loadout_on_cell`), duplicate cells/chars, exact
+  loadout slots, and dt stability (dt=0.2 vs 1/30; 35/324 generated valid rows, 10.8%, were
+  dt-flip excluded). Existing 913 rows retain 33 duplicate-cell placements and 8 story-only
+  unresolved loadouts (illegal tiles remain 0), and were not re-filtered. Upstream issues
+  #9/#13 are not fixed; dt audits are checks only. Pre-existing tutorial `tr_01/tr_03` (train)
+  and `tr_05` (val) still share a grid; new grids are disjoint from existing rows and holdouts.
+- Real holdout metrics barely moved after map expansion (beam-4 parity 43/26/28.31; slight
+  value MAE/Pearson improvement) and are not significance-tested.
 
 
 ## D4 x8 augmentation (on-the-fly)
@@ -172,6 +197,27 @@ A 0.75/0.25 weight soup with the shipped checkpoint gave beam parity (43 clears 
 leaks 289 / avg 28.26) with slightly better calibration (CE 4.585, Pearson 0.409, MAE 42.93).
 Shipped checkpoints remain unchanged pending a held-out-significant gain.
 
+## Map expansion (61 new unique main grids)
+
+`tools/expand_placement_maps.py` provides `select`, `generate`, `audit`, and `merge` with:
+
+- grid-hash deduplication (SHA-256 of tile-grid layout) against existing dataset and holdout
+  maps, excluding predefined/fixed-unit stages and unsupported simulator features;
+- simulator-guided distillation (`comfort_full`, `pure_spec`, `accessibility`, 10 evals/stage);
+- post-generation contract filtering: exact loadout slot resolution, bounds/buildable legality,
+  duplicate cell/char rejection, 10–12 unit range, and dt=0.2 vs 1/30 star/clear flip rejection;
+- conservative grid dedupe among candidates and artifact audit (`artifacts/placement_map_expansion.json`).
+
+Result: 61 new unique grids, dataset 45→106 unique grids (48→109 stage IDs, 913→1202 rows).
+Legality audit of the full 1202-row corpus: 11,554 units checked, 0 illegal buildable tiles,
+0 duplicate chars; new rows have 0 duplicates and 0 unresolved exact-slot loadouts (legacy 913
+still contain 33 duplicate-cell rows and 8 story-only unresolved units).
+
+Retrain summary (paired evaluation with routed manager): real TEST30 policy top-1 0.375,
+CE 4.597→4.5945, Pearson 0.399→0.4023, MAE 43.80→43.10, AUC pairwise 0.7925 unchanged;
+beam-4 parity (43 cleared / 26 3★ / 289 leaks / avg 28.31) and beam-1 improved 8→9 cleared.
+No D4 labels were used for this retrain.
+
 ## Reproduce
 
 ```bash
@@ -196,11 +242,28 @@ python tools/train_placement_v2.py \
   --real-val-stages main_02-07,main_04-04,main_05-10,main_06-15
 ```
 
-The committed `records/placement_dataset.jsonl` (913 rows) includes the real-stage expansion;
-`--repeat-tutorial` duplicates self-play rows in the training split for domain balance (the
-committed checkpoint also had a few additional duplicated legacy tutorial rows; weights are
-functionally equivalent, not promised bit-identical across shuffle order).
+The committed `records/placement_dataset.jsonl` has **1202 rows / 109 stage IDs / 106 unique
+tile grids** (including the 61-grid map-expansion pass above); `--repeat-tutorial` duplicates
+self-play rows in the training split for domain balance.
+
+```bash
+# Map-expansion retrain (shipped large checkpoint; warm-start from prior 0ab6aca large)
+git show 0ab6aca:records/placement_transformer_large.pt > /tmp/prior_large.pt
+python tools/train_placement_v2.py \
+  --init-checkpoint /tmp/prior_large.pt \
+  --output records/placement_transformer_large.pt \
+  --freeze-v1-backbone --min-train-units 10 --epochs 1 --lr 5e-5 \
+  --adapter-lr-multiplier 4.0 --batch-size 32 --seed 44 \
+  --objective sim_grounded --motif-weight 0.0 --unlikelihood-weight 0.12 \
+  --rank-weight 0.20 --score-diff-weight 0.80
+
+# Map-expansion tooling
+python tools/expand_placement_maps.py select --target 64 --outdir /tmp/stonefish_map_expansion
+python tools/expand_placement_maps.py generate --selection /tmp/stonefish_map_expansion/selection.json
+python tools/expand_placement_maps.py audit --dataset records/placement_dataset.jsonl --dt-sample 24
+```
 
 Tests: `tests/test_placement_transformer_v2.py` covers I/O shapes, legacy 92-key equivalence,
 step-1 gate gradients, freeze modes, legacy checkpoint loading, active shipped weights, and
-portfolio legality.
+portfolio legality; `tests/test_map_expansion.py` checks dataset/artifact consistency, added-row
+legality/contract cleanliness, and grid-hash disjointness from existing maps and holdouts.

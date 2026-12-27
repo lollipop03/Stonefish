@@ -1,0 +1,439 @@
+{
+  "branch": "feat/placement-map-expansion",
+  "source_branch": "feat/placement-transformer-v2",
+  "dataset": {
+    "path": "records/placement_dataset.jsonl",
+    "sha256": "463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a",
+    "rows": 1202,
+    "stage_ids": 109,
+    "unique_grids": 106,
+    "stars": {
+      "0": 382,
+      "2": 152,
+      "3": 668
+    },
+    "base_before_expansion": {
+      "rows": 913,
+      "stage_ids": 48,
+      "unique_grids": 45
+    },
+    "added": {
+      "rows": 289,
+      "stage_ids": 61,
+      "unique_grids": 61,
+      "stars": {
+        "0": 81,
+        "2": 40,
+        "3": 168
+      },
+      "units_per_example": {
+        "10": 2,
+        "11": 3,
+        "12": 284
+      }
+    }
+  },
+  "selection": {
+    "scanned_main_entries": 268,
+    "candidate_count": 72,
+    "target": 64,
+    "selected_before_cleanup": 64,
+    "skipped_reasons": {
+      "already_in_dataset_or_holdout": 29,
+      "unsupported_sim_feature": 157,
+      "predefined": 10
+    },
+    "selected_stage_ids": [
+      "main_02-08",
+      "main_04-09",
+      "main_14-19",
+      "main_08-03",
+      "main_11-02",
+      "main_14-13",
+      "main_09-03",
+      "main_10-02",
+      "main_09-14",
+      "main_03-04",
+      "main_06-07",
+      "main_00-10",
+      "main_05-05",
+      "main_09-11",
+      "main_07-11",
+      "main_09-02",
+      "main_06-09",
+      "main_06-03",
+      "main_03-03",
+      "main_04-05",
+      "main_02-06",
+      "main_07-02",
+      "main_07-14",
+      "main_04-01",
+      "main_07-01",
+      "main_14-15",
+      "main_07-05",
+      "main_08-14",
+      "main_09-04",
+      "main_04-06",
+      "main_14-17",
+      "main_06-13",
+      "main_09-05",
+      "main_02-01",
+      "main_11-03",
+      "main_06-01",
+      "main_00-09",
+      "main_10-04",
+      "main_07-04",
+      "main_09-09",
+      "main_06-04",
+      "main_07-13",
+      "main_02-04",
+      "main_00-11",
+      "main_01-05",
+      "main_13-02",
+      "main_04-07",
+      "main_11-01",
+      "main_07-03",
+      "main_00-08",
+      "main_02-10",
+      "main_09-01",
+      "main_08-12",
+      "main_05-01",
+      "main_05-02",
+      "main_10-08",
+      "main_10-09",
+      "main_04-03",
+      "main_04-02",
+      "main_01-03",
+      "main_01-09",
+      "main_03-05",
+      "main_03-02",
+      "main_01-01"
+    ],
+    "method": "unique-grid main_* filters + conservative sim audit + greedy farthest-point feature diversity vs existing/holdout maps (generic stage audit also excludes predefined/fixed-unit stages; cleanup drops residual duplicate-grid stages)",
+    "added_grid_stats": {
+      "rows_min": 7,
+      "rows_max": 9,
+      "cols_min": 8,
+      "cols_max": 13,
+      "routes_min": 2,
+      "routes_max": 29,
+      "buildable_min": 13,
+      "buildable_max": 54,
+      "shape_counts": {
+        "8x11": 24,
+        "7x11": 11,
+        "8x12": 8,
+        "8x10": 5,
+        "7x9": 3,
+        "7x10": 3,
+        "9x13": 2,
+        "7x12": 2,
+        "7x8": 1,
+        "7x13": 1,
+        "9x11": 1
+      }
+    }
+  },
+  "generation_cleanup": {
+    "raw_rows": 375,
+    "raw_stage_ids": 64,
+    "validity_filter": {
+      "kept_rows": 334,
+      "kept_stage_ids": 63,
+      "dropped": {
+        "duplicate_cell": 31,
+        "predefined_stage": 6,
+        "too_few_units": 4,
+        "too_many_units": 1,
+        "duplicate_char": 1
+      }
+    },
+    "grid_dedupe": {
+      "kept_rows": 324,
+      "dropped_duplicate_grid_stages": [
+        "main_00-08",
+        "main_01-09"
+      ]
+    },
+    "dt_stability_filter": {
+      "input_rows": 324,
+      "stable_rows": 289,
+      "unstable_rows": 35,
+      "unstable_rate": 0.108,
+      "dt_base": 0.2,
+      "dt_alt": 0.033333,
+      "note": "rows whose cleared/stars label flips at dt 0.2 vs 1/30 were excluded from the added corpus; existing 913 rows were not re-filtered"
+    },
+    "final_added": {
+      "rows": 289,
+      "stage_ids": 61,
+      "unique_grids": 61,
+      "illegal_placements": 0,
+      "duplicate_placements": 0,
+      "duplicate_chars": 0,
+      "unresolved_exact_slot_loadouts": 0,
+      "added_stage_ids": [
+        "main_00-09",
+        "main_00-10",
+        "main_00-11",
+        "main_01-01",
+        "main_01-03",
+        "main_01-05",
+        "main_02-01",
+        "main_02-04",
+        "main_02-06",
+        "main_02-08",
+        "main_02-10",
+        "main_03-02",
+        "main_03-03",
+        "main_03-04",
+        "main_03-05",
+        "main_04-01",
+        "main_04-02",
+        "main_04-03",
+        "main_04-05",
+        "main_04-06",
+        "main_04-07",
+        "main_04-09",
+        "main_05-01",
+        "main_05-02",
+        "main_05-05",
+        "main_06-01",
+        "main_06-03",
+        "main_06-04",
+        "main_06-07",
+        "main_06-09",
+        "main_06-13",
+        "main_07-01",
+        "main_07-02",
+        "main_07-03",
+        "main_07-04",
+        "main_07-05",
+        "main_07-11",
+        "main_07-13",
+        "main_07-14",
+        "main_08-03",
+        "main_08-12",
+        "main_08-14",
+        "main_09-01",
+        "main_09-02",
+        "main_09-03",
+        "main_09-04",
+        "main_09-05",
+        "main_09-09",
+        "main_09-11",
+        "main_09-14",
+        "main_10-02",
+        "main_10-04",
+        "main_10-08",
+        "main_10-09",
+        "main_11-01",
+        "main_11-02",
+        "main_13-02",
+        "main_14-13",
+        "main_14-15",
+        "main_14-17",
+        "main_14-19"
+      ]
+    }
+  },
+  "dataset_audit": {
+    "full_dataset": {
+      "rows": 1202,
+      "rows_with_units": 1202,
+      "units_checked": 11554,
+      "illegal_placements": 0,
+      "duplicate_placements": 33,
+      "duplicate_chars": 0,
+      "predeployed_skipped": 85,
+      "unresolved_units_or_stages": 8,
+      "unresolved_exact_slot_loadouts": 8,
+      "unresolved_ids_sample": [
+        "char_508_aguard#S1",
+        "char_509_acast#S1",
+        "char_510_amedic#S1",
+        "char_511_asnipe#S1"
+      ],
+      "bad_examples_sample": [
+        {
+          "stage_id": "tr_13",
+          "char_id": "char_121_lava",
+          "row": 4,
+          "col": 3,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "tr_13",
+          "char_id": "char_208_melan",
+          "row": 2,
+          "col": 6,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_01-07",
+          "char_id": "char_1028_texas2",
+          "row": 1,
+          "col": 8,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_00-02",
+          "char_id": "char_4191_tippi",
+          "row": 3,
+          "col": 8,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_00-04",
+          "char_id": "char_4228_closur",
+          "row": 4,
+          "col": 3,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_00-04",
+          "char_id": "char_4204_mantra",
+          "row": 4,
+          "col": 3,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_01-07",
+          "char_id": "char_137_brownb",
+          "row": 1,
+          "col": 8,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_02-09",
+          "char_id": "char_003_kalts",
+          "row": 2,
+          "col": 6,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_02-09",
+          "char_id": "char_003_kalts",
+          "row": 2,
+          "col": 6,
+          "reason": "duplicate_cell"
+        },
+        {
+          "stage_id": "main_02-09",
+          "char_id": "char_4071_peper",
+          "row": 2,
+          "col": 4,
+          "reason": "duplicate_cell"
+        }
+      ]
+    },
+    "full_grids": {
+      "stages": 109,
+      "loaded": 109,
+      "unique_grids": 106,
+      "duplicate_grid_groups": {
+        "6cc3f4c7a5da8568": [
+          "main_07-16",
+          "main_07-16#f#"
+        ],
+        "d2968ccbb6f3b358": [
+          "tr_01",
+          "tr_03",
+          "tr_05"
+        ]
+      },
+      "load_errors": []
+    },
+    "new_rows_clean": true,
+    "pre_existing_notes": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids.",
+    "caveats": [
+      "Legality was audited with can_place_loadout_on_cell; upstream kernel issue #9 itself is not modified.",
+      "dt sensitivity was audited/filtered only for newly added rows at dt=0.2 vs 1/30; upstream issue #13 is not fixed.",
+      "D4 augmentation was not used for this retrain because transformed labels were not re-simulated through level_json; prior D4 caveat remains.",
+      "Holdouts remain the existing stage lists; new maps were selected with grid hashes disjoint from all existing rows/holdouts, but pre-existing tutorial tr_01/tr_03/tr_05 share one tile grid across train/val."
+    ]
+  },
+  "retrain": {
+    "shipped_large_checkpoint": "records/placement_transformer_large.pt",
+    "recipe": "warm-start from prior large specialist on 721 large-squad real train examples (432 old real train + 289 new-map rows across 61 new grids, 80 stages total), freeze_v1_backbone=True (only v2.5 hidden adapters trained; legacy I/O and 92 keys untouched), 1 epoch, lr=5e-5, adapter_lr_multiplier=4.0, seed=44, calibrated sim_grounded objective, no D4",
+    "train_summary": {
+      "total_examples": 721,
+      "expert_examples": 433,
+      "stages": 80,
+      "epochs": 1,
+      "elapsed_sec": 108.4
+    },
+    "old_large_real_test30": {
+      "policy_top1": 0.375,
+      "policy_ce": 4.5973,
+      "value_auc": 0.7727,
+      "value_pearson": 0.399,
+      "value_mae": 43.8,
+      "value_pairwise_acc": 0.7925
+    },
+    "new_large_real_test30": {
+      "policy_top1": 0.375,
+      "policy_ce": 4.5945,
+      "value_auc": 0.7727,
+      "value_pearson": 0.4023,
+      "value_mae": 43.0983,
+      "value_pairwise_acc": 0.7925
+    },
+    "old_large_real_val73": {
+      "policy_top1": 0.4205,
+      "policy_ce": 2.4466,
+      "value_auc": 0.7184,
+      "value_pearson": 0.2945,
+      "value_mae": 59.8479,
+      "value_pairwise_acc": 0.734
+    },
+    "new_large_real_val73": {
+      "policy_top1": 0.4205,
+      "policy_ce": 2.45,
+      "value_auc": 0.7184,
+      "value_pearson": 0.301,
+      "value_mae": 59.1611,
+      "value_pairwise_acc": 0.7307
+    },
+    "old_large_real_beam4": {
+      "n": 120,
+      "cleared": 43,
+      "star3": 26,
+      "leaks": 289,
+      "deaths": 921,
+      "avg_score": 28.31,
+      "avg_stars": 0.93
+    },
+    "new_large_real_beam4": {
+      "n": 120,
+      "cleared": 43,
+      "star3": 26,
+      "leaks": 289,
+      "deaths": 925,
+      "avg_score": 28.31,
+      "avg_stars": 0.93
+    },
+    "alternative_rejected": "training a fresh specialist from upstream/main on all 1227 train visits (incl repeat-tutorial) worsened beam4 (39 cleared/23 3★/avg 26.71) and teacher metrics; not shipped",
+    "interpretation": "map expansion retrain preserves beam behavior exactly and slightly improves value calibration (MAE/Pearson); gains are small (holdout noisy), no significance claimed. Base checkpoint for K<10 remains byte-identical.",
+    "implementation": "PlacementModelManager.train_from_examples(train_rows, ..., freeze_v1_backbone=True, epochs=1, lr=5e-5, adapter_lr_multiplier=4.0, seed=44, objective=sim_grounded) warm-started by copying old large checkpoint; only v2.5 hidden adapter keys changed; legacy 92 keys + I/O untouched.",
+    "old_large_real_beam1": {
+      "n": 30,
+      "cleared": 8,
+      "star3": 6,
+      "leaks": 75,
+      "deaths": 255,
+      "avg_score": 23.21,
+      "avg_stars": 0.73
+    },
+    "new_large_real_beam1": {
+      "n": 30,
+      "cleared": 9,
+      "star3": 7,
+      "leaks": 74,
+      "deaths": 271,
+      "avg_score": 25.24,
+      "avg_stars": 0.83
+    },
+    "cli": "tools/train_placement_v2.py --init-checkpoint <prior_large> --output <new_large> --freeze-v1-backbone --min-train-units 10 --epochs 1 --lr 5e-5 --adapter-lr-multiplier 4.0 --batch-size 32 --seed 44 --objective sim_grounded --motif-weight 0.0 --unlikelihood-weight 0.12 --rank-weight 0.20 --score-diff-weight 0.80"
+  }
+}

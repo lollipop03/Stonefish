@@ -538,6 +538,7 @@ def main() -> int:
         help="freeze all parameters except names starting with this prefix (e.g. structure_refiner.)",
     )
     parser.add_argument("--include-val-in-train", action="store_true")
+    parser.add_argument("--min-train-units", type=int, default=0, help="keep only training rows with at least this many deployable units (e.g. 10 for large-squad retrain)")
     parser.add_argument("--val-early-stop", action="store_true", help="select best epoch on val stages")
     parser.add_argument("--eval-beam-sim", action="store_true", help="run live Rust beam-1/4/portfolio-4 on test stages")
     parser.add_argument(
@@ -568,11 +569,16 @@ def main() -> int:
     real_val_stages = {s.strip() for s in args.real_val_stages.split(",") if s.strip()}
     eval_test_stages = test_stages | real_test_stages
     eval_val_stages = val_stages | real_val_stages
-    holdout_stages = test_stages if args.include_val_in_train else (eval_test_stages | eval_val_stages)
+    holdout_stages = eval_test_stages if args.include_val_in_train else (eval_test_stages | eval_val_stages)
     train_examples = [e for e in examples if e.stage_id not in holdout_stages]
     if args.repeat_tutorial:
         train_examples = train_examples + [
             e for e in train_examples if e.source.startswith("selfplay:")
+        ]
+    if args.min_train_units > 0:
+        train_examples = [
+            e for e in train_examples
+            if sum(1 for u in e.units if not u.pre_deployed) >= int(args.min_train_units)
         ]
     test_examples = [e for e in examples if e.stage_id in test_stages]
     real_test_examples = [e for e in examples if e.stage_id in real_test_stages]
