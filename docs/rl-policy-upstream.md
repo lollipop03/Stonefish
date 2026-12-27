@@ -77,11 +77,11 @@ Root causes and fixes:
   still uses raw rewards) and PPO clipped value loss.
 - **Advantage normalization**: normalize once per rollout, not per tiny minibatch.
 
-After fixes, a 6-update doc-config run kept `value_loss` in 0.21–0.51 and `kl_loss` ≈ 0 with
-no evaluation collapse; 6 seeds (42–47) over 5 updates had 0 non-finite values, `value_loss`
-range 0.056–0.370, `kl_loss` range 0–0.019, and eval 3★ 0.50–0.583. Total lab/port check and
-pilot details are in `artifacts/rl_stability_report.json`; `origin/lab/model-training` was
-also checked/built/run as the older full lab branch. Tests: 16 passed, 1 skipped.
+After fixes, ran **6 seeds × 30 PPO updates** (180 updates total; 8 envs × 32 steps, BC 12 eps × 2 epochs, lr 5e-4, KL 0.3, SIL 0.2, reward scale 0.1). Critic `value_loss` stayed in **0.0557–0.5021** (mean 0.2284, SD 0.0971), KL in **0–0.1386** (mean 0.0059), with **0 non-finite** loss/metric values and no catastrophic collapse. Evaluation on the small 12-episode selection pool varied by seed (3★ 0.50–0.583); this is stability evidence, not a significance claim.
+
+For a separate 35-episode evaluation (7 same selection-stage maps × 5 new roster seeds) of each seed-selected checkpoint, RL averaged 31.5/35 clears, 13.33/35 3★, kill ratio 0.8647; the scripted heuristic on identical placements averaged 31/35 clears, 15/35 3★, kill ratio 0.8756. Thus the stabilized PPO did **not** establish a 3★/overall win; no RL checkpoint was promoted. These maps were used for checkpoint selection, so the evaluation is not stage-disjoint. Per-seed loss curves and outcomes are in `artifacts/rl_stability_report.json`.
+
+`origin/lab/model-training` was also checked/built/run as the older full lab branch. Tests: 16 passed, 1 skipped.
 
 ## Commands
 
@@ -106,6 +106,7 @@ python -m src.ml.rl_eval --checkpoint records/rl_policy.pt \
   noise (one episode = 2.9 pp).
 - The policy controls timing only; the tile choice comes from upstream's placement model (which
   is why both `ours_trained` and `upstream_default_sim` share placements).
-- A PPO improvement over the BC warm start was **not** achieved here. The self-imitation buffer
-  and KL anchor are in place; a longer/gentler PPO schedule (or the lab's ReST-EM rounds) is the
-  next thing to try.
+- PPO is now numerically stable, but did not beat the scripted BC heuristic on 3★ rate in the
+  fixed 35-episode check; checkpoint selection/evaluation still uses a small, map-overlapping
+  selection set. Future performance work needs stage-disjoint evaluation and better data/search
+  (e.g. lab-style ReST-EM/verified elite harvest), not simply more PPO updates.
