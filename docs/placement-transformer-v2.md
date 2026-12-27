@@ -1,6 +1,7 @@
 # Placement transformer v2.5 base + v2.6 large-squad specialist
 
 Branch: `feat/placement-map-expansion` (follow-up to `feat/placement-transformer-v2`; base: `upstream/main`).
+RL discussion / roadmap: `docs/placement-rl.md` (native Rust RL env is in-battle control; placement RL design is separate).
 
 This branch keeps the placement transformer's **input/output layer modules unchanged**
 (`tile_in`, `op_in`, `board_proj`, `action_proj`, `dir_embed`, `policy_out`, `value_head`,
@@ -43,15 +44,19 @@ freezing modes, portfolio legality, and shipped active weights.
   `stonefish_sim` over those squads (beam-2 + 4 temperature samples per squad).
 - Added **30 real-stage holdout layouts** (6 unseen real stages) and 1 `main_06-15` val row.
 - Merged/deduplicated baseline corpus: **913 rows / 48 stages** (500 3★, 112 2★, 301 0★).
-- **Map-expansion pass** (`tools/expand_placement_maps.py`, branch `feat/placement-map-expansion`):
-  selected 64 simulator-compatible `main_*` stages absent from the dataset/holdouts; generated 375
-  raw rows (3 cost modes × distill/init); filtered 334 valid rows (dropped 31 duplicate-cell, 6
-  predefined-unit stage, 4 too-few-units, 1 too-many-units, 1 duplicate-char), deduplicated 2
-  same-grid stages to 324, then re-simulated at dt=0.2 vs 1/30 and excluded 35 dt-flip rows,
-  leaving **289 added rows / 61 new unique tile grids** (168 3★, 40 2★, 81 0★; all 10–12 units,
-  0 illegal tiles, 0 duplicate cells/chars, 0 unresolved exact-slot loadouts). Final dataset:
-  **1202 rows / 109 stage IDs / 106 unique tile grids** (668 3★, 152 2★, 382 0★), SHA-256
-  `463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a`.
+- **Map-expansion pass 1** (`tools/expand_placement_maps.py`, branch `feat/placement-map-expansion`):
+  selected 64 conservative-compatible `main_*` stages absent from the dataset/holdouts; generated 375
+  raw rows; filtered 334 valid rows (dropped 31 duplicate-cell, 6 predefined-unit stage, 4
+  too-few-units, 1 too-many-units, 1 duplicate-char), deduplicated 2 same-grid stages to 324,
+  then excluded 35 dt-flip rows, leaving **289 added rows / 61 new unique tile grids**.
+- **Map-expansion pass 2** (using `sim_to_real_audit.audit_stage_gimmicks` so simulator-supported
+  devices such as crate/mine/ballista and ordinary globalBuffs are allowed): selected 32 more
+  clean `main_*` stages; 185 raw rows → 172 valid rows (dropped 9 duplicate-cell, 1 too-few-units,
+  2 too-many-units, 3 duplicate-char) → 0 duplicate grids → 152 dt-stable rows / 32 new unique
+  grids (53 3★, 19 2★, 80 0★). Combined added: **441 rows / 93 new unique tile grids** (all
+  10–12 units, 0 illegal tiles, 0 duplicate cells/chars, 0 unresolved exact-slot loadouts).
+  Final dataset: **1354 rows / 141 stage IDs / 138 unique tile grids** (721 3★, 171 2★, 462 0★),
+  SHA-256 `946429eb00fd1cd10251df13f09abe607f97882a48dd4b8056cd9dee38a67723`.
 
 Holdout split (never trained on):
 
@@ -208,15 +213,19 @@ Shipped checkpoints remain unchanged pending a held-out-significant gain.
   duplicate cell/char rejection, 10–12 unit range, and dt=0.2 vs 1/30 star/clear flip rejection;
 - conservative grid dedupe among candidates and artifact audit (`artifacts/placement_map_expansion.json`).
 
-Result: 61 new unique grids, dataset 45→106 unique grids (48→109 stage IDs, 913→1202 rows).
-Legality audit of the full 1202-row corpus: 11,554 units checked, 0 illegal buildable tiles,
-0 duplicate chars; new rows have 0 duplicates and 0 unresolved exact-slot loadouts (legacy 913
-still contain 33 duplicate-cell rows and 8 story-only unresolved units).
+Result: 93 new unique grids across two batches, dataset 45→138 unique grids (48→141 stage IDs,
+913→1354 rows). Legality audit of the full 1354-row corpus: 13,365 units checked, 0 illegal
+buildable tiles, 0 duplicate chars; new rows have 0 duplicates and 0 unresolved exact-slot
+loadouts (legacy 913 still contain 33 duplicate-cell rows and 8 story-only unresolved units).
 
 Retrain summary (paired evaluation with routed manager): real TEST30 policy top-1 0.375,
 CE 4.597→4.5945, Pearson 0.399→0.4023, MAE 43.80→43.10, AUC pairwise 0.7925 unchanged;
 beam-4 parity (43 cleared / 26 3★ / 289 leaks / avg 28.31) and beam-1 improved 8→9 cleared.
-No D4 labels were used for this retrain.
+No D4 labels were used for this retrain. The second 32-map batch was retrained separately (warm
+start, freeze_v1, 873 large-squad rows/112 stages, lr 5e-5, seed 45): calibration improved (TEST
+MAE 42.75→41.50, Pearson 0.404→0.411, CE 4.5945→4.5912) but beam-4 dropped 43→42 and beam-1
+9→8, so the shipped large checkpoint remains the pass-1 retrain; a 0.8/0.2 soup kept beam parity
+with only noise-level calibration gain.
 
 ## Reproduce
 
@@ -242,8 +251,8 @@ python tools/train_placement_v2.py \
   --real-val-stages main_02-07,main_04-04,main_05-10,main_06-15
 ```
 
-The committed `records/placement_dataset.jsonl` has **1202 rows / 109 stage IDs / 106 unique
-tile grids** (including the 61-grid map-expansion pass above); `--repeat-tutorial` duplicates
+The committed `records/placement_dataset.jsonl` has **1354 rows / 141 stage IDs / 138 unique
+tile grids** (including the 93-grid two-batch map-expansion above); `--repeat-tutorial` duplicates
 self-play rows in the training split for domain balance.
 
 ```bash

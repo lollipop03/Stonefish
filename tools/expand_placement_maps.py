@@ -43,6 +43,7 @@ from src.ml.placement_transformer import (
     save_placement_examples,
 )
 from src.operators.loadout import LoadoutSimilarityEngine
+from src.sim.sim_to_real_audit import audit_stage_gimmicks
 from src.sim.stage import StageProfile, StageRepository
 
 DEFAULT_DATASET = ROOT / "records" / "placement_dataset.jsonl"
@@ -73,29 +74,23 @@ def count_buildable_tiles(stage: StageProfile) -> int:
 
 
 def audit_sim_compatibility(stage: StageProfile, level_json: dict[str, Any] | None) -> list[str]:
-    """Conservative list of unimplemented simulator features for a normal stage."""
-    reasons: list[str] = []
+    """Unsupported simulator features for a normal stage, using the same gimmick support list as sim_to_real_audit.
+
+    This intentionally allows simulator-modeled devices (e.g. crate/mine/ballista) and ordinary
+    level globalBuffs, while still rejecting unsupported tiles/runes/enemies/devices.
+    """
     if level_json is None:
         return ["로컬 level JSON 없음"]
-    pd = level_json.get("predefines") or {}
-    tok_cards = sorted({(x.get("inst") or {}).get("characterKey", "") for x in (pd.get("tokenCards") or []) if (x.get("inst") or {}).get("characterKey")})
-    tok_insts = sorted({(x.get("inst") or {}).get("characterKey", "") for x in (pd.get("tokenInsts") or []) if (x.get("inst") or {}).get("characterKey")})
-    if tok_cards:
-        reasons.append(f"배치형 특수 장치 카드 미구현: {tok_cards}")
-    if tok_insts:
-        reasons.append(f"맵 특수 장치 기믹 제외: {tok_insts}")
-    gbuffs = sorted({str(b.get("prefabKey") or "") for b in (level_json.get("globalBuffs") or []) if b.get("prefabKey")})
-    if gbuffs:
-        reasons.append(f"전역 특수 버프 미구현: {gbuffs}")
-    bad_runes = sorted({str(r.get("key") or "") for r in (level_json.get("runes") or []) if str(r.get("key") or "") in _UNSUPPORTED_RUNE_KEYS})
-    if bad_runes:
-        reasons.append(f"특수 환경 룬 미구현: {bad_runes}")
-    bad_tiles = sorted({c.tile_key for row in stage.tile_grid for c in row if c.tile_key and c.tile_key not in _SUPPORTED_SIM_TILES})
-    if bad_tiles:
-        reasons.append(f"미구현 특수 타일: {bad_tiles}")
-    for en in stage.enemies.entries:
-        if en.enemy_id in _UNSUPPORTED_ENEMY_GIMMICKS:
-            reasons.append(_UNSUPPORTED_ENEMY_GIMMICKS[en.enemy_id])
+    audit = audit_stage_gimmicks(stage, level_json)
+    reasons: list[str] = []
+    if audit.unsupported_tiles:
+        reasons.append(f"미구현 특수 타일: {audit.unsupported_tiles}")
+    if audit.unsupported_runes:
+        reasons.append(f"특수 환경 룬 미구현: {audit.unsupported_runes}")
+    if audit.unsupported_enemies:
+        reasons.append(f"미구현 적 기믹: {audit.unsupported_enemies}")
+    if audit.unsupported_devices:
+        reasons.append(f"미구현 특수 장치: {audit.unsupported_devices}")
     return list(dict.fromkeys(reasons))
 
 

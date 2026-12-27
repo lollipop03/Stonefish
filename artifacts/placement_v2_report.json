@@ -50,16 +50,16 @@
     "sim_engine": "rust_stonefish_sim",
     "sim_dt": 0.2,
     "dataset": "records/placement_dataset.jsonl",
-    "dataset_rows": 1202,
-    "dataset_stages": 109,
+    "dataset_rows": 1354,
+    "dataset_stages": 141,
     "dataset_stars": {
-      "3star": 668,
-      "2star": 152,
-      "0star": 382
+      "3star": 721,
+      "2star": 171,
+      "0star": 462
     },
-    "dataset_sha256": "463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a",
+    "dataset_sha256": "946429eb00fd1cd10251df13f09abe607f97882a48dd4b8056cd9dee38a67723",
     "init_lineage": "upstream/main:records/placement_transformer.pt",
-    "reverify_note": "Original 358 -> 913 row dataset retained; map-expansion pass appended 289 dt-stable, legality-clean rows over 61 new unique main_* grids (raw 375 -> 334 validity-filtered -> 324 grid-deduped -> 289 dt-stable).",
+    "reverify_note": "Original 358 -> 913 row dataset retained; two map-expansion batches appended 289 + 152 dt-stable, legality-clean rows over 93 new unique main_* grids (1354 rows / 141 stage IDs / 138 unique grids).",
     "rust_python_parity_combat_check": {
       "main_01-07": "rust 3* 0L 0D 41/41 vs py 3* 0L 0D 41/41",
       "main_04-08": "rust 3* 0L 6D 30/30 vs py 3* 0L 6D 30/30",
@@ -89,72 +89,37 @@
       ],
       "generation_engine": "native Rust stonefish_sim (beam/sample replay) + ActiveLearningController distill",
       "map_expansion": {
-        "selected_stages": [
-          "main_02-08",
-          "main_04-09",
-          "main_14-19",
-          "main_08-03",
-          "main_11-02",
-          "main_14-13",
-          "main_09-03",
-          "main_10-02",
-          "main_09-14",
-          "main_03-04",
-          "main_06-07",
-          "main_00-10",
-          "main_05-05",
-          "main_09-11",
-          "main_07-11",
-          "main_09-02",
-          "main_06-09",
-          "main_06-03",
-          "main_03-03",
-          "main_04-05",
-          "main_02-06",
-          "main_07-02",
-          "main_07-14",
-          "main_04-01",
-          "main_07-01",
-          "main_14-15",
-          "main_07-05",
-          "main_08-14",
-          "main_09-04",
-          "main_04-06",
-          "main_14-17",
-          "main_06-13",
-          "main_09-05",
-          "main_02-01",
-          "main_11-03",
-          "main_06-01",
-          "main_00-09",
-          "main_10-04",
-          "main_07-04",
-          "main_09-09",
-          "main_06-04",
-          "main_07-13",
-          "main_02-04",
-          "main_00-11",
-          "main_01-05",
-          "main_13-02",
-          "main_04-07",
-          "main_11-01",
-          "main_07-03",
-          "main_00-08",
-          "main_02-10",
-          "main_09-01",
-          "main_08-12",
-          "main_05-01",
-          "main_05-02",
-          "main_10-08",
-          "main_10-09",
-          "main_04-03",
-          "main_04-02",
-          "main_01-03",
-          "main_01-09",
-          "main_03-05",
-          "main_03-02",
-          "main_01-01"
-        ],
+        "dataset_before": {
+          "rows": 913,
+          "stage_ids": 48,
+          "unique_grids": 45
+        },
+        "dataset_after": {
+          "rows": 1354,
+          "stage_ids": 141,
+          "unique_grids": 138,
+          "sha256": "946429eb00fd1cd10251df13f09abe607f97882a48dd4b8056cd9dee38a67723",
+          "stars": {
+            "0": 462,
+            "2": 171,
+            "3": 721
+          }
+        },
+        "added": {
+          "rows": 441,
+          "stage_ids": 93,
+          "unique_grids": 93,
+          "stars": {
+            "0": 161,
+            "2": 59,
+            "3": 221
+          },
+          "units_per_example": {
+            "10": 7,
+            "11": 6,
+            "12": 428
+          }
+        },
         "added_stage_ids": [
           "main_00-09",
           "main_00-10",
@@ -216,35 +181,219 @@
           "main_14-13",
           "main_14-15",
           "main_14-17",
-          "main_14-19"
+          "main_14-19",
+          "main_01-04",
+          "main_01-10",
+          "main_02-02",
+          "main_05-04",
+          "main_05-08",
+          "main_05-09",
+          "main_06-02",
+          "main_07-07",
+          "main_07-08",
+          "main_07-09",
+          "main_07-10",
+          "main_07-12",
+          "main_07-15",
+          "main_09-07",
+          "main_09-12",
+          "main_09-13",
+          "main_09-15",
+          "main_10-01",
+          "main_10-03",
+          "main_10-05",
+          "main_10-06",
+          "main_10-07",
+          "main_10-10",
+          "main_10-11",
+          "main_10-12",
+          "main_10-13",
+          "main_10-14",
+          "main_10-15",
+          "main_11-14",
+          "main_13-01",
+          "main_13-03",
+          "main_13-04"
         ],
-        "added_rows": 289,
-        "added_unique_grids": 61,
-        "raw_generated_rows": 375,
-        "validity_drops": {
-          "duplicate_cell": 31,
-          "predefined_stage": 6,
-          "too_few_units": 4,
-          "too_many_units": 1,
-          "duplicate_char": 1
+        "batches": {
+          "pass1": {
+            "raw_rows": 375,
+            "raw_stage_ids": 64,
+            "validity_filter": {
+              "kept_rows": 334,
+              "kept_stage_ids": 63,
+              "dropped": {
+                "duplicate_cell": 31,
+                "predefined_stage": 6,
+                "too_few_units": 4,
+                "too_many_units": 1,
+                "duplicate_char": 1
+              }
+            },
+            "grid_dedupe": {
+              "kept_rows": 324,
+              "dropped_duplicate_grid_stages": [
+                "main_00-08",
+                "main_01-09"
+              ]
+            },
+            "dt_stability_filter": {
+              "input_rows": 324,
+              "stable_rows": 289,
+              "unstable_rows": 35,
+              "unstable_rate": 0.108,
+              "dt_base": 0.2,
+              "dt_alt": 0.033333,
+              "note": "rows whose cleared/stars label flips at dt 0.2 vs 1/30 were excluded from the added corpus; existing 913 rows were not re-filtered"
+            },
+            "final_added": {
+              "rows": 289,
+              "stage_ids": 61,
+              "unique_grids": 61,
+              "illegal_placements": 0,
+              "duplicate_placements": 0,
+              "duplicate_chars": 0,
+              "unresolved_exact_slot_loadouts": 0,
+              "added_stage_ids": [
+                "main_00-09",
+                "main_00-10",
+                "main_00-11",
+                "main_01-01",
+                "main_01-03",
+                "main_01-05",
+                "main_02-01",
+                "main_02-04",
+                "main_02-06",
+                "main_02-08",
+                "main_02-10",
+                "main_03-02",
+                "main_03-03",
+                "main_03-04",
+                "main_03-05",
+                "main_04-01",
+                "main_04-02",
+                "main_04-03",
+                "main_04-05",
+                "main_04-06",
+                "main_04-07",
+                "main_04-09",
+                "main_05-01",
+                "main_05-02",
+                "main_05-05",
+                "main_06-01",
+                "main_06-03",
+                "main_06-04",
+                "main_06-07",
+                "main_06-09",
+                "main_06-13",
+                "main_07-01",
+                "main_07-02",
+                "main_07-03",
+                "main_07-04",
+                "main_07-05",
+                "main_07-11",
+                "main_07-13",
+                "main_07-14",
+                "main_08-03",
+                "main_08-12",
+                "main_08-14",
+                "main_09-01",
+                "main_09-02",
+                "main_09-03",
+                "main_09-04",
+                "main_09-05",
+                "main_09-09",
+                "main_09-11",
+                "main_09-14",
+                "main_10-02",
+                "main_10-04",
+                "main_10-08",
+                "main_10-09",
+                "main_11-01",
+                "main_11-02",
+                "main_13-02",
+                "main_14-13",
+                "main_14-15",
+                "main_14-17",
+                "main_14-19"
+              ]
+            }
+          },
+          "pass2": {
+            "selected_stages": 32,
+            "raw_rows": 185,
+            "raw_stage_ids": 32,
+            "validity_filter": {
+              "kept_rows": 172,
+              "kept_stage_ids": 32,
+              "dropped": {
+                "duplicate_cell": 9,
+                "too_few_units": 1,
+                "too_many_units": 2,
+                "duplicate_char": 3
+              }
+            },
+            "grid_dedupe": {
+              "kept_rows": 172,
+              "dropped_duplicate_grid_stages": []
+            },
+            "dt_stability_filter": {
+              "input_rows": 172,
+              "stable_rows": 152,
+              "unstable_rows": 20,
+              "unstable_rate": 0.1163,
+              "dt_base": 0.2,
+              "dt_alt": 0.033333
+            },
+            "final_added": {
+              "rows": 152,
+              "stage_ids": 32,
+              "unique_grids": 32,
+              "illegal_placements": 0,
+              "duplicate_placements": 0,
+              "duplicate_chars": 0,
+              "unresolved_exact_slot_loadouts": 0,
+              "added_stage_ids": [
+                "main_01-04",
+                "main_01-10",
+                "main_02-02",
+                "main_05-04",
+                "main_05-08",
+                "main_05-09",
+                "main_06-02",
+                "main_07-07",
+                "main_07-08",
+                "main_07-09",
+                "main_07-10",
+                "main_07-12",
+                "main_07-15",
+                "main_09-07",
+                "main_09-12",
+                "main_09-13",
+                "main_09-15",
+                "main_10-01",
+                "main_10-03",
+                "main_10-05",
+                "main_10-06",
+                "main_10-07",
+                "main_10-10",
+                "main_10-11",
+                "main_10-12",
+                "main_10-13",
+                "main_10-14",
+                "main_10-15",
+                "main_11-14",
+                "main_13-01",
+                "main_13-03",
+                "main_13-04"
+              ]
+            }
+          }
         },
-        "duplicate_grid_stages_dropped": [
-          "main_00-08",
-          "main_01-09"
-        ],
-        "dt_stability": {
-          "input_rows": 324,
-          "stable_rows": 289,
-          "unstable_rows": 35,
-          "unstable_rate": 0.108,
-          "dt_base": 0.2,
-          "dt_alt": 0.033333,
-          "note": "rows whose cleared/stars label flips at dt 0.2 vs 1/30 were excluded from the added corpus; existing 913 rows were not re-filtered"
-        },
-        "dataset_audit_note": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids."
+        "dataset_audit_note": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps (93 unique grids across two batches) introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids."
       }
     },
-    "dataset_unique_grids": 106
+    "dataset_unique_grids": 138
   },
   "from_scratch_5fold_cv_predefined19": {
     "protocol": "Contamination-free 5-fold stage-disjoint CV over 19 predefined stages (350 rows, main_01-07/main_04-08 excluded from CV loop), 3 seeds [42,123,456], 6 epochs, lr=2e-3, adapter_lr_mult=2.5, motif_weight=0.0",
@@ -1164,40 +1313,142 @@
     }
   },
   "map_expansion": {
-    "artifact": "artifacts/placement_map_expansion.json",
-    "tool": "tools/expand_placement_maps.py",
-    "dataset_before": {
-      "rows": 913,
-      "stage_ids": 48,
-      "unique_grids": 45
-    },
-    "dataset_after": {
-      "rows": 1202,
-      "stage_ids": 109,
-      "unique_grids": 106,
-      "sha256": "463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a",
+    "branch": "feat/placement-map-expansion",
+    "source_branch": "feat/placement-transformer-v2",
+    "dataset": {
+      "path": "records/placement_dataset.jsonl",
+      "sha256": "946429eb00fd1cd10251df13f09abe607f97882a48dd4b8056cd9dee38a67723",
+      "rows": 1354,
+      "stage_ids": 141,
+      "unique_grids": 138,
       "stars": {
-        "0": 382,
-        "2": 152,
-        "3": 668
-      }
-    },
-    "added": {
-      "rows": 289,
-      "stage_ids": 61,
-      "unique_grids": 61,
-      "stars": {
-        "0": 81,
-        "2": 40,
-        "3": 168
+        "0": 462,
+        "2": 171,
+        "3": 721
       },
-      "units_per_example": {
-        "10": 2,
-        "11": 3,
-        "12": 284
+      "base_before_expansion": {
+        "rows": 913,
+        "stage_ids": 48,
+        "unique_grids": 45
+      },
+      "added": {
+        "rows": 441,
+        "stage_ids": 93,
+        "unique_grids": 93,
+        "stars": {
+          "0": 161,
+          "2": 59,
+          "3": 221
+        },
+        "units_per_example": {
+          "10": 7,
+          "11": 6,
+          "12": 428
+        }
       }
     },
-    "cleanup": {
+    "selection": {
+      "scanned_main_entries": 268,
+      "candidate_count": 72,
+      "target": 64,
+      "selected_before_cleanup": 64,
+      "skipped_reasons": {
+        "already_in_dataset_or_holdout": 29,
+        "unsupported_sim_feature": 157,
+        "predefined": 10
+      },
+      "selected_stage_ids": [
+        "main_02-08",
+        "main_04-09",
+        "main_14-19",
+        "main_08-03",
+        "main_11-02",
+        "main_14-13",
+        "main_09-03",
+        "main_10-02",
+        "main_09-14",
+        "main_03-04",
+        "main_06-07",
+        "main_00-10",
+        "main_05-05",
+        "main_09-11",
+        "main_07-11",
+        "main_09-02",
+        "main_06-09",
+        "main_06-03",
+        "main_03-03",
+        "main_04-05",
+        "main_02-06",
+        "main_07-02",
+        "main_07-14",
+        "main_04-01",
+        "main_07-01",
+        "main_14-15",
+        "main_07-05",
+        "main_08-14",
+        "main_09-04",
+        "main_04-06",
+        "main_14-17",
+        "main_06-13",
+        "main_09-05",
+        "main_02-01",
+        "main_11-03",
+        "main_06-01",
+        "main_00-09",
+        "main_10-04",
+        "main_07-04",
+        "main_09-09",
+        "main_06-04",
+        "main_07-13",
+        "main_02-04",
+        "main_00-11",
+        "main_01-05",
+        "main_13-02",
+        "main_04-07",
+        "main_11-01",
+        "main_07-03",
+        "main_00-08",
+        "main_02-10",
+        "main_09-01",
+        "main_08-12",
+        "main_05-01",
+        "main_05-02",
+        "main_10-08",
+        "main_10-09",
+        "main_04-03",
+        "main_04-02",
+        "main_01-03",
+        "main_01-09",
+        "main_03-05",
+        "main_03-02",
+        "main_01-01"
+      ],
+      "method": "unique-grid main_* filters + conservative sim audit + greedy farthest-point feature diversity vs existing/holdout maps (generic stage audit also excludes predefined/fixed-unit stages; cleanup drops residual duplicate-grid stages)",
+      "added_grid_stats": {
+        "rows_min": 7,
+        "rows_max": 9,
+        "cols_min": 8,
+        "cols_max": 13,
+        "routes_min": 2,
+        "routes_max": 29,
+        "buildable_min": 13,
+        "buildable_max": 54,
+        "shape_counts": {
+          "8x11": 24,
+          "7x11": 11,
+          "8x12": 8,
+          "8x10": 5,
+          "7x9": 3,
+          "7x10": 3,
+          "9x13": 2,
+          "7x12": 2,
+          "7x8": 1,
+          "7x13": 1,
+          "9x11": 1
+        }
+      }
+    },
+    "generation_cleanup": {
       "raw_rows": 375,
       "raw_stage_ids": 64,
       "validity_filter": {
@@ -1302,9 +1553,9 @@
     },
     "dataset_audit": {
       "full_dataset": {
-        "rows": 1202,
-        "rows_with_units": 1202,
-        "units_checked": 11554,
+        "rows": 1354,
+        "rows_with_units": 1354,
+        "units_checked": 13365,
         "illegal_placements": 0,
         "duplicate_placements": 33,
         "duplicate_chars": 0,
@@ -1391,9 +1642,9 @@
         ]
       },
       "full_grids": {
-        "stages": 109,
-        "loaded": 109,
-        "unique_grids": 106,
+        "stages": 141,
+        "loaded": 141,
+        "unique_grids": 138,
         "duplicate_grid_groups": {
           "6cc3f4c7a5da8568": [
             "main_07-16",
@@ -1408,7 +1659,7 @@
         "load_errors": []
       },
       "new_rows_clean": true,
-      "pre_existing_notes": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids.",
+      "pre_existing_notes": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps (93 unique grids across two batches) introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids.",
       "caveats": [
         "Legality was audited with can_place_loadout_on_cell; upstream kernel issue #9 itself is not modified.",
         "dt sensitivity was audited/filtered only for newly added rows at dt=0.2 vs 1/30; upstream issue #13 is not fixed.",
@@ -1598,6 +1849,182 @@
         "verdict": "beam parity but harder-to-justify gain within noise; not shipped."
       },
       "shipped_decision": "kept the map-expansion 1-epoch checkpoint; no extended-training candidate improved beam while strictly dominating calibration, and all holdout deltas are tiny/not significance-tested."
-    }
+    },
+    "generation_cleanup_batch2": {
+      "selected_stages": 32,
+      "raw_rows": 185,
+      "raw_stage_ids": 32,
+      "validity_filter": {
+        "kept_rows": 172,
+        "kept_stage_ids": 32,
+        "dropped": {
+          "duplicate_cell": 9,
+          "too_few_units": 1,
+          "too_many_units": 2,
+          "duplicate_char": 3
+        }
+      },
+      "grid_dedupe": {
+        "kept_rows": 172,
+        "dropped_duplicate_grid_stages": []
+      },
+      "dt_stability_filter": {
+        "input_rows": 172,
+        "stable_rows": 152,
+        "unstable_rows": 20,
+        "unstable_rate": 0.1163,
+        "dt_base": 0.2,
+        "dt_alt": 0.033333
+      },
+      "final_added": {
+        "rows": 152,
+        "stage_ids": 32,
+        "unique_grids": 32,
+        "illegal_placements": 0,
+        "duplicate_placements": 0,
+        "duplicate_chars": 0,
+        "unresolved_exact_slot_loadouts": 0,
+        "added_stage_ids": [
+          "main_01-04",
+          "main_01-10",
+          "main_02-02",
+          "main_05-04",
+          "main_05-08",
+          "main_05-09",
+          "main_06-02",
+          "main_07-07",
+          "main_07-08",
+          "main_07-09",
+          "main_07-10",
+          "main_07-12",
+          "main_07-15",
+          "main_09-07",
+          "main_09-12",
+          "main_09-13",
+          "main_09-15",
+          "main_10-01",
+          "main_10-03",
+          "main_10-05",
+          "main_10-06",
+          "main_10-07",
+          "main_10-10",
+          "main_10-11",
+          "main_10-12",
+          "main_10-13",
+          "main_10-14",
+          "main_10-15",
+          "main_11-14",
+          "main_13-01",
+          "main_13-03",
+          "main_13-04"
+        ]
+      }
+    },
+    "selection_batch2": {
+      "scanned_main_entries": 268,
+      "candidate_count": 32,
+      "skipped_reasons": {
+        "already_in_dataset_or_holdout": 90,
+        "duplicate_existing_or_holdout_grid": 2,
+        "unsupported_sim_feature": 126,
+        "predefined": 18
+      },
+      "selected_stage_ids": [
+        "main_10-14",
+        "main_09-12",
+        "main_10-11",
+        "main_05-08",
+        "main_10-15",
+        "main_10-10",
+        "main_10-06",
+        "main_10-07",
+        "main_07-09",
+        "main_07-08",
+        "main_07-07",
+        "main_13-03",
+        "main_11-14",
+        "main_09-15",
+        "main_13-04",
+        "main_05-09",
+        "main_10-03",
+        "main_07-10",
+        "main_09-13",
+        "main_10-05",
+        "main_10-13",
+        "main_13-01",
+        "main_01-10",
+        "main_05-04",
+        "main_10-01",
+        "main_02-02",
+        "main_06-02",
+        "main_07-12",
+        "main_10-12",
+        "main_07-15",
+        "main_09-07",
+        "main_01-04"
+      ],
+      "method": "audit_stage_gimmicks (allows simulator-supported devices like crate/mine/ballista and ordinary globalBuffs) + existing/holdout grid hash exclusion + predefined-unit exclusion"
+    },
+    "retrain_batch2": {
+      "setup": "warm-start current shipped map-expansion large checkpoint on 873 large-squad real rows/112 stages (including 32 new maps), freeze_v1_backbone=True, 1 epoch, lr=5e-5, adapter_mult=4.0, seed=45, no D4",
+      "test": {
+        "policy_top1": 0.375,
+        "policy_ce": 4.5912,
+        "value_auc": 0.8295,
+        "value_pearson": 0.4109,
+        "value_mae": 41.499,
+        "value_pairwise_acc": 0.7547
+      },
+      "val": {
+        "policy_top1": 0.4242,
+        "policy_ce": 2.4563,
+        "value_auc": 0.7299,
+        "value_pearson": 0.3325,
+        "value_mae": 57.848,
+        "value_pairwise_acc": 0.7307
+      },
+      "beam4": {
+        "n": 120,
+        "cleared": 42,
+        "star3": 26,
+        "leaks": 291,
+        "deaths": 911,
+        "avg_score": 27.98,
+        "avg_stars": 0.92
+      },
+      "beam1": {
+        "n": 30,
+        "cleared": 8,
+        "star3": 5,
+        "leaks": 78,
+        "deaths": 271,
+        "avg_score": 22.08,
+        "avg_stars": 0.7
+      },
+      "soup_current_plus_batch2_alpha02": {
+        "test": {
+          "policy_top1": 0.375,
+          "policy_ce": 4.5938,
+          "value_auc": 0.8409,
+          "value_pearson": 0.4054,
+          "value_mae": 42.5292,
+          "value_pairwise_acc": 0.7925
+        },
+        "beam4": {
+          "cleared": 43,
+          "star3": 26,
+          "leaks": 290,
+          "deaths": 923,
+          "avg_score": 28.31,
+          "avg_stars": 0.93
+        }
+      },
+      "verdict": "batch2 retrain improved calibration but regressed beam-4 (43->42) and beam-1 (9->8); 0.8/0.2 soup restored beam parity but only noise-level calibration gain, so shipped large checkpoint remains batch1 retrain."
+    },
+    "rl_roadmap": "docs/placement-rl.md"
+  },
+  "rl_roadmap": {
+    "doc": "docs/placement-rl.md",
+    "summary": "Existing Rust NativeVecEnv is in-battle deploy/skill/retreat control (1+3K actions at 30Hz), not placement. Proposed placement RL: variable legal (tile,dir) candidate MDP with softmax over score_step_candidates logits, native Rust batch reward (simulate_batch_native), group-relative advantages + KL anchor to BC, hidden-adapter-only updates; phase 2 tactical RL via NativeVecEnv. No placement RL training run yet."
   }
 }

@@ -3,14 +3,14 @@
   "source_branch": "feat/placement-transformer-v2",
   "dataset": {
     "path": "records/placement_dataset.jsonl",
-    "sha256": "463c23907793ad7b4220453182a8671cd40f51b7d9447fb42cbd1acdc68c562a",
-    "rows": 1202,
-    "stage_ids": 109,
-    "unique_grids": 106,
+    "sha256": "946429eb00fd1cd10251df13f09abe607f97882a48dd4b8056cd9dee38a67723",
+    "rows": 1354,
+    "stage_ids": 141,
+    "unique_grids": 138,
     "stars": {
-      "0": 382,
-      "2": 152,
-      "3": 668
+      "0": 462,
+      "2": 171,
+      "3": 721
     },
     "base_before_expansion": {
       "rows": 913,
@@ -18,18 +18,18 @@
       "unique_grids": 45
     },
     "added": {
-      "rows": 289,
-      "stage_ids": 61,
-      "unique_grids": 61,
+      "rows": 441,
+      "stage_ids": 93,
+      "unique_grids": 93,
       "stars": {
-        "0": 81,
-        "2": 40,
-        "3": 168
+        "0": 161,
+        "2": 59,
+        "3": 221
       },
       "units_per_example": {
-        "10": 2,
-        "11": 3,
-        "12": 284
+        "10": 7,
+        "11": 6,
+        "12": 428
       }
     }
   },
@@ -239,9 +239,9 @@
   },
   "dataset_audit": {
     "full_dataset": {
-      "rows": 1202,
-      "rows_with_units": 1202,
-      "units_checked": 11554,
+      "rows": 1354,
+      "rows_with_units": 1354,
+      "units_checked": 13365,
       "illegal_placements": 0,
       "duplicate_placements": 33,
       "duplicate_chars": 0,
@@ -328,9 +328,9 @@
       ]
     },
     "full_grids": {
-      "stages": 109,
-      "loaded": 109,
-      "unique_grids": 106,
+      "stages": 141,
+      "loaded": 141,
+      "unique_grids": 138,
       "duplicate_grid_groups": {
         "6cc3f4c7a5da8568": [
           "main_07-16",
@@ -345,7 +345,7 @@
       "load_errors": []
     },
     "new_rows_clean": true,
-    "pre_existing_notes": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids.",
+    "pre_existing_notes": "Existing 913 rows retain 33 duplicate-cell placements and 8 story-only unresolved loadouts; illegal buildable tiles remain 0. New maps (93 unique grids across two batches) introduce no duplicate grids and their grid hashes are disjoint from existing dataset and holdout grids.",
     "caveats": [
       "Legality was audited with can_place_loadout_on_cell; upstream kernel issue #9 itself is not modified.",
       "dt sensitivity was audited/filtered only for newly added rows at dt=0.2 vs 1/30; upstream issue #13 is not fixed.",
@@ -535,5 +535,177 @@
       "verdict": "beam parity but harder-to-justify gain within noise; not shipped."
     },
     "shipped_decision": "kept the map-expansion 1-epoch checkpoint; no extended-training candidate improved beam while strictly dominating calibration, and all holdout deltas are tiny/not significance-tested."
-  }
+  },
+  "generation_cleanup_batch2": {
+    "selected_stages": 32,
+    "raw_rows": 185,
+    "raw_stage_ids": 32,
+    "validity_filter": {
+      "kept_rows": 172,
+      "kept_stage_ids": 32,
+      "dropped": {
+        "duplicate_cell": 9,
+        "too_few_units": 1,
+        "too_many_units": 2,
+        "duplicate_char": 3
+      }
+    },
+    "grid_dedupe": {
+      "kept_rows": 172,
+      "dropped_duplicate_grid_stages": []
+    },
+    "dt_stability_filter": {
+      "input_rows": 172,
+      "stable_rows": 152,
+      "unstable_rows": 20,
+      "unstable_rate": 0.1163,
+      "dt_base": 0.2,
+      "dt_alt": 0.033333
+    },
+    "final_added": {
+      "rows": 152,
+      "stage_ids": 32,
+      "unique_grids": 32,
+      "illegal_placements": 0,
+      "duplicate_placements": 0,
+      "duplicate_chars": 0,
+      "unresolved_exact_slot_loadouts": 0,
+      "added_stage_ids": [
+        "main_01-04",
+        "main_01-10",
+        "main_02-02",
+        "main_05-04",
+        "main_05-08",
+        "main_05-09",
+        "main_06-02",
+        "main_07-07",
+        "main_07-08",
+        "main_07-09",
+        "main_07-10",
+        "main_07-12",
+        "main_07-15",
+        "main_09-07",
+        "main_09-12",
+        "main_09-13",
+        "main_09-15",
+        "main_10-01",
+        "main_10-03",
+        "main_10-05",
+        "main_10-06",
+        "main_10-07",
+        "main_10-10",
+        "main_10-11",
+        "main_10-12",
+        "main_10-13",
+        "main_10-14",
+        "main_10-15",
+        "main_11-14",
+        "main_13-01",
+        "main_13-03",
+        "main_13-04"
+      ]
+    }
+  },
+  "selection_batch2": {
+    "scanned_main_entries": 268,
+    "candidate_count": 32,
+    "skipped_reasons": {
+      "already_in_dataset_or_holdout": 90,
+      "duplicate_existing_or_holdout_grid": 2,
+      "unsupported_sim_feature": 126,
+      "predefined": 18
+    },
+    "selected_stage_ids": [
+      "main_10-14",
+      "main_09-12",
+      "main_10-11",
+      "main_05-08",
+      "main_10-15",
+      "main_10-10",
+      "main_10-06",
+      "main_10-07",
+      "main_07-09",
+      "main_07-08",
+      "main_07-07",
+      "main_13-03",
+      "main_11-14",
+      "main_09-15",
+      "main_13-04",
+      "main_05-09",
+      "main_10-03",
+      "main_07-10",
+      "main_09-13",
+      "main_10-05",
+      "main_10-13",
+      "main_13-01",
+      "main_01-10",
+      "main_05-04",
+      "main_10-01",
+      "main_02-02",
+      "main_06-02",
+      "main_07-12",
+      "main_10-12",
+      "main_07-15",
+      "main_09-07",
+      "main_01-04"
+    ],
+    "method": "audit_stage_gimmicks (allows simulator-supported devices like crate/mine/ballista and ordinary globalBuffs) + existing/holdout grid hash exclusion + predefined-unit exclusion"
+  },
+  "retrain_batch2": {
+    "setup": "warm-start current shipped map-expansion large checkpoint on 873 large-squad real rows/112 stages (including 32 new maps), freeze_v1_backbone=True, 1 epoch, lr=5e-5, adapter_mult=4.0, seed=45, no D4",
+    "test": {
+      "policy_top1": 0.375,
+      "policy_ce": 4.5912,
+      "value_auc": 0.8295,
+      "value_pearson": 0.4109,
+      "value_mae": 41.499,
+      "value_pairwise_acc": 0.7547
+    },
+    "val": {
+      "policy_top1": 0.4242,
+      "policy_ce": 2.4563,
+      "value_auc": 0.7299,
+      "value_pearson": 0.3325,
+      "value_mae": 57.848,
+      "value_pairwise_acc": 0.7307
+    },
+    "beam4": {
+      "n": 120,
+      "cleared": 42,
+      "star3": 26,
+      "leaks": 291,
+      "deaths": 911,
+      "avg_score": 27.98,
+      "avg_stars": 0.92
+    },
+    "beam1": {
+      "n": 30,
+      "cleared": 8,
+      "star3": 5,
+      "leaks": 78,
+      "deaths": 271,
+      "avg_score": 22.08,
+      "avg_stars": 0.7
+    },
+    "soup_current_plus_batch2_alpha02": {
+      "test": {
+        "policy_top1": 0.375,
+        "policy_ce": 4.5938,
+        "value_auc": 0.8409,
+        "value_pearson": 0.4054,
+        "value_mae": 42.5292,
+        "value_pairwise_acc": 0.7925
+      },
+      "beam4": {
+        "cleared": 43,
+        "star3": 26,
+        "leaks": 290,
+        "deaths": 923,
+        "avg_score": 28.31,
+        "avg_stars": 0.93
+      }
+    },
+    "verdict": "batch2 retrain improved calibration but regressed beam-4 (43->42) and beam-1 (9->8); 0.8/0.2 soup restored beam parity but only noise-level calibration gain, so shipped large checkpoint remains batch1 retrain."
+  },
+  "rl_roadmap": "docs/placement-rl.md"
 }

@@ -48,30 +48,25 @@ def grid_hashes(dataset_rows, resources):
 
 def test_dataset_matches_expansion_artifact(expansion_artifact: dict, dataset_rows) -> None:
     art_ds = expansion_artifact["dataset"]
-    assert len(dataset_rows) == art_ds["rows"] == 1202
-    assert len({e.stage_id for e in dataset_rows}) == art_ds["stage_ids"] == 109
-    assert art_ds["unique_grids"] == 106
+    assert len(dataset_rows) == art_ds["rows"] == 1354
+    assert len({e.stage_id for e in dataset_rows}) == art_ds["stage_ids"] == 141
+    assert art_ds["unique_grids"] == 138
     assert hashlib.sha256(DATASET_PATH.read_bytes()).hexdigest() == art_ds["sha256"]
-    assert art_ds["added"]["rows"] == 289
-    assert art_ds["added"]["stage_ids"] == 61
-    assert art_ds["added"]["unique_grids"] == 61
+    assert art_ds["added"]["rows"] == 441
+    assert art_ds["added"]["stage_ids"] == 93
+    assert art_ds["added"]["unique_grids"] == 93
     assert expansion_artifact["generation_cleanup"]["dt_stability_filter"]["unstable_rows"] == 35
+    assert expansion_artifact["generation_cleanup_batch2"]["dt_stability_filter"]["unstable_rows"] == 20
     assert expansion_artifact["retrain"]["new_large_real_beam4"]["cleared"] == 43
 
 
 def test_added_map_rows_are_legal_and_contract_clean(expansion_artifact: dict, dataset_rows, resources) -> None:
     eng, repo = resources
-    added_ids = set(expansion_artifact["generation_cleanup"].get("added_stage_ids", []))
-    if not added_ids:
-        # Reconstruct from the selection list: rows added are the clean stages present in the dataset.
-        selected = set(expansion_artifact["selection"]["selected_stage_ids"])
-        old_rows_stage_ids = {e.stage_id for e in dataset_rows}
-        # Added stages are the selected stages still present that are not the known removed ones.
-        removed = {"main_00-08", "main_01-09", "main_11-03"}
-        added_ids = (selected & old_rows_stage_ids) - removed
-    assert len(added_ids) == 61
+    added_ids = set(expansion_artifact["generation_cleanup"]["final_added"]["added_stage_ids"])
+    added_ids |= set(expansion_artifact["generation_cleanup_batch2"]["final_added"]["added_stage_ids"])
+    assert len(added_ids) == 93
     added_rows = [e for e in dataset_rows if e.stage_id in added_ids]
-    assert len(added_rows) == 289
+    assert len(added_rows) == 441
     assert all(10 <= sum(1 for u in e.units if not u.pre_deployed) <= 12 for e in added_rows)
     audit = audit_legality(added_rows, repo, eng)
     assert audit["illegal_placements"] == 0
@@ -85,11 +80,11 @@ def test_added_map_rows_are_legal_and_contract_clean(expansion_artifact: dict, d
 
 
 def test_added_map_grids_unique_and_disjoint_from_existing_and_holdouts(expansion_artifact: dict, dataset_rows, grid_hashes) -> None:
-    removed = {"main_00-08", "main_01-09", "main_11-03"}
-    added_ids = set(expansion_artifact["selection"]["selected_stage_ids"]) - removed
-    assert len(added_ids) == 61
+    added_ids = set(expansion_artifact["generation_cleanup"]["final_added"]["added_stage_ids"])
+    added_ids |= set(expansion_artifact["generation_cleanup_batch2"]["final_added"]["added_stage_ids"])
+    assert len(added_ids) == 93
     added_hashes = {grid_hashes[sid] for sid in added_ids}
-    assert len(added_hashes) == 61
+    assert len(added_hashes) == 93
     existing_ids = {e.stage_id for e in dataset_rows} - added_ids
     existing_hashes = {grid_hashes[sid] for sid in existing_ids}
     holdout_hashes = {grid_hashes[sid] for sid in DEFAULT_HOLDOUT_STAGE_IDS}
