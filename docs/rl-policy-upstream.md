@@ -83,6 +83,29 @@ For a separate 35-episode evaluation (7 same selection-stage maps × 5 new roste
 
 `origin/lab/model-training` was also checked/built/run as the older full lab branch. Tests: 16 passed, 1 skipped.
 
+## Comparison with upstream and PR #15
+
+Keep the task definitions separate:
+
+- **RL branch** controls timing/actions for a 6-operator low-star squad over 7 tutorial/early maps.
+- **PR #15** improves the placement transformer for large, 12-operator real-stage squads and reports a 30-layout / 6-stage real holdout.
+
+Paired replay on the current local runtime/cache (35 exact same stage/squad/placement episodes across each candidate):
+
+| policy | cleared / 35 | 3★ / 35 | avg kill ratio |
+|---|---:|---:|---:|
+| current `upstream_default_sim` on the same placements | **21** | **3** | **0.5938** |
+| scripted timing heuristic | 16 | 3 | 0.4814 |
+| stabilized PPO checkpoints, mean across 6 seeds | 12.83 | 1.50 | 0.3819 |
+| old `records/rl_policy.pt` checkpoint | 12 | 2 | 0.3619 |
+
+On this paired current-runtime test, PPO is numerically stable but **does not beat** the same-placement default simulator or heuristic. No RL checkpoint is promoted.
+
+The historical `origin/feat/rl-policy-upstream@473abce` report records 29/35 clear + 14/35 3★ for its RL checkpoint and 27/35 + 13/35 for upstream default. Those values were **not reproduced** by rerunning the checked-in checkpoint in the current local runtime/cache (it gives 12/35 + 2/35). Treat the historical report as non-reproduced until its exact episode placement inputs/runtime are reconciled.
+
+For separate context, the static placement result from upstream v1 vs PR #15 large on real TEST30 beam-4 is 30/120 clear, 20/120 3★, avg 21.72 vs **43/120, 26/120, avg 28.31**. Current map-expansion placement checkpoint remains at 43/120, 26/120, avg 28.31. This is a different task/holdout and is not comparable to tactical RL's 35 episodes.
+
+
 ## Commands
 
 ```bash
