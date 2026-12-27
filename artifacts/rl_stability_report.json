@@ -1,0 +1,76 @@
+{
+  "branch": "fix/rl-policy-stability",
+  "source_branch": "origin/feat/rl-policy-upstream@473abce",
+  "scope": "Stabilize the RL Trainer port of the fork's model lab (TacticalTransformer PPO + BC/SIL/KL) on upstream's native Rust env.",
+  "lab_check": {
+    "branch": "origin/lab/model-training@a0e33b0",
+    "finding": "Full older fork model lab with C++17 fast_sim, ReST-EM, SIL, PPO, GRPO, squad selector. Built C++ accelerator successfully and ran a smoke train; it is a separate older fork codebase, while feat/rl-policy-upstream is its upstream-compatible RL policy port. The instability reproduced in feat/rl-policy-upstream; fixes applied there."
+  },
+  "bugs_fixed": [
+    {
+      "bug": "GAE bootstrapped values[t+1] across different interleaved environments whenever a timestep boundary was not done",
+      "effect": "Huge noisy returns/advantages; value_loss spiked 3-10+ and PPO collapsed by update 2 (eval star3 0.5->0.0, mean reward -50)",
+      "fix": "Track rollout.env_ids and compute GAE independently per environment via compute_gae_per_env(); zero bootstrap at truncated boundaries",
+      "file": "src/ml/rl_train.py"
+    },
+    {
+      "bug": "KL anchor was the signed mean log-prob difference mean(logprob - ref_logprob), not a proper divergence and unbounded negative",
+      "effect": "kl_loss reached -15.8 during collapse and pushed logits instead of anchoring to BC",
+      "fix": "Use truncated reverse-KL-style 0.5 * mean((logprob - ref_logprob)^2) matching the lab trainer's KL anchor"
+    },
+    {
+      "bug": "BC warm-start only trained the policy log-prob; the shared encoder's value and P(3*) heads were left untrained",
+      "effect": "Untrained critic error dominated PPO value_loss after update 1",
+      "fix": "Collect Monte-Carlo returns and terminal 3-star targets during heuristic BC rollouts; behaviour_clone trains policy CE + 0.25*smooth_l1(value) + 0.25*BCE(star3) like the lab"
+    },
+    {
+      "bug": "Raw reward/value target scale caused large value-loss magnitudes and noisy advantage scaling",
+      "effect": "value_loss unstable / dominating updates",
+      "fix": "Add cfg.reward_scale=0.1 for training critic targets and advantages (eval/selection still uses raw rewards); use PPO clipped squared value loss"
+    },
+    {
+      "bug": "Per-minibatch advantage re-normalization amplified tiny noisy minibatches",
+      "effect": "Policy-gradient variance across updates/seeds",
+      "fix": "Normalize advantages once per rollout before minibatches, matching lab practice"
+    }
+  ],
+  "before_fix_reproduction": {
+    "config": "stages 16 lowstar, eval 7, updates 6, envs 12, steps 48, bc episodes 24 x 4 epochs, lr 5e-4, kl 0.3, sil 0.2, placement upstream, seed 42",
+    "updates": [
+      {"update": 1, "policy_loss": 0.0177, "value_loss": 8.6233, "kl_loss": -0.6197, "eval_star3_rate": 0.4167, "eval_mean_reward": -3.2822},
+      {"update": 2, "policy_loss": 0.309, "value_loss": 3.0852, "kl_loss": -15.7953, "eval_star3_rate": 0.0, "eval_mean_reward": -50.3679},
+      {"update": 4, "value_loss": 10.1822, "eval_star3_rate": 0.0}
+    ],
+    "note": "Matches the committed records/rl_policy.metrics.jsonl collapse pattern."
+  },
+  "after_fix_single_doc_run": {
+    "config": "same as before_fix_reproduction",
+    "updates": [
+      {"update": 1, "policy_loss": -0.0431, "value_loss": 0.4781, "kl_loss": 0.0001, "eval_star3_rate": 0.5},
+      {"update": 2, "policy_loss": 0.0749, "value_loss": 0.2081, "kl_loss": 0.0003, "eval_star3_rate": 0.5},
+      {"update": 3, "policy_loss": -0.0756, "value_loss": 0.5069, "kl_loss": 0.0004, "eval_star3_rate": 0.5},
+      {"update": 4, "policy_loss": -0.3848, "value_loss": 0.2878, "kl_loss": 0.0017, "eval_star3_rate": 0.5},
+      {"update": 5, "policy_loss": 0.0586, "value_loss": 0.4368, "kl_loss": 0.0004, "eval_star3_rate": 0.5833, "eval_mean_reward": 6.5731},
+      {"update": 6, "policy_loss": 0.364, "value_loss": 0.3979, "kl_loss": 0.0, "eval_star3_rate": 0.5833}
+    ]
+  },
+  "after_fix_multi_seed": {
+    "config": "updates 5, envs 8, steps 32, bc episodes 12 x 2 epochs, lr 5e-4, kl 0.3, sil 0.2, placement upstream; seeds 42..47",
+    "seeds": 6,
+    "nonfinite_values": 0,
+    "aggregate": {
+      "policy_loss": {"min": -0.2808, "max": 0.1908, "mean": -0.0179, "std": 0.1019},
+      "value_loss": {"min": 0.0557, "max": 0.37, "mean": 0.1956, "std": 0.0817},
+      "kl_loss": {"min": 0.0, "max": 0.0186, "mean": 0.0017, "std": 0.0043},
+      "eval_star3_rate": {"min": 0.5, "max": 0.5833, "mean": 0.5028, "std": 0.015},
+      "eval_clear_rate": {"min": 0.6667, "max": 0.9167, "mean": 0.7778, "std": 0.0583},
+      "eval_selection_score_best_per_seed": {"min": 13.3589, "max": 18.7993, "mean": 15.6543}
+    }
+  },
+  "tests": {"command": "PYTHONPATH=<branch-pylibs>:<branch> pytest tests/test_rl_stability.py tests/test_rl_model.py tests/test_rl_eval.py tests/test_native_rl_deploy_at.py", "result": "16 passed, 1 skipped"},
+  "caveats": [
+    "eval pool here is 12 episodes (tiny); differences during 5-update pilot are noisy and not statistical claims",
+    "full longer-budget training/checkpoint promotion was not run in this pass; existing records/rl_policy.pt is unchanged",
+    "fix branch is based on origin/feat/rl-policy-upstream@473abce, not on the map-expansion branch"
+  ]
+}

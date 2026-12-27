@@ -59,6 +59,30 @@ Reading:
   `logp - old_logp` (the cause of the NaN logits in the first runs); `Rollout` now carries
   `t_acts`/`d_acts` and `_batch_from_rollout` uses the selected unit's tile-mask row.
 
+## Stability fix (branch `fix/rl-policy-stability`)
+
+The initial PPO port was numerically unstable: `value_loss` swung 3–10+ and `kl_loss` hit
+`-15.8`, with evaluation collapsing at update 2 (`3★ 0.5 → 0.0`, reward `-3.3 → -50.4`).
+Root causes and fixes:
+
+- **Per-env GAE bug**: flat rollout storage bootstrapped `values[t+1]` across interleaved
+  environments at timestep boundaries. Added `Rollout.env_ids` and `compute_gae_per_env()`
+  so each environment is propagated independently (zero bootstrap on truncation).
+- **BC left value/3★ heads untrained**: heuristic BC now collects Monte-Carlo returns and
+  terminal 3★ targets and trains policy CE + `0.25*smooth_l1(value)` + `0.25*BCE(star3)`,
+  matching the lab trainer.
+- **KL anchor formula**: replaced signed `mean(logprob - ref_logprob)` with the lab's
+  truncated reverse-KL-style `0.5 * mean((logprob - ref_logprob)^2)`.
+- **Critic scale**: added `reward_scale=0.1` for training targets/advantages (eval/selection
+  still uses raw rewards) and PPO clipped value loss.
+- **Advantage normalization**: normalize once per rollout, not per tiny minibatch.
+
+After fixes, a 6-update doc-config run kept `value_loss` in 0.21–0.51 and `kl_loss` ≈ 0 with
+no evaluation collapse; 6 seeds (42–47) over 5 updates had 0 non-finite values, `value_loss`
+range 0.056–0.370, `kl_loss` range 0–0.019, and eval 3★ 0.50–0.583. Total lab/port check and
+pilot details are in `artifacts/rl_stability_report.json`; `origin/lab/model-training` was
+also checked/built/run as the older full lab branch. Tests: 16 passed, 1 skipped.
+
 ## Commands
 
 ```bash

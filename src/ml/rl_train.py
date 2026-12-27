@@ -176,6 +176,7 @@ class PpoConfig:
     bc_epochs: int = 3
     kl_coef: float = 0.15
     sil_coef: float = 0.2
+    reward_scale: float = 0.1  # stabilize critic targets; eval/selection still uses raw env reward
     placement_source: str = "random"  # "random" | "upstream"
     sil_batch: int = 64
     sil_max_transitions: int = 4096
@@ -192,6 +193,7 @@ class Rollout:
     rewards: list[float] = field(default_factory=list)
     dones: list[bool] = field(default_factory=list)
     star3: list[float] = field(default_factory=list)
+    env_ids: list[int] = field(default_factory=list)
 
 
 
@@ -213,14 +215,18 @@ def heuristic_action(flat_mask: list[bool], num_allies: int) -> int:
 
 def collect_heuristic(
     stages, loadout_engine, *, episodes: int, cfg: PpoConfig
-) -> tuple[list[Tokens], list[int], list[int], list[int]]:
-    """Roll out the scripted heuristic and record `(tokens, action, tile, dir)` for behaviour cloning."""
+) -> tuple[list[Tokens], list[int], list[int], list[int], torch.Tensor, torch.Tensor]:
+    """Roll out the scripted heuristic and record BC transitions + Monte-Carlo value targets."""
     from src.sim.native_bridge import make_native_rl_env
 
     tokens_all: list[Tokens] = []
     actions_all: list[int] = []
     t_acts_all: list[int] = []
     d_acts_all: list[int] = []
+    rewards_all: list[float] = []
+    dones_all: list[bool] = []
+    env_ids_all: list[int] = []
+    star3_all: list[float] = []
     for index in range(episodes):
         stage = stages[index % len(stages)]
         hints = episode_hints(stage, loadout_engine, cfg.squad_size, seed=5000 + index, source=cfg.placement_source)
@@ -229,6 +235,7 @@ def collect_heuristic(
         env = make_native_rl_env(stage, hints, dt=cfg.dt, ticks_per_step=cfg.ticks_per_step)
         obs, mask = env.reset()
         steps = 0
+        ep_start = len(tokens_all)
         while not env.is_done() and steps < MAX_STEPS_PER_EPISODE:
             k = infer_num_allies(obs)
             tokens = flat_obs_to_tokens(obs, mask, k)
@@ -238,9 +245,29 @@ def collect_heuristic(
             # tile selection is identity (tile_action_mask is the unit's own row), dir arbitrary.
             t_acts_all.append(action if action < k else 0)
             d_acts_all.append(0)
-            obs, _reward, done, mask = env.step(model_action_to_env(action, k))
+            obs, reward, done, mask = env.step(model_action_to_env(action, k))
+            rewards_all.append(float(reward))
+            dones_all.append(bool(done))
+            env_ids_all.append(index)
             steps += 1
-    return tokens_all, actions_all, t_acts_all, d_acts_all
+        ep_end = len(tokens_all)
+        try:
+            res = env.result()
+            s3 = 1.0 if int(res.stars) >= 3 else 0.0
+        except Exception:
+            s3 = 0.0
+        star3_all.extend([s3] * (ep_end - ep_start))
+    n = len(tokens_all)
+    if n == 0:
+        return tokens_all, actions_all, t_acts_all, d_acts_all, torch.zeros(0), torch.zeros(0)
+    rewards_t = torch.tensor(rewards_all, dtype=torch.float32)
+    dones_t = torch.tensor(dones_all, dtype=torch.float32)
+    _adv_bc, returns_bc = compute_gae_per_env(
+        rewards_t * float(cfg.reward_scale), torch.zeros_like(rewards_t), dones_t,
+        env_ids_all[:n], gamma=cfg.gamma, lam=1.0,
+    )
+    star3_t = torch.tensor(star3_all[:n], dtype=torch.float32)
+    return tokens_all, actions_all, t_acts_all, d_acts_all, returns_bc, star3_t
 
 
 def behaviour_clone(
@@ -253,8 +280,10 @@ def behaviour_clone(
     minibatch: int = 64,
     t_acts: list[int] | None = None,
     d_acts: list[int] | None = None,
+    returns: torch.Tensor | None = None,
+    star3_targets: torch.Tensor | None = None,
 ) -> float:
-    """Supervised warm-start: maximise the log-prob of the heuristic action."""
+    """Supervised warm-start: policy CE + weakly trained critic and P(3★|s) heads."""
     if not tokens:
         return float("nan")
     opt = torch.optim.Adam(model.parameters(), lr=lr, eps=1e-5)
@@ -262,15 +291,19 @@ def behaviour_clone(
                                        d_acts=list(d_acts or []), logprobs=[0.0] * len(tokens),
                                        values=[0.0] * len(tokens), rewards=[0.0] * len(tokens),
                                        dones=[False] * len(tokens), star3=[0.0] * len(tokens)))
-    target = batch["act_id"]
     n = len(tokens)
     last = float("nan")
     for _epoch in range(epochs):
         perm = torch.randperm(n)
         for start_i in range(0, n, minibatch):
             mb = perm[start_i : start_i + minibatch]
-            logprob, _entropy, _value = model.evaluate_actions({key: tensor[mb] for key, tensor in batch.items()})[:3]
+            mb_batch = {key: tensor[mb] for key, tensor in batch.items()}
+            logprob, _entropy, value, star3_logit = model.evaluate_actions(mb_batch, return_star3_logit=True)
             loss = -logprob.mean()
+            if returns is not None and returns.numel() == n:
+                loss = loss + 0.25 * F.smooth_l1_loss(value, returns[mb], beta=2.0)
+            if star3_targets is not None and star3_targets.numel() == n:
+                loss = loss + 0.25 * F.binary_cross_entropy_with_logits(star3_logit, star3_targets[mb])
             opt.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 0.5)
@@ -282,6 +315,47 @@ def behaviour_clone(
 def selection_score(star3_rate: float, clear_rate: float, mean_reward: float) -> float:
     """Lab checkpoint-selection score: 3-star first, clears second, reward as tie-break."""
     return 20.0 * star3_rate + 2.0 * clear_rate + mean_reward
+
+
+def compute_gae_per_env(
+    rewards: torch.Tensor,
+    values: torch.Tensor,
+    dones: torch.Tensor,
+    env_ids: Sequence[int],
+    *,
+    gamma: float,
+    lam: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """GAE over independent per-environment trajectories interleaved in one rollout buffer.
+
+    The previous flat implementation bootstrapped `values[t+1]` across different environments
+    at each timestep boundary, producing huge noisy returns and PPO collapse after update 1.
+    """
+    n = int(rewards.shape[0])
+    adv = torch.zeros_like(rewards)
+    if n == 0:
+        return adv, adv.clone()
+    ids = list(env_ids) if len(env_ids) == n else list(range(n))
+    by_env: dict[int, list[int]] = {}
+    for idx, eid in enumerate(ids):
+        by_env.setdefault(int(eid), []).append(idx)
+    for idxs in by_env.values():
+        running = 0.0
+        for pos in range(len(idxs) - 1, -1, -1):
+            t = idxs[pos]
+            done_t = bool(float(dones[t].item()) > 0.5)
+            if done_t:
+                next_value = 0.0
+            elif pos + 1 < len(idxs):
+                next_value = float(values[idxs[pos + 1]].item())
+            else:
+                # Truncated rollout boundary: bootstrap from zero to avoid cross-env leakage.
+                next_value = 0.0
+            delta = float(rewards[t].item()) + float(gamma) * next_value - float(values[t].item())
+            running = delta + (0.0 if done_t else float(gamma) * float(lam) * running)
+            adv[t] = running
+    returns = adv + values
+    return adv, returns
 
 
 def episode_placements(stage, loadout_engine, squad_size: int, seed: int):
@@ -438,8 +512,14 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
     bc_loss = None
     if cfg.bc_episodes > 0:
         # BC warm-start on the scripted heuristic: PPO alone spends its budget learning to deploy.
-        tokens, actions, t_acts, d_acts = collect_heuristic(stages, loadout_engine, episodes=cfg.bc_episodes, cfg=cfg)
-        bc_loss = behaviour_clone(model, tokens, actions, epochs=cfg.bc_epochs, lr=3e-3, t_acts=t_acts, d_acts=d_acts)
+        tokens, actions, t_acts, d_acts, bc_returns, bc_star3 = collect_heuristic(
+            stages, loadout_engine, episodes=cfg.bc_episodes, cfg=cfg
+        )
+        bc_loss = behaviour_clone(
+            model, tokens, actions, epochs=cfg.bc_epochs, lr=3e-3,
+            t_acts=t_acts, d_acts=d_acts,
+            returns=bc_returns, star3_targets=bc_star3,
+        )
         print(json.dumps({"bc_samples": len(tokens), "bc_loss": bc_loss}), flush=True)
     best = -1e9
     if bc_loss is not None:
@@ -502,6 +582,7 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                 rollout.rewards.append(float(reward))
                 rollout.dones.append(bool(done))
                 rollout.star3.append(1.0 if (done and env.result().stars >= 3) else 0.0)
+                rollout.env_ids.append(int(li))
                 trajectories.setdefault(li, []).append(trail_index)
                 if done:
                     if int(env.result().stars) >= 3:
@@ -518,22 +599,20 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
         n = len(rollout.rewards)
         if n == 0:
             raise RuntimeError("no transitions collected; check stage squad size")
-        rewards = torch.tensor(rollout.rewards)
+        rewards = torch.tensor(rollout.rewards) * float(cfg.reward_scale)
         values = torch.tensor(rollout.values)
         dones = torch.tensor(rollout.dones, dtype=torch.float32)
 
-        adv = torch.zeros_like(rewards)
-        running = 0.0
-        for t in reversed(range(n)):
-            next_value = 0.0 if (dones[t] > 0.5 or t == n - 1) else values[t + 1]
-            delta = rewards[t] + cfg.gamma * next_value - values[t]
-            running = delta + cfg.gamma * cfg.lam * (0.0 if dones[t] > 0.5 else running)
-            adv[t] = running
-        returns = adv + values
+        adv, returns = compute_gae_per_env(
+            rewards, values, dones, rollout.env_ids, gamma=cfg.gamma, lam=cfg.lam
+        )
+        if n > 1:
+            adv = (adv - adv.mean()) / (adv.std() + 1e-6)
 
         batch = _batch_from_rollout(rollout)
         star3_target = torch.tensor(rollout.star3)
         old_logprobs = torch.tensor(rollout.logprobs)
+        old_values = values
         ref_logprobs = None
         if ref_model is not None:
             with torch.no_grad():
@@ -548,16 +627,17 @@ def train(stages_query: list[str], out_path: Path, cfg: PpoConfig, *, eval_stage
                     {key: tensor[mb] for key, tensor in batch.items()}, return_star3_logit=True
                 )
                 mb_adv = adv[mb]
-                mb_adv = (mb_adv - mb_adv.mean()) / (mb_adv.std() + 1e-6)
                 ratio = torch.exp(torch.clamp(logprob - old_logprobs[mb], -20.0, 20.0))
                 pg = -torch.min(ratio * mb_adv, torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * mb_adv).mean()
-                v_loss = F.smooth_l1_loss(value, returns[mb], beta=1.0)
+                old_v = old_values[mb]
+                v_clipped = old_v + (value - old_v).clamp(-cfg.clip, cfg.clip)
+                v_loss = 0.5 * torch.max((value - returns[mb]).pow(2), (v_clipped - returns[mb]).pow(2)).mean()
                 aux = F.binary_cross_entropy_with_logits(star3_logit, star3_target[mb])
                 loss = pg + cfg.value_coef * v_loss - cfg.entropy_coef * entropy.mean() + cfg.aux_s3_coef * aux
                 kl = torch.zeros(())
                 if ref_logprobs is not None:
-                    # KL anchor to the BC policy: PPO alone drifts off the warm start within a few updates.
-                    kl = (logprob - ref_logprobs[mb]).mean()
+                    # Truncated reverse-KL-style log-prob anchor to the frozen BC checkpoint.
+                    kl = 0.5 * (logprob - ref_logprobs[mb]).pow(2).mean()
                     loss = loss + cfg.kl_coef * kl
                 sil_loss = torch.zeros(())
                 if cfg.sil_coef > 0.0 and len(elite_transitions) >= cfg.sil_batch:
