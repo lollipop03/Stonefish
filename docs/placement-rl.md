@@ -94,6 +94,27 @@ not replace the placement transformer's I/O contract.
 5. **Scale / tactical phase**: only after placement RL passes holdout gates, consider the
    existing `NativeVecEnv` for tactical timing RL or a joint placement+timing proposal.
 
+## 3.1 Implemented prototype (map-expansion branch)
+
+The first RL primitives are now implemented and tested:
+
+- `PlacementModelManager.sample_operator_placements_with_logprobs(...)` samples from
+  `softmax(score_step_candidates logits / temperature)` and stores per-step log-probs.
+- `PlacementModelManager.policy_logprobs_for_layout(...)` recomputes differentiable
+  `sum_t log pi(a_t|s_t)` with autograd through hidden adapters only.
+- `tools/rl_finetune_placement.py` runs group-relative REINFORCE/GRPO-style updates with
+  `simulate_batch_native` reward, legality/duplicate/no-fallback validation, AdamW and an L2
+  anchor to the BC checkpoint; legacy 92 keys and I/O modules are frozen.
+- `tests/test_placement_rl.py` covers deterministic sampling/logprob consistency, gradient
+  flow into hidden adapters, and native batch reward evaluation.
+
+Small pilots on map-expanded groups (8–12 groups, 6–8 rollouts/group, 2–3 epochs): reward
+variance appears on harder maps (group means from ~-0.8 to ~14.5), but conservative
+hidden-only updates moved real TEST30 metrics by <0.001 and kept beam-4 at 43/26/28.31.
+No RL checkpoint is shipped. The pilot data are in `artifacts/placement_rl_pilot.json`.
+Next steps: add value-head baseline + step entropy/KL monitoring, larger rollout budget or
+harder curriculum, dt audit of reward, and only then consider promoting an RL checkpoint.
+
 ## 4. Risks and guards
 
 - **Simulator mismatch / dt sensitivity**: upstream #13 remains; audit reward and labels at

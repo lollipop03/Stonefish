@@ -2025,6 +2025,8 @@
   },
   "rl_roadmap": {
     "doc": "docs/placement-rl.md",
-    "summary": "Existing Rust NativeVecEnv is in-battle deploy/skill/retreat control (1+3K actions at 30Hz), not placement. Proposed placement RL: variable legal (tile,dir) candidate MDP with softmax over score_step_candidates logits, native Rust batch reward (simulate_batch_native), group-relative advantages + KL anchor to BC, hidden-adapter-only updates; phase 2 tactical RL via NativeVecEnv. No placement RL training run yet."
+    "artifact": "artifacts/placement_rl_pilot.json",
+    "status": "prototype implemented (logprob sampler, differentiable logprobs, GRPO/REINFORCE hidden-adapter trainer, native Rust batch reward); small pilots beam-4 parity 43/26/28.31; no RL checkpoint shipped",
+    "summary": "Existing Rust NativeVecEnv is in-battle control (1+3K actions at 30Hz), not placement. Placement RL MDP uses legal (tile,dir) candidates, softmax over score_step_candidates logits, native simulate_batch_native rewards, group-relative advantages + L2 BC anchor; updates only v2.5 hidden adapters."
   }
 }

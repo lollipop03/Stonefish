@@ -235,6 +235,17 @@ class PlacementTrainingSummary:
 
 
 @dataclass(frozen=True)
+class PlacementRollout:
+    """One stochastic sequential placement rollout with policy log-probabilities (for RL)."""
+
+    hints: list[Any]
+    logprob_sum: float
+    step_logprobs: tuple[float, ...]
+    fallback_steps: int = 0
+    temperature: float = 1.0
+
+
+@dataclass(frozen=True)
 class ScoredPlacementBeam:
     """One complete beam-search candidate placement with policy log-prob and surrogate value."""
 
@@ -2565,6 +2576,283 @@ class PlacementModelManager:
                 samples_out.append(hints)
 
         return samples_out
+
+    @torch.no_grad()
+    def sample_operator_placements_with_logprobs(
+        self,
+        stage: StageProfile,
+        members: Sequence[RecommendedSquadMember],
+        *,
+        danger_map: StageDangerMap | None = None,
+        n_samples: int = 8,
+        temperature: float = 1.0,
+        pre_placed_hints: Sequence[TilePlacementHint] | None = None,
+        seed: int = 42,
+    ) -> list[PlacementRollout]:
+        """Sample sequential placements from the transformer softmax policy and keep step log-probs.
+
+        This is the policy-gradient rollout counterpart to `sample_operator_placements`:
+        actions are sampled from `softmax(score_step_candidates logits / temperature)` over all
+        legal candidates, and the log-probability of every chosen action is recorded for
+        REINFORCE / group-relative policy updates.
+        """
+        from src.ml.active_learner import TilePlacementHint
+
+        if not members or not stage.tile_grid or not stage.tile_grid[0] or n_samples <= 0:
+            return []
+
+        map_ctx = extract_stage_map_context(stage, danger_map=danger_map)
+        ordered = sorted(members, key=lambda m: placement_member_priority(m.role_tag))
+        model = self._select_model_for_squad_size(len(ordered))
+        model.eval()
+        h_tile, h_squad, map_aux, tile_coords_t = self._encode_stage_and_squad(map_ctx, ordered)
+        n_tiles = len(map_ctx.tactical_tiles)
+        rng = np.random.default_rng(seed)
+        temp = max(0.05, float(temperature))
+
+        base_used: set[tuple[int, int]] = set()
+        base_melee: set[tuple[int, int]] = set()
+        base_ranged: set[tuple[int, int]] = set()
+        base_engage: set[tuple[int, int]] = set()
+        base_all: set[tuple[int, int]] = set()
+        base_bs = np.zeros((n_tiles, BOARD_STATE_DIM), dtype=np.float32)
+        for ph in (pre_placed_hints or ()):
+            if ph.is_token:
+                continue
+            rc_p = (ph.row, ph.col)
+            base_used.add(rc_p)
+            base_all.add(rc_p)
+            is_rng_p = ph.loadout.features.get("is_ranged", 0.0) >= 0.5
+            is_hl_p = (ph.role_tag == "힐러") or (ph.loadout.features.get("active_is_heal", 0.0) >= 0.5)
+            if not is_rng_p:
+                base_melee.add(rc_p)
+                up_p = map_ctx.upstream_of_tile.get(rc_p)
+                if up_p:
+                    base_engage.update(up_p)
+                else:
+                    base_engage.add(rc_p)
+            else:
+                base_ranged.add(rc_p)
+            t_idx_p = map_ctx.tile_to_idx.get(rc_p)
+            if t_idx_p is not None:
+                update_board_state_inplace(
+                    base_bs, map_ctx, tile_idx=t_idx_p, row=ph.row, col=ph.col,
+                    is_ranged=is_rng_p, is_heal=is_hl_p, base_cells=ph.base_range_cells,
+                )
+
+        rollouts: list[PlacementRollout] = []
+        for _s_idx in range(int(n_samples)):
+            used_tiles = set(base_used)
+            melee_placed = set(base_melee)
+            ranged_placed = set(base_ranged)
+            melee_engage = set(base_engage)
+            all_placed = set(base_all)
+            bs = base_bs.copy()
+            hints: list[TilePlacementHint] = []
+            step_logprobs: list[float] = []
+            fallback_steps = 0
+
+            for k_idx, mem in enumerate(ordered):
+                lo = mem.loadout
+                is_ranged = lo.features["is_ranged"] >= 0.5
+                is_heal = mem.role_tag == "힐러"
+                cands, base_rid, skill_lbl = enumerate_operator_candidates(
+                    map_ctx, lo, mem.role_tag, mem.phase,
+                    used_tiles=used_tiles, melee_placed=melee_placed,
+                    ranged_placed=ranged_placed, melee_engage_tiles=melee_engage,
+                    all_placed=all_placed,
+                )
+                if not cands:
+                    fb_hint = self._fallback_bench_hint(map_ctx, mem)
+                    if fb_hint is not None:
+                        hints.append(fb_hint)
+                    step_logprobs.append(0.0)
+                    fallback_steps += 1
+                    continue
+
+                t_idx_t = torch.tensor([c.tile_idx for c in cands], dtype=torch.long, device=self.device)
+                dir_t = torch.tensor([c.direction for c in cands], dtype=torch.long, device=self.device)
+                af_t = torch.from_numpy(np.stack([c.action_feats for c in cands], axis=0)).to(self.device)
+                pr_t = torch.tensor([c.physics_score for c in cands], dtype=torch.float32, device=self.device)
+                bs_t = torch.from_numpy(bs).to(self.device)
+                logits, _delta = model.score_step_candidates(
+                    h_tile, h_squad[k_idx], bs_t, t_idx_t, dir_t, af_t, pr_t,
+                    tile_coords=tile_coords_t, h_squad_all=h_squad, op_idx=k_idx,
+                    grid_global=map_aux.get("grid_global"),
+                )
+                log_probs = F.log_softmax(logits / temp, dim=-1)
+                probs = log_probs.exp().double().cpu().numpy()
+                p_sum = float(probs.sum())
+                if not np.isfinite(p_sum) or p_sum <= 0.0:
+                    probs = np.ones(len(cands), dtype=np.float64) / float(len(cands))
+                else:
+                    probs = probs / p_sum
+                chosen_i = int(rng.choice(len(cands), p=probs))
+                step_logprobs.append(float(log_probs[chosen_i].item()))
+                cand = cands[chosen_i]
+
+                used_tiles.add((cand.row, cand.col))
+                all_placed.add((cand.row, cand.col))
+                if not is_ranged:
+                    melee_placed.add((cand.row, cand.col))
+                    up_set = map_ctx.upstream_of_tile.get((cand.row, cand.col))
+                    if up_set:
+                        melee_engage.update(up_set)
+                    else:
+                        melee_engage.add((cand.row, cand.col))
+                else:
+                    ranged_placed.add((cand.row, cand.col))
+                update_board_state_inplace(
+                    bs, map_ctx, tile_idx=cand.tile_idx, row=cand.row, col=cand.col,
+                    is_ranged=is_ranged, is_heal=is_heal, base_cells=cand.base_cells,
+                )
+                hints.append(
+                    TilePlacementHint(
+                        row=cand.row, col=cand.col, direction=cand.direction,
+                        loadout=lo, role_tag=mem.role_tag, reason=cand.reason,
+                        base_range_cells=cand.base_cells, skill_range_cells=cand.skill_cells,
+                        base_range_id=base_rid, skill_range_label=skill_lbl,
+                        is_token=False, uses_deploy_limit=True,
+                    )
+                )
+
+            rollouts.append(
+                PlacementRollout(
+                    hints=hints,
+                    logprob_sum=float(sum(step_logprobs)),
+                    step_logprobs=tuple(step_logprobs),
+                    fallback_steps=fallback_steps,
+                    temperature=temp,
+                )
+            )
+        return rollouts
+
+    def policy_logprobs_for_layout(
+        self,
+        stage: StageProfile,
+        members: Sequence[RecommendedSquadMember],
+        hints: Sequence[TilePlacementHint],
+        *,
+        temperature: float = 1.0,
+        pre_placed_hints: Sequence[TilePlacementHint] | None = None,
+        model: PlacementPolicyValueTransformer | None = None,
+    ) -> torch.Tensor:
+        """Recompute differentiable `sum_t log pi_theta(a_t | s_t)` for one fixed layout.
+
+        Used by the RL fine-tuner: gradients flow through the transformer hidden adapters and
+        output projections while legacy I/O keys stay untouched. Caller manages freezing and
+        optimizer; this method intentionally does not wrap the forward pass in no_grad.
+        """
+        from src.ml.active_learner import TilePlacementHint  # noqa: F401
+
+        if not members or not stage.tile_grid or not stage.tile_grid[0]:
+            raise ValueError("policy_logprobs_for_layout requires a stage and members")
+        ordered = sorted(members, key=lambda m: placement_member_priority(m.role_tag))
+        if len(hints) != len(ordered):
+            raise ValueError(f"Expected {len(ordered)} member hints, got {len(hints)}")
+        map_ctx = extract_stage_map_context(stage)
+        lm = model if model is not None else self._select_model_for_squad_size(len(ordered))
+        lm.eval()
+        tf = torch.from_numpy(map_ctx.tile_features[None, :, :]).to(self.device)
+        tcn = torch.from_numpy(map_ctx.tile_coords_norm[None, :, :]).to(self.device)
+        tc = torch.from_numpy(map_ctx.tile_coords[None, :, :]).to(self.device)
+        h_tile_base, aux = lm.encode_map_with_aux(tf, tcn, tc)
+        h_tile_base = h_tile_base.squeeze(0)
+        op_mat = np.stack(
+            [extract_operator_feature_vector(m.loadout, m.role_tag, phase=m.phase) for m in ordered],
+            axis=0,
+        )
+        skill_ids_t = torch.tensor(
+            [int(m.loadout.skill_slot) for m in ordered], dtype=torch.long, device=self.device
+        )
+        h_squad_base = lm.encode_squad(
+            torch.from_numpy(op_mat[None, :, :]).to(self.device), skill_ids=skill_ids_t
+        ).squeeze(0)
+        h_tile, h_squad = lm.fuse_squad_map(h_tile_base, h_squad_base)
+        tile_coords_t = torch.from_numpy(map_ctx.tile_coords).to(device=self.device, dtype=torch.long)
+
+        n_tiles = len(map_ctx.tactical_tiles)
+        used_tiles: set[tuple[int, int]] = set()
+        melee_placed: set[tuple[int, int]] = set()
+        ranged_placed: set[tuple[int, int]] = set()
+        melee_engage: set[tuple[int, int]] = set()
+        all_placed: set[tuple[int, int]] = set()
+        bs = np.zeros((n_tiles, BOARD_STATE_DIM), dtype=np.float32)
+        for ph in (pre_placed_hints or ()):
+            if ph.is_token:
+                continue
+            rc_p = (ph.row, ph.col)
+            used_tiles.add(rc_p); all_placed.add(rc_p)
+            is_rng_p = ph.loadout.features.get("is_ranged", 0.0) >= 0.5
+            is_hl_p = (ph.role_tag == "힐러") or (ph.loadout.features.get("active_is_heal", 0.0) >= 0.5)
+            if not is_rng_p:
+                melee_placed.add(rc_p)
+                up_p = map_ctx.upstream_of_tile.get(rc_p)
+                if up_p:
+                    melee_engage.update(up_p)
+                else:
+                    melee_engage.add(rc_p)
+            else:
+                ranged_placed.add(rc_p)
+            t_idx_p = map_ctx.tile_to_idx.get(rc_p)
+            if t_idx_p is not None:
+                update_board_state_inplace(
+                    bs, map_ctx, tile_idx=t_idx_p, row=ph.row, col=ph.col,
+                    is_ranged=is_rng_p, is_heal=is_hl_p, base_cells=ph.base_range_cells,
+                )
+
+        temp = max(0.05, float(temperature))
+        logprob_sum: torch.Tensor | None = None
+        for k_idx, (mem, hint) in enumerate(zip(ordered, hints)):
+            lo = mem.loadout
+            is_ranged = lo.features["is_ranged"] >= 0.5
+            is_heal = mem.role_tag == "힐러"
+            cands, _, _ = enumerate_operator_candidates(
+                map_ctx, lo, mem.role_tag, mem.phase,
+                used_tiles=used_tiles, melee_placed=melee_placed,
+                ranged_placed=ranged_placed, melee_engage_tiles=melee_engage,
+                all_placed=all_placed,
+            )
+            if not cands:
+                continue
+            target_idx = -1
+            for ci, c in enumerate(cands):
+                if c.row == int(hint.row) and c.col == int(hint.col) and c.direction == int(hint.direction) % 4:
+                    target_idx = ci
+                    break
+            if target_idx < 0:
+                raise ValueError(
+                    f"Hint {(hint.row, hint.col, hint.direction)} not in legal candidates for {mem.loadout.operator.char_id}"
+                )
+            t_idx_t = torch.tensor([c.tile_idx for c in cands], dtype=torch.long, device=self.device)
+            dir_t = torch.tensor([c.direction for c in cands], dtype=torch.long, device=self.device)
+            af_t = torch.from_numpy(np.stack([c.action_feats for c in cands], axis=0)).to(self.device)
+            pr_t = torch.tensor([c.physics_score for c in cands], dtype=torch.float32, device=self.device)
+            bs_t = torch.from_numpy(bs).to(self.device)
+            logits, _delta = lm.score_step_candidates(
+                h_tile, h_squad[k_idx], bs_t, t_idx_t, dir_t, af_t, pr_t,
+                tile_coords=tile_coords_t, h_squad_all=h_squad, op_idx=k_idx,
+            )
+            lp = F.log_softmax(logits / temp, dim=-1)[target_idx]
+            logprob_sum = lp if logprob_sum is None else logprob_sum + lp
+            cand = cands[target_idx]
+            used_tiles.add((cand.row, cand.col)); all_placed.add((cand.row, cand.col))
+            if not is_ranged:
+                melee_placed.add((cand.row, cand.col))
+                up_set = map_ctx.upstream_of_tile.get((cand.row, cand.col))
+                if up_set:
+                    melee_engage.update(up_set)
+                else:
+                    melee_engage.add((cand.row, cand.col))
+            else:
+                ranged_placed.add((cand.row, cand.col))
+            update_board_state_inplace(
+                bs, map_ctx, tile_idx=cand.tile_idx, row=cand.row, col=cand.col,
+                is_ranged=is_ranged, is_heal=is_heal, base_cells=cand.base_cells,
+            )
+        if logprob_sum is None:
+            raise ValueError("No grad-eligible placement steps in layout")
+        return logprob_sum
 
     @torch.no_grad()
     def score_existing_layout(

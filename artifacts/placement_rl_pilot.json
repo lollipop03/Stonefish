@@ -1,0 +1,149 @@
+{
+  "status": "implemented prototype + small pilots; shipped checkpoint unchanged",
+  "implementation": {
+    "sampler": "PlacementModelManager.sample_operator_placements_with_logprobs in src/ml/placement_transformer.py: samples from softmax(score_step_candidates logits / temperature), records per-step logprobs, legal candidates only, fallback steps counted.",
+    "differentiable_logprob": "PlacementModelManager.policy_logprobs_for_layout recomputes sum_t log pi(a_t|s_t) with autograd through v2.5 hidden adapters; preserves legacy 92 keys/I/O.",
+    "trainer": "tools/rl_finetune_placement.py: group-relative REINFORCE/GRPO-style advantage update, native Rust simulate_batch_native reward, validates legal/no-duplicate/no-fallback rollouts, updates only V2_HIDDEN_PARAM_PREFIXES parameters with AdamW and L2 weight anchor to BC checkpoint.",
+    "reward": "4*stars + 2*cleared + 0.5*(total_score/130) - 0.25*leaks - 0.01*ally_deaths",
+    "tests": "tests/test_placement_rl.py: sampler determinism/logprob legality, differentiable logprob gradient, native batch reward evaluator."
+  },
+  "pilots": {
+    "pilot1_easy": {
+      "setup": "8 groups, 6 rollouts, 2 epochs, lr=2e-5, anchor=1e-3, temp=1.0, seed=42, easy new-map groups (main_00-09/10/11)",
+      "elapsed_sec": 18.3,
+      "reward_summary": {
+        "epoch_1": {
+          "groups": 8,
+          "mean_group_reward": 14.2237,
+          "mean_best_reward": 14.5065
+        },
+        "epoch_2": {
+          "groups": 8,
+          "mean_group_reward": 14.3019,
+          "mean_best_reward": 14.5006
+        }
+      }
+    },
+    "pilot2_harder": {
+      "setup": "12 groups, 8 rollouts, 2 epochs, lr=2e-5, anchor=1e-3, temp=1.3, seed=43, harder maps (main_05-09, main_07-07/10/14, main_09-13, etc)",
+      "elapsed_sec": 51.3,
+      "reward_summary": {
+        "epoch_1": {
+          "groups": 12,
+          "mean_group_reward": 2.3967,
+          "mean_best_reward": 5.3449
+        },
+        "epoch_2": {
+          "groups": 12,
+          "mean_group_reward": 2.3945,
+          "mean_best_reward": 4.8354
+        }
+      }
+    },
+    "pilot3_harder_longer": {
+      "setup": "12 groups, 8 rollouts, 3 epochs, lr=3e-5, anchor=1e-4, temp=1.3, seed=44",
+      "elapsed_sec": 63.7,
+      "reward_summary": {
+        "epoch_1": {
+          "groups": 12,
+          "mean_group_reward": 2.8047,
+          "mean_best_reward": 6.1262
+        },
+        "epoch_2": {
+          "groups": 12,
+          "mean_group_reward": 2.3329,
+          "mean_best_reward": 5.1532
+        },
+        "epoch_3": {
+          "groups": 12,
+          "mean_group_reward": 1.9867,
+          "mean_best_reward": 5.7636
+        }
+      }
+    },
+    "holdout_eval": {
+      "shipped": {
+        "test": {
+          "policy_top1": 0.375,
+          "policy_ce": 4.5945,
+          "value_auc": 0.8409,
+          "value_pearson": 0.4042,
+          "value_mae": 42.7459,
+          "value_pairwise_acc": 0.7925
+        },
+        "val": {
+          "policy_top1": 0.4205,
+          "policy_ce": 2.45,
+          "value_auc": 0.7237,
+          "value_pearson": 0.3223,
+          "value_mae": 58.8906,
+          "value_pairwise_acc": 0.7307
+        },
+        "beam4": {
+          "n": 120,
+          "cleared": 43,
+          "star3": 26,
+          "leaks": 289,
+          "deaths": 925,
+          "avg_score": 28.31,
+          "avg_stars": 0.93
+        }
+      },
+      "pilot1": {
+        "test": {
+          "policy_top1": 0.375,
+          "policy_ce": 4.5948,
+          "value_auc": 0.8409,
+          "value_pearson": 0.4042,
+          "value_mae": 42.7464,
+          "value_pairwise_acc": 0.7925
+        },
+        "val": {
+          "policy_top1": 0.4205,
+          "policy_ce": 2.4501,
+          "value_auc": 0.7237,
+          "value_pearson": 0.3223,
+          "value_mae": 58.8908,
+          "value_pairwise_acc": 0.7307
+        },
+        "beam4": {
+          "n": 120,
+          "cleared": 43,
+          "star3": 26,
+          "leaks": 289,
+          "deaths": 925,
+          "avg_score": 28.31,
+          "avg_stars": 0.93
+        }
+      },
+      "pilot2": {
+        "test": {
+          "policy_top1": 0.375,
+          "policy_ce": 4.5944,
+          "value_auc": 0.8409,
+          "value_pearson": 0.4042,
+          "value_mae": 42.745,
+          "value_pairwise_acc": 0.7925
+        },
+        "val": {
+          "policy_top1": 0.4205,
+          "policy_ce": 2.4501,
+          "value_auc": 0.7237,
+          "value_pearson": 0.3224,
+          "value_mae": 58.8895,
+          "value_pairwise_acc": 0.7307
+        },
+        "beam4": {
+          "n": 120,
+          "cleared": 43,
+          "star3": 26,
+          "leaks": 289,
+          "deaths": 925,
+          "avg_score": 28.31,
+          "avg_stars": 0.93
+        }
+      }
+    }
+  },
+  "conclusion": "RL primitives work end-to-end and reward variance exists on harder maps; with conservative hidden-only updates/anchors these small pilots moved real TEST30 metrics by <0.001 and left beam-4 at 43/26/28.31. No RL checkpoint shipped. Next scale-up: more groups/rollouts/epochs, value-head baseline, dt audit and KL/entropy monitoring, and harder-map curriculum."
+}
