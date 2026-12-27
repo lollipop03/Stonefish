@@ -33,12 +33,89 @@ from src.ml.active_learner import (
     create_manual_placement_hint,
 )
 from src.ml.placement_transformer import PlacementModelManager, get_default_placement_manager
-from src.ml.rl_eval import DEFAULT_DT, DEFAULT_TICKS_PER_STEP, Rollout, aggregate, rollout_model, rollout_upstream_default_sim
+from src.ml.rl_eval import DEFAULT_DT, DEFAULT_TICKS_PER_STEP, MAX_STEPS_PER_EPISODE, Rollout, aggregate
 from src.operators.loadout import LoadoutSimilarityEngine
 from src.sim.sim_to_real_audit import _build_roster_from_squad, _resolve_loadout
 from src.sim.stage import StageRepository
 
 RECORDED = "recorded"
+
+
+def _default_sim(stage: Any, hints: Sequence[Any], *, roster: Any, challenge_mode: bool, seed: int, dt: float) -> Rollout:
+    """Upstream timing: `simulate_stage_battle` with the record's own build."""
+    from src.sim.battle_sim import simulate_stage_battle
+
+    result = simulate_stage_battle(stage, hints, roster=roster, challenge_mode=challenge_mode, dt=dt)
+    return Rollout(
+        stage_code=str(stage.code),
+        seed=seed,
+        engineered="upstream_default",
+        cleared=bool(result.cleared),
+        stars=int(result.stars),
+        enemies_killed=int(result.enemies_killed),
+        total_enemies=int(result.total_enemies),
+        leaked_count=int(result.leaked_count),
+        ally_deaths=int(result.ally_deaths),
+        duration_sec=float(getattr(result, "duration_sec", 0.0) or 0.0),
+        steps=int(getattr(result, "steps", 0) or 0),
+    )
+
+
+def _rl_sim(
+    model: Any,
+    stage: Any,
+    hints: Sequence[Any],
+    *,
+    roster: Any,
+    challenge_mode: bool,
+    seed: int,
+    dt: float,
+    ticks_per_step: int,
+) -> Rollout:
+    """RL policy timing on the native env, same build as the record."""
+    import torch
+
+    from src.ml.rl_train import flat_obs_to_tokens, infer_num_allies, model_action_to_env, tokens_to_obs_dict
+    from src.sim.native_bridge import make_native_rl_env
+
+    env = make_native_rl_env(
+        stage,
+        list(hints),
+        roster=roster,
+        challenge_mode=challenge_mode,
+        dt=dt,
+        ticks_per_step=ticks_per_step,
+    )
+    obs, mask = env.reset()
+    steps = 0
+    while not env.is_done() and steps < MAX_STEPS_PER_EPISODE:
+        k = infer_num_allies(obs)
+        tokens = flat_obs_to_tokens(obs, mask, k)
+        with torch.inference_mode():
+            action = model.act(
+                tokens_to_obs_dict(tokens),
+                lambda _u, _t=tokens: _t.pair_feats,
+                lambda _u, _c, _t=tokens: _t.dir_feats,
+                deterministic=True,
+            )[0]
+        obs, _reward, done, mask = env.step(model_action_to_env(action, k))
+        steps += 1
+        if done:
+            break
+    result = env.result()
+    return Rollout(
+        stage_code=str(stage.code),
+        seed=seed,
+        engineered="rl_policy",
+        cleared=bool(result.cleared),
+        stars=int(result.stars),
+        enemies_killed=int(result.enemies_killed),
+        total_enemies=int(result.total_enemies),
+        leaked_count=int(result.leaked_count),
+        ally_deaths=int(result.ally_deaths),
+        duration_sec=float(result.duration_sec),
+        steps=steps,
+    )
 
 
 def _load_records(
@@ -50,6 +127,8 @@ def _load_records(
     limit_records: int,
     stage_prefixes: Sequence[str] | None,
     fetch_levels: bool = True,
+    sample_seed: int | None = None,
+    scan_limit: int = 0,
 ) -> list[dict[str, Any]]:
     """Records eligible for the audit path, capped per stage like `sim_to_real_audit`."""
     grouped: dict[tuple[str, bool], int] = {}
@@ -86,8 +165,17 @@ def _load_records(
             continue
         grouped[key] = grouped.get(key, 0) + 1
         out.append(rec)
-        if limit_records and len(out) >= limit_records:
+        if scan_limit and len(out) >= scan_limit:
             break
+        if not sample_seed and limit_records and len(out) >= limit_records:
+            break
+    if sample_seed is not None and limit_records:
+        # Uniform draw over the whole eligible corpus (stratification by stage stays in the caller).
+        import random
+
+        rng = random.Random(sample_seed)
+        rng.shuffle(out)
+        out = out[:limit_records]
     return out
 
 
@@ -276,6 +364,8 @@ def run(
     skip_rl: bool = False,
     skip_models: bool = False,
     fetch_levels: bool = True,
+    sample_seed: int | None = None,
+    scan_limit: int = 0,
     seed: int = 0,
 ) -> dict[str, Any]:
     repo = StageRepository()
@@ -290,6 +380,8 @@ def run(
         limit_records=limit_records,
         stage_prefixes=stage_prefixes,
         fetch_levels=fetch_levels,
+        sample_seed=sample_seed,
+        scan_limit=scan_limit,
     )
     print(f"records: {len(records)}", flush=True)
 
@@ -318,6 +410,8 @@ def run(
         members, missing = _members(eng, rec.get("squad") or [])
         if missing or not members:
             continue
+        roster = _build_roster_from_squad(rec.get("squad") or [], eng=eng)
+        cm = bool(rec.get("challenge_mode", False))
         recorded = _recorded_hints(stage, rec, eng)
 
         # arm -> list of candidate hint-sets (one per beam index)
@@ -338,9 +432,20 @@ def run(
                     cell = f"{beam_arm} x {timing}"
                     try:
                         if timing == "upstream_default":
-                            r = rollout_upstream_default_sim(stage, hs, seed=seed, dt=dt)
+                            r = _default_sim(
+                                stage, hs, roster=roster, challenge_mode=cm, seed=seed, dt=dt
+                            )
                         else:
-                            r = rollout_model(rl_model, stage, hs, seed=seed, dt=dt, ticks_per_step=ticks_per_step)
+                            r = _rl_sim(
+                                rl_model,
+                                stage,
+                                hs,
+                                roster=roster,
+                                challenge_mode=cm,
+                                seed=seed,
+                                dt=dt,
+                                ticks_per_step=ticks_per_step,
+                            )
                     except Exception as exc:
                         print(f"  ! {cell} {sid}: {type(exc).__name__}: {exc}", flush=True)
                         continue
@@ -413,6 +518,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--skip-rl", action="store_true")
     parser.add_argument("--skip-models", action="store_true")
     parser.add_argument("--no-fetch-levels", action="store_true")
+    parser.add_argument("--sample-seed", type=int, default=None, help="draw the record subset at random instead of file order")
+    parser.add_argument("--scan-limit", type=int, default=0, help="eligible records to scan before sampling (0 = limit-records)")
     args = parser.parse_args(argv)
 
     report = run(
@@ -429,6 +536,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         skip_rl=args.skip_rl,
         skip_models=args.skip_models,
         fetch_levels=not args.no_fetch_levels,
+        sample_seed=args.sample_seed,
+        scan_limit=args.scan_limit,
         seed=args.seed,
     )
     print(json.dumps({"cells": report["cells"], "best_of_beam": report["best_of_beam"]}, indent=2))
