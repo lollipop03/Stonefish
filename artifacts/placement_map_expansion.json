@@ -435,5 +435,105 @@
       "avg_stars": 0.83
     },
     "cli": "tools/train_placement_v2.py --init-checkpoint <prior_large> --output <new_large> --freeze-v1-backbone --min-train-units 10 --epochs 1 --lr 5e-5 --adapter-lr-multiplier 4.0 --batch-size 32 --seed 44 --objective sim_grounded --motif-weight 0.0 --unlikelihood-weight 0.12 --rank-weight 0.20 --score-diff-weight 0.80"
+  },
+  "extended_training": {
+    "purpose": "train more epochs on the map-expanded large-squad real training set (721 rows / 80 stages) from the shipped 1-epoch checkpoint, freeze_v1_backbone, monitoring real VAL73 and selecting best epoch by VAL composite; shipped checkpoint kept only if beam/metrics do not regress.",
+    "plain_3_epochs": {
+      "setup": "3 epochs, lr=5e-5*0.85^(ep-1), adapter_mult=4.0, batch=32, seed=44+ep, freeze_v1_backbone=True, no label smoothing/EMA; best VAL epoch=2",
+      "test": {
+        "policy_top1": 0.375,
+        "policy_ce": 4.5853,
+        "value_auc": 0.8295,
+        "value_pearson": 0.4116,
+        "value_mae": 41.3442,
+        "value_pairwise_acc": 0.7547
+      },
+      "val": {
+        "policy_top1": 0.4242,
+        "policy_ce": 2.458,
+        "value_auc": 0.7299,
+        "value_pearson": 0.3315,
+        "value_mae": 57.776,
+        "value_pairwise_acc": 0.7307
+      },
+      "beam4": {
+        "n": 120,
+        "cleared": 41,
+        "star3": 25,
+        "leaks": 293,
+        "deaths": 918,
+        "avg_score": 27.24,
+        "avg_stars": 0.89
+      },
+      "beam1": {
+        "n": 30,
+        "cleared": 8,
+        "star3": 5,
+        "leaks": 76,
+        "deaths": 273,
+        "avg_score": 22.26,
+        "avg_stars": 0.7
+      },
+      "verdict": "further improves value calibration (MAE/Pearson/CE) but degrades AUC/pairwise and real beam-4; not shipped."
+    },
+    "regularized_2_epochs": {
+      "setup": "2 epochs, lr=3e-5*0.85^(ep-1), adapter_mult=4.0, freeze_v1_backbone=True, label_smoothing=0.05, ema_decay=0.995; best VAL epoch=1",
+      "test": {
+        "policy_top1": 0.375,
+        "policy_ce": 4.5943,
+        "value_auc": 0.8409,
+        "value_pearson": 0.4043,
+        "value_mae": 42.7305,
+        "value_pairwise_acc": 0.7925
+      },
+      "val": {
+        "policy_top1": 0.4205,
+        "policy_ce": 2.4501,
+        "value_auc": 0.7237,
+        "value_pearson": 0.3224,
+        "value_mae": 58.8768,
+        "value_pairwise_acc": 0.7307
+      },
+      "beam4": {
+        "n": 120,
+        "cleared": 43,
+        "star3": 26,
+        "leaks": 289,
+        "deaths": 925,
+        "avg_score": 28.31,
+        "avg_stars": 0.93
+      },
+      "verdict": "near-identical to shipped checkpoint; no meaningful gain."
+    },
+    "weight_soup_current_plus_plain_epoch2": {
+      "setup": "0.7 * shipped_large + 0.3 * plain_3_epochs_best",
+      "test": {
+        "policy_top1": 0.375,
+        "policy_ce": 4.5919,
+        "value_auc": 0.8409,
+        "value_pearson": 0.4062,
+        "value_mae": 42.3797,
+        "value_pairwise_acc": 0.7925
+      },
+      "val": {
+        "policy_top1": 0.4205,
+        "policy_ce": 2.452,
+        "value_auc": 0.7255,
+        "value_pearson": 0.325,
+        "value_mae": 58.5616,
+        "value_pairwise_acc": 0.7291
+      },
+      "beam4": {
+        "n": 120,
+        "cleared": 43,
+        "star3": 26,
+        "leaks": 290,
+        "deaths": 923,
+        "avg_score": 28.31,
+        "avg_stars": 0.93
+      },
+      "verdict": "beam parity but harder-to-justify gain within noise; not shipped."
+    },
+    "shipped_decision": "kept the map-expansion 1-epoch checkpoint; no extended-training candidate improved beam while strictly dominating calibration, and all holdout deltas are tiny/not significance-tested."
   }
 }

@@ -263,6 +263,8 @@ python tools/expand_placement_maps.py generate --selection /tmp/stonefish_map_ex
 python tools/expand_placement_maps.py audit --dataset records/placement_dataset.jsonl --dt-sample 24
 ```
 
+**Extended training check:** continuing the shipped large specialist for 3 more epochs on the 721-row expanded train set (freeze_v1_backbone, val-selected epoch 2) improved value calibration (TEST CE 4.5945→4.5853, MAE 42.75→41.34, Pearson 0.404→0.412) but reduced AUC 0.8409→0.8295, pairwise 0.7925→0.7547, and beam-4 43/26/28.31 → 41/25/27.24, so it was not shipped. A 2-epoch regularized continuation (`label_smoothing=0.05`, `ema_decay=0.995`, lr 3e-5) was near-identical and kept beam parity; a 0.7/0.3 soup with the plain-epoch2 checkpoint kept beam parity with tiny calibration gain, also not shipped. Details are in `artifacts/placement_map_expansion.json`.
+
 Tests: `tests/test_placement_transformer_v2.py` covers I/O shapes, legacy 92-key equivalence,
 step-1 gate gradients, freeze modes, legacy checkpoint loading, active shipped weights, and
 portfolio legality; `tests/test_map_expansion.py` checks dataset/artifact consistency, added-row
