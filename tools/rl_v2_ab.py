@@ -183,7 +183,7 @@ def run(
     ):
         flat_v1 = {f"s{i}:{k}": v for i, d in enumerate(v1[key]) for k, v in d.items()}
         flat_v2 = {f"s{i}:{k}": v for i, d in enumerate(v2[key]) for k, v in d.items()}
-        result = paired_binary(flat_v1, flat_v2, label_a="v2", label_b="v1", metric=metric)
+        result = paired_binary(flat_v2, flat_v1, label_a="v2", label_b="v1", metric=metric)
         report["paired"][label] = {**result.__dict__, "text": format_paired(result)}
         print(f"paired {label}: {format_paired(result)}", flush=True)
 
