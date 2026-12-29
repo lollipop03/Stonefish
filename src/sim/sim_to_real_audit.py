@@ -467,6 +467,9 @@ def run_sim_to_real_audit(
                 continue
             pls_sorted = sorted(rec.get("placements") or [], key=lambda x: int(x.get("order", 0)))
             seen_cids: set[str] = set()
+            first_rc_by_cid: dict[str, tuple[int, int]] = {}
+            redeploy_specs: dict[tuple[int, int], dict[str, Any]] = {}
+            redeploy_targets: dict[tuple[int, int], Any] = {}
             has_dup = False
             has_invalid_tile = False
             hints = []
@@ -475,12 +478,31 @@ def run_sim_to_real_audit(
 
             for pl in pls_sorted:
                 cid = str(pl.get("char_id") or "")
-                if cid in seen_cids:
-                    has_dup = True
-                    continue
                 r = int(pl.get("row", -1))
                 c = int(pl.get("col", -1))
                 direction = int(pl.get("direction", 0)) % 4
+                if cid in seen_cids:
+                    has_dup = True
+                    first_rc = first_rc_by_cid.get(cid)
+                    if (
+                        first_rc is not None
+                        and first_rc not in redeploy_specs
+                        and (r, c) != first_rc
+                        and 0 <= r < rows
+                        and 0 <= c < cols
+                    ):
+                        lo_rd = _resolve_loadout(eng, cid, slot_by_cid.get(cid, 1))
+                        if lo_rd is not None and can_place_loadout_on_cell(lo_rd, stage.tile_grid[r][c])[0]:
+                            rd_hint = create_manual_placement_hint(stage, lo_rd, r, c, direction)
+                            redeploy_targets[first_rc] = rd_hint
+                            redeploy_specs[first_rc] = {
+                                "new_row": r,
+                                "new_col": c,
+                                "new_direction": direction,
+                                "new_base_cells": [[int(rr_x), int(cc_x)] for (rr_x, cc_x) in rd_hint.base_range_cells],
+                                "new_skill_cells": [[int(rr_x), int(cc_x)] for (rr_x, cc_x) in rd_hint.skill_range_cells],
+                            }
+                    continue
                 if not (0 <= r < rows and 0 <= c < cols):
                     has_invalid_tile = True
                     continue
@@ -491,6 +513,7 @@ def run_sim_to_real_audit(
                 if not ok_tile:
                     has_invalid_tile = True
                 seen_cids.add(cid)
+                first_rc_by_cid[cid] = (r, c)
                 hints.append(create_manual_placement_hint(stage, lo, r, c, direction))
                 placed_cids.append(cid)
                 placed_lkeys.append(f"{cid}#S{lo.skill_slot}({lo.operator.name})")
@@ -499,12 +522,40 @@ def run_sim_to_real_audit(
                 _skip(rec, "invalid_input", "no placement resolves to a known loadout on the map")
                 continue
 
+            # Preserve undeployed squad-passive bearers (e.g. Texas +2 init DP, Bagpipe +VG SP, Zima -VG cost, Nian +DEF HP, SilverAsh -respawn)
+            from src.ml.active_learner import TilePlacementHint as _TPH
+
+            for m_sq in squad:
+                cid_sq = str(m_sq.get("char_id") or "")
+                if not cid_sq or cid_sq in seen_cids:
+                    continue
+                lo_sq = _resolve_loadout(eng, cid_sq, slot_by_cid.get(cid_sq, 1))
+                if lo_sq is None:
+                    continue
+                if any(
+                    ("편성 시" in (t.description or "") or "모든 아군" in (t.description or ""))
+                    for t in lo_sq.operator.talents
+                ):
+                    hints.append(
+                        _TPH(
+                            row=0,
+                            col=0,
+                            direction=0,
+                            loadout=lo_sq,
+                            role_tag="편성패시브",
+                            reason="",
+                            base_range_cells=((0, 0),),
+                            skill_range_cells=((0, 0),),
+                            bench_only=True,
+                        )
+                    )
+
             meta = {
                 "record_id": str(rec.get("record_id") or ""),
                 "has_dup": has_dup,
                 "has_invalid_tile": has_invalid_tile,
                 "squad_size": len(squad),
-                "placed_count": len(hints),
+                "placed_count": len(placed_cids),
                 "placed_cids": placed_cids,
                 "placed_lkeys": placed_lkeys,
             }
@@ -515,12 +566,13 @@ def run_sim_to_real_audit(
                     schedule=sched,
                     runes=runes,
                     roster=roster,
+                    redeploy_specs=redeploy_specs or None,
                     respect_input_order=True,
                     dt=dt,
                 )
                 batch_ep_jsons.append(ep_json)
             else:
-                batch_py_inputs.append((hints, roster))
+                batch_py_inputs.append((hints, roster, redeploy_targets))
             batch_meta.append(meta)
 
         if not batch_meta:
@@ -551,12 +603,13 @@ def run_sim_to_real_audit(
                     hints,
                     level_json=lvl,
                     roster=roster,
+                    redeploy_targets=r_tgts or None,
                     challenge_mode=cm,
                     respect_input_order=True,
                     dt=dt,
                     snapshot_interval=9999.0,
                 )
-                for hints, roster in batch_py_inputs
+                for hints, roster, r_tgts in batch_py_inputs
             ]
         sim_wall_sec += time.perf_counter() - t_sim0
 

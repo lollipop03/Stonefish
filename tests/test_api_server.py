@@ -12,13 +12,16 @@ from src.ml.clear_records import ClearRecordStore
 from src.core.roster import UserRosterStore
 
 
-def _get_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=20) as resp:
+_HEAVY_REQUEST_TIMEOUT = 90.0
+
+
+def _get_json(url: str, *, timeout: float = 20.0) -> dict:
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
         assert resp.status == 200
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _post_json(url: str, payload: dict) -> dict:
+def _post_json(url: str, payload: dict, *, timeout: float = 30.0) -> dict:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -26,14 +29,14 @@ def _post_json(url: str, payload: dict) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         assert resp.status == 200
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _delete_json(url: str) -> dict:
+def _delete_json(url: str, *, timeout: float = 15.0) -> dict:
     req = urllib.request.Request(url, method="DELETE")
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         assert resp.status == 200
         return json.loads(resp.read().decode("utf-8"))
 
@@ -158,6 +161,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
         ms = _post_json(
             f"{base}/api/recommend/min-spec",
             {"stage_id": "1-7", "target_prob": 0.65, "verify_with_sim": False},
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert ms["stage_code"] == "1-7"
         assert len(ms["members"]) >= 1
@@ -167,6 +171,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
         ev_sq = _post_json(
             f"{base}/api/recommend/evaluate",
             {"stage_id": "1-7", "squad": ["실버애쉬#S3", "사리아#S1"]},
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert 0.0 <= ev_sq["clear_prob"] <= 1.0
         assert len(ev_sq["gates"]) >= 1
@@ -187,6 +192,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
         pat = _post_json(
             f"{base}/api/recommend/pattern-only",
             {"stage_id": "1-7", "squad_size": 4},
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert pat["stage_code"] == "1-7"
         assert len(pat["members"]) >= 1
@@ -194,6 +200,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
         custom_pl = _post_json(
             f"{base}/api/placements/recommend",
             {"stage_id": "1-7", "squad": ["실버애쉬#S3", "사리아#S1"]},
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert len(custom_pl["placements"]) >= 2
 
@@ -213,6 +220,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
                     if not p["is_token"]
                 ],
             },
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert sim_run["stage_code"] == "1-7"
         assert len(sim_run["frames"]) >= 1
@@ -234,16 +242,21 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
                     if not p["is_token"]
                 ],
             },
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert "summary_kr" in sim_opt and len(sim_opt["placements"]) >= 1
 
         # 7. Active learning queries & Next-op synergy
-        al = _get_json(f"{base}/api/active-learning/queries?stage_id=1-7&top_k=2")
+        al = _get_json(
+            f"{base}/api/active-learning/queries?stage_id=1-7&top_k=2",
+            timeout=_HEAVY_REQUEST_TIMEOUT,
+        )
         assert "items" in al
 
         next_op = _post_json(
             f"{base}/api/synergy/next-op",
             {"stage_id": "7-18", "seeds": ["글래디아#S1"], "top_k": 5},
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert next_op["stage_code"] == "7-18"
         assert len(next_op["suggestions"]) == 5
@@ -362,6 +375,7 @@ def test_api_server_full_gui_parity_end_to_end(tmp_path: Path):
                     "ingots": 0,
                     "top_k": 5,
                 },
+                timeout=_HEAVY_REQUEST_TIMEOUT,
             )
             assert "picks" in draft and len(draft["picks"]) >= 1
 
@@ -460,6 +474,7 @@ def test_api_recommend_required_operators_and_max_squad_size(tmp_path: Path):
                 ],
                 "verify_with_sim": False,
             },
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert res["max_squad_size"] == 4
         assert len(res["members"]) == 4
@@ -478,6 +493,7 @@ def test_api_recommend_required_operators_and_max_squad_size(tmp_path: Path):
                 "squad_size": 4,
                 "required_operators": ["char_172_svrash#S3"],
             },
+            timeout=_HEAVY_REQUEST_TIMEOUT,
         )
         assert pat["max_squad_size"] == 4
         assert len(pat["members"]) == 4

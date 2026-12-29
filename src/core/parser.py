@@ -588,9 +588,15 @@ def parse_skill_modifiers(
             pos = clean_desc.find(phrase)
             if pos >= 0:
                 prefix = clean_desc[max(0, pos - 28) : pos]
+                suffix = clean_desc[pos : min(len(clean_desc), pos + len(phrase) + 18)]
                 if dtype in ("TRUE", "ELEMENTAL") and any(
                     r in prefix
                     for r in ("추가로", "초당", "이동 거리에 비례", "이동한 거리에 비례", "额外", "每秒", "additional")
+                ):
+                    continue
+                if dtype == "ARTS" and (
+                    any(r in prefix for r in ("받는 ", "피격", "초당", "물리 및 ", "물리 또는 "))
+                    or any(s in suffix for s in ("회피", "감소", "상쇄", "무효화", "차단", "보호막", "흡수"))
                 ):
                     continue
                 candidates.append((pos, dtype))

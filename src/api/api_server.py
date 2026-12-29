@@ -2175,6 +2175,17 @@ class StonefishApiService:
                     break
             cand_loadouts = picked
 
+        raw_robust_dts = payload.get("robust_dts")
+        robust_dts_opt: tuple[float, ...] | None = None
+        if isinstance(raw_robust_dts, list) and raw_robust_dts:
+            parsed_dts = [
+                max(1.0 / 60.0, min(0.50, float(x)))
+                for x in raw_robust_dts[:4]
+                if isinstance(x, (int, float)) and float(x) > 0.0
+            ]
+            if parsed_dts:
+                robust_dts_opt = tuple(parsed_dts)
+
         evo = evolve_placements_with_simulator(
             stage,
             loadouts,
@@ -2194,6 +2205,7 @@ class StonefishApiService:
             seed_placements=seed_hints,
             locked_rcs=locked_rcs or None,
             eval_dt=eval_dt,
+            robust_dts=robust_dts_opt,
             use_native=use_native,
             evolution_mode=evo_mode,
             candidate_loadouts=cand_loadouts,
@@ -2203,6 +2215,7 @@ class StonefishApiService:
         diff = evo.difficulty
         return {
             "evolution_mode": evo.evolution_mode,
+            "robust_dts": [round(float(d), 4) for d in evo.robust_dts],
             "generations_run": evo.generations_run,
             "total_evals": evo.total_evals,
             "cache_hits": evo.cache_hits,

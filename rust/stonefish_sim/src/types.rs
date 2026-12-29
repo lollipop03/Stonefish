@@ -270,6 +270,17 @@ pub enum DeviceKind {
     Crate,
     Pillar,
     Supply,
+    GravityCtrl,
+    Shelter,
+    Camera,
+    NpcTurret,
+    Fireworks,
+    SaintsHand,
+    Garage,
+    Turngear,
+    BridgeRepair,
+    Waterproof,
+    AvalancheTrig,
 }
 
 #[inline]
@@ -298,6 +309,11 @@ fn default_one_f64() -> f64 {
     1.0
 }
 
+#[inline]
+fn default_neg_one_i32() -> i32 {
+    -1
+}
+
 fn default_true_bool() -> bool {
     true
 }
@@ -315,7 +331,29 @@ pub struct TileCellSpec {
     pub is_hole: bool,
     #[serde(default)]
     pub is_endpoint: bool,
+    #[serde(default)]
+    pub is_start: bool,
+    #[serde(default)]
+    pub is_creep: bool,
+    #[serde(default)]
+    pub is_deepwater: bool,
     pub is_ice: bool,
+    #[serde(default)]
+    pub is_polluted_farm: bool,
+    #[serde(default)]
+    pub is_broken_woodrd: bool,
+    #[serde(default)]
+    pub tile_slow_pct: f64,
+    #[serde(default)]
+    pub quicksand_sink_sec: f64,
+    #[serde(default)]
+    pub is_ristar_road: bool,
+    #[serde(default)]
+    pub is_cnvfuse: bool,
+    #[serde(default = "default_neg_one_i32")]
+    pub gravity_btn_dir: i32,
+    #[serde(default)]
+    pub gravity_btn_block: i32,
     pub is_forbidden: bool,
     pub danger_threat: f64,
     #[serde(default = "default_one_f64")]
@@ -461,6 +499,22 @@ pub struct EnemySpec {
     pub phys_hitrate: f64,
     pub arts_hitrate: f64,
     pub block_cost: i32,
+    pub is_untargetable: bool,
+    pub unblockable_on_creep: bool,
+    pub stealth_on_creep: bool,
+    pub stealth_on_polluted: bool,
+    pub camera_zone_disables_dr: bool,
+    pub camera_zone_freezes: bool,
+    pub dodge_disabled_by_status: bool,
+    pub evade_only_unblocked: bool,
+    pub evade_duration_sec: f64,
+    pub evade_trigger_hp_ratio: f64,
+    pub drown_dps: f64,
+    pub dormant_duration_sec: f64,
+    pub dormant_awake_speed_mult: f64,
+    pub is_sentinel: bool,
+    pub sentinel_atk_buff: f64,
+    pub sentinel_def_buff: f64,
     pub barrier_hp: f64,
     pub blink_dist: f64,
     pub blink_cooldown: f64,
@@ -481,6 +535,9 @@ pub struct EnemySpec {
     pub dmg_red_only_unblocked: bool,
     pub grants_blocker_block: bool,
     pub death_spawn_count: i32,
+    pub death_spawn_consume_on_attack: bool,
+    pub carnival_disables_stealth: bool,
+    pub carnival_disables_dr: bool,
     pub self_destruct_on_attack: bool,
     pub death_spawn_spec_idx: Option<usize>,
     pub not_count_in_total: bool,
@@ -604,6 +661,22 @@ impl EnemySpec {
             phys_hitrate: jf(v, "phys_hitrate", 1.0),
             arts_hitrate: jf(v, "arts_hitrate", 1.0),
             block_cost: ji(v, "block_cost", 1),
+            is_untargetable: jb(v, "is_untargetable", false),
+            unblockable_on_creep: jb(v, "unblockable_on_creep", false),
+            stealth_on_creep: jb(v, "stealth_on_creep", false),
+            stealth_on_polluted: jb(v, "stealth_on_polluted", false),
+            camera_zone_disables_dr: jb(v, "camera_zone_disables_dr", false),
+            camera_zone_freezes: jb(v, "camera_zone_freezes", false),
+            dodge_disabled_by_status: jb(v, "dodge_disabled_by_status", false),
+            evade_only_unblocked: jb(v, "evade_only_unblocked", false),
+            evade_duration_sec: jf(v, "evade_duration_sec", 0.0),
+            evade_trigger_hp_ratio: jf(v, "evade_trigger_hp_ratio", 0.0),
+            drown_dps: jf(v, "drown_dps", 0.0),
+            dormant_duration_sec: jf(v, "dormant_duration_sec", 0.0),
+            dormant_awake_speed_mult: jf(v, "dormant_awake_speed_mult", 1.0),
+            is_sentinel: jb(v, "is_sentinel", false),
+            sentinel_atk_buff: jf(v, "sentinel_atk_buff", 0.0),
+            sentinel_def_buff: jf(v, "sentinel_def_buff", 0.0),
             barrier_hp: jf(v, "barrier_hp", 0.0),
             blink_dist: jf(v, "blink_dist", 0.0),
             blink_cooldown: jf(v, "blink_cooldown", 0.0),
@@ -625,6 +698,9 @@ impl EnemySpec {
             dmg_red_only_unblocked: jb(v, "dmg_red_only_unblocked", false),
             grants_blocker_block: jb(v, "grants_blocker_block", false),
             death_spawn_count: ji(v, "death_spawn_count", 0),
+            death_spawn_consume_on_attack: jb(v, "death_spawn_consume_on_attack", false),
+            carnival_disables_stealth: jb(v, "carnival_disables_stealth", false),
+            carnival_disables_dr: jb(v, "carnival_disables_dr", false),
             self_destruct_on_attack: jb(v, "self_destruct_on_attack", false),
             death_spawn_spec_idx: v.get("death_spawn_spec_idx").and_then(Value::as_u64).map(|x| x as usize),
             not_count_in_total: jb(v, "not_count_in_total", false),
@@ -840,6 +916,8 @@ pub struct CardDeviceDeploySpec {
     pub device_id: String,
     pub row: i32,
     pub col: i32,
+    #[serde(default)]
+    pub direction: i32,
     pub cost: f64,
     pub arm_sec: f64,
     #[serde(default)]
@@ -1083,6 +1161,7 @@ pub struct AllySpec {
     pub direction: i32,
     pub skill_slot: i32,
     pub pre_deployed: bool,
+    pub bench_only: bool,
     pub is_token: bool,
     pub uses_deploy_limit: bool,
     pub owner_uid: i32,
@@ -1106,6 +1185,8 @@ pub struct AllySpec {
     pub is_hybrid_heal: bool,
     pub is_ranged: bool,
     pub can_high_ground_melee: bool,
+    pub can_deploy_melee: bool,
+    pub can_deploy_ranged: bool,
     pub ground_only: bool,
     pub air_priority: bool,
     pub can_stealth_reveal: bool,
@@ -1174,6 +1255,7 @@ pub struct AllySpec {
     pub talent_def_ignore_flat: f64,
     pub talent_crit_mult: f64,
     pub talent_undying_duration: f64,
+    pub talent_undying_heal_ratio: f64,
     pub skill_stops_attacking: bool,
     pub skill_def_shred_flat: f64,
     pub skill_def_shred_pct: f64,
@@ -1198,6 +1280,7 @@ pub struct AllySpec {
     pub skill_cast_aoe_ground_only: bool,
     pub is_liberator: bool,
     pub liberator_skill_trait_mult: f64,
+    pub liberator_init_charge: f64,
     pub is_phalanx: bool,
     pub is_dollkeeper: bool,
     pub doll_aura_dps_ratio: f64,
@@ -1208,6 +1291,7 @@ pub struct AllySpec {
     pub bard_insp_atk_ratio: f64,
     pub bard_insp_def_ratio: f64,
     pub is_merchant: bool,
+    pub merchant_dp_cost: f64,
     pub is_geek: bool,
     pub is_therapist: bool,
     pub is_fortress: bool,
@@ -1224,7 +1308,19 @@ pub struct AllySpec {
     pub skill_sluggish_sec: f64,
     pub basic_cold_sec: f64,
     pub skill_cold_sec: f64,
+    pub basic_bind_sec: f64,
     pub first_hit_bind_sec: f64,
+    pub first_hit_atk_mult: f64,
+    pub first_hit_sluggish_sec: f64,
+    pub focus_multi_target_on_single: bool,
+    pub on_attack_sp: f64,
+    pub on_kill_sp: f64,
+    pub kill_in_range_sp: f64,
+    pub heal_hot_atk_ratio: f64,
+    pub heal_hot_dur: f64,
+    pub heal_hot_max_stacks: i32,
+    pub skill_range_ally_elem_ratio: f64,
+    pub range_ally_elem_dr: f64,
     pub skill_stun_sec: f64,
     pub skill_stun_prob: f64,
     pub skill_bind_sec: f64,
@@ -1261,9 +1357,20 @@ pub struct AllySpec {
     pub skill_range_ally_arts_dodge: f64,
     pub skill_range_ally_heal_ratio: f64,
     pub squad_prof_atk_pct: f64,
+    pub squad_prof_def_pct: f64,
     pub squad_prof_atk_target: String,
     pub squad_prof_sp_aura: f64,
     pub squad_prof_sp_target: String,
+    pub squad_init_dp_bonus: f64,
+    pub squad_prof_init_sp: f64,
+    pub squad_prof_init_sp_target: String,
+    pub squad_prof_cost_delta: f64,
+    pub squad_prof_cost_target: String,
+    pub squad_prof_hp_pct: f64,
+    pub squad_prof_hp_target: String,
+    pub next_deploy_cost_delta: f64,
+    pub deployed_prof_cost_delta: f64,
+    pub deployed_prof_cost_target: String,
     pub heal_sp_bonus: f64,
     pub talent_dmg_threshold: f64,
     pub skill_dmg_threshold_mult: f64,
@@ -1378,6 +1485,8 @@ fn parse_cells(v: &Value, k: &str) -> Vec<(i32, i32)> {
 
 impl AllySpec {
     pub fn from_value(v: &Value) -> Self {
+        let is_ranged = jb(v, "is_ranged", false);
+        let can_high_ground_melee = jb(v, "can_high_ground_melee", false);
         Self {
             uid: ju(v, "uid", 0),
             char_id: js(v, "char_id"),
@@ -1395,6 +1504,7 @@ impl AllySpec {
             direction: ji(v, "direction", 0),
             skill_slot: ji(v, "skill_slot", 1),
             pre_deployed: jb(v, "pre_deployed", false),
+            bench_only: jb(v, "bench_only", false),
             is_token: jb(v, "is_token", false),
             uses_deploy_limit: jb(v, "uses_deploy_limit", true),
             owner_uid: ji(v, "owner_uid", -1),
@@ -1416,8 +1526,10 @@ impl AllySpec {
             active_damage_type: DamageType::from_str_opt(v.get("active_damage_type").and_then(Value::as_str)),
             is_pure_heal: jb(v, "is_pure_heal", false),
             is_hybrid_heal: jb(v, "is_hybrid_heal", false),
-            is_ranged: jb(v, "is_ranged", false),
-            can_high_ground_melee: jb(v, "can_high_ground_melee", false),
+            is_ranged,
+            can_high_ground_melee,
+            can_deploy_melee: jb(v, "can_deploy_melee", !is_ranged || can_high_ground_melee),
+            can_deploy_ranged: jb(v, "can_deploy_ranged", is_ranged || can_high_ground_melee),
             ground_only: jb(v, "ground_only", false),
             air_priority: jb(v, "air_priority", false),
             can_stealth_reveal: jb(v, "can_stealth_reveal", false),
@@ -1486,6 +1598,7 @@ impl AllySpec {
             talent_def_ignore_flat: jf(v, "talent_def_ignore_flat", 0.0),
             talent_crit_mult: jf(v, "talent_crit_mult", 1.0),
             talent_undying_duration: jf(v, "talent_undying_duration", 0.0),
+            talent_undying_heal_ratio: jf(v, "talent_undying_heal_ratio", 0.0),
             skill_stops_attacking: jb(v, "skill_stops_attacking", false),
             skill_def_shred_flat: jf(v, "skill_def_shred_flat", 0.0),
             skill_def_shred_pct: jf(v, "skill_def_shred_pct", 0.0),
@@ -1510,6 +1623,7 @@ impl AllySpec {
             skill_cast_aoe_ground_only: jb(v, "skill_cast_aoe_ground_only", false),
             is_liberator: jb(v, "is_liberator", false),
             liberator_skill_trait_mult: jf(v, "liberator_skill_trait_mult", 1.0),
+            liberator_init_charge: jf(v, "liberator_init_charge", 0.0),
             is_phalanx: jb(v, "is_phalanx", false),
             is_dollkeeper: jb(v, "is_dollkeeper", false),
             doll_aura_dps_ratio: jf(v, "doll_aura_dps_ratio", 0.0),
@@ -1520,6 +1634,7 @@ impl AllySpec {
             bard_insp_atk_ratio: jf(v, "bard_insp_atk_ratio", 0.0),
             bard_insp_def_ratio: jf(v, "bard_insp_def_ratio", 0.0),
             is_merchant: jb(v, "is_merchant", false),
+            merchant_dp_cost: jf(v, "merchant_dp_cost", 3.0),
             is_geek: jb(v, "is_geek", false),
             is_therapist: jb(v, "is_therapist", false),
             is_fortress: jb(v, "is_fortress", false),
@@ -1536,7 +1651,19 @@ impl AllySpec {
             skill_sluggish_sec: jf(v, "skill_sluggish_sec", 0.0),
             basic_cold_sec: jf(v, "basic_cold_sec", 0.0),
             skill_cold_sec: jf(v, "skill_cold_sec", 0.0),
+            basic_bind_sec: jf(v, "basic_bind_sec", 0.0),
             first_hit_bind_sec: jf(v, "first_hit_bind_sec", 0.0),
+            first_hit_atk_mult: jf(v, "first_hit_atk_mult", 1.0),
+            first_hit_sluggish_sec: jf(v, "first_hit_sluggish_sec", 0.0),
+            focus_multi_target_on_single: jb(v, "focus_multi_target_on_single", false),
+            on_attack_sp: jf(v, "on_attack_sp", 0.0),
+            on_kill_sp: jf(v, "on_kill_sp", 0.0),
+            kill_in_range_sp: jf(v, "kill_in_range_sp", 0.0),
+            heal_hot_atk_ratio: jf(v, "heal_hot_atk_ratio", 0.0),
+            heal_hot_dur: jf(v, "heal_hot_dur", 0.0),
+            heal_hot_max_stacks: ji(v, "heal_hot_max_stacks", 1),
+            skill_range_ally_elem_ratio: jf(v, "skill_range_ally_elem_ratio", 0.0),
+            range_ally_elem_dr: jf(v, "range_ally_elem_dr", 0.0),
             skill_stun_sec: jf(v, "skill_stun_sec", 0.0),
             skill_stun_prob: jf(v, "skill_stun_prob", 1.0),
             skill_bind_sec: jf(v, "skill_bind_sec", 0.0),
@@ -1573,9 +1700,20 @@ impl AllySpec {
             skill_range_ally_arts_dodge: jf(v, "skill_range_ally_arts_dodge", 0.0),
             skill_range_ally_heal_ratio: jf(v, "skill_range_ally_heal_ratio", 0.0),
             squad_prof_atk_pct: jf(v, "squad_prof_atk_pct", 0.0),
+            squad_prof_def_pct: jf(v, "squad_prof_def_pct", 0.0),
             squad_prof_atk_target: js(v, "squad_prof_atk_target"),
             squad_prof_sp_aura: jf(v, "squad_prof_sp_aura", 0.0),
             squad_prof_sp_target: js(v, "squad_prof_sp_target"),
+            squad_init_dp_bonus: jf(v, "squad_init_dp_bonus", 0.0),
+            squad_prof_init_sp: jf(v, "squad_prof_init_sp", 0.0),
+            squad_prof_init_sp_target: js(v, "squad_prof_init_sp_target"),
+            squad_prof_cost_delta: jf(v, "squad_prof_cost_delta", 0.0),
+            squad_prof_cost_target: js(v, "squad_prof_cost_target"),
+            squad_prof_hp_pct: jf(v, "squad_prof_hp_pct", 0.0),
+            squad_prof_hp_target: js(v, "squad_prof_hp_target"),
+            next_deploy_cost_delta: jf(v, "next_deploy_cost_delta", 0.0),
+            deployed_prof_cost_delta: jf(v, "deployed_prof_cost_delta", 0.0),
+            deployed_prof_cost_target: js(v, "deployed_prof_cost_target"),
             heal_sp_bonus: jf(v, "heal_sp_bonus", 0.0),
             talent_dmg_threshold: jf(v, "talent_dmg_threshold", 0.0),
             skill_dmg_threshold_mult: jf(v, "skill_dmg_threshold_mult", 1.0),
@@ -2183,6 +2321,7 @@ pub fn materialize_gene_episode(
                             device_id: tmpl.card_device_id.clone(),
                             row: gu.row,
                             col: gu.col,
+                            direction: gu.direction.rem_euclid(4),
                             cost: tmpl.card_cost,
                             arm_sec: tmpl.card_arm_sec,
                             scripted: false,
@@ -2253,7 +2392,11 @@ pub fn materialize_gene_episode(
             a.tile_def_mult = cell.tile_def_mult;
             a.tile_regen_hps = cell.tile_regen_hps;
             a.tile_regen_pct_per_sec = cell.tile_regen_pct_per_sec;
-            a.tile_hazard_dps = cell.tile_hazard_dps;
+            a.tile_hazard_dps = if a.is_trap || a.is_skadi2_seaborn {
+                0.0
+            } else {
+                cell.tile_hazard_dps
+            };
             a.tile_volcano_dmg = cell.tile_volcano_dmg;
             a.tile_volcano_cd = cell.tile_volcano_cd;
             a.tile_aspd_bonus = cell.tile_aspd_bonus;
@@ -2358,16 +2501,24 @@ pub fn materialize_gene_episode(
         }
     }
 
-    // Build deploy_order_uids: operators first, then tokens (preserving input order)
+    // Build deploy_order_uids: each operator immediately followed by its owned tokens
+    // (matches `compile_episode_json` deploy_queue ordering).
     let mut deploy_order_uids: Vec<usize> = Vec::with_capacity(allies.len());
+    let mut used_tok: Vec<bool> = vec![false; allies.len()];
     for a in &allies {
         if !a.is_token {
             deploy_order_uids.push(a.uid);
+            for t in &allies {
+                if t.is_token && !used_tok[t.uid] && t.owner_uid == a.uid as i32 {
+                    deploy_order_uids.push(t.uid);
+                    used_tok[t.uid] = true;
+                }
+            }
         }
     }
-    for a in &allies {
-        if a.is_token {
-            deploy_order_uids.push(a.uid);
+    for t in &allies {
+        if t.is_token && !used_tok[t.uid] {
+            deploy_order_uids.push(t.uid);
         }
     }
 

@@ -157,6 +157,7 @@ class TilePlacementHint:
     uses_deploy_limit: bool = True
     owner_rc: tuple[int, int] | None = None
     pre_deployed: bool = False
+    bench_only: bool = False
 
 
 @dataclass(frozen=True)

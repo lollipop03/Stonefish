@@ -22,6 +22,7 @@ from typing import Any, Callable, Sequence
 from src.core.roster import UserRoster
 from src.ml.active_learner import (
     TilePlacementHint,
+    _classify_unit_role,
     can_place_loadout_on_cell,
     create_manual_placement_hint,
 )
@@ -205,6 +206,7 @@ class EvolutionaryPlacementResult:
     spec_footprint: float = 0.0
     evolution_mode: str = "placement"
     sim_dt: float = 0.20
+    robust_dts: tuple[float, ...] = ()
     discovered_clears: list[DiscoveredClearVariant] = field(default_factory=list)
     generations_run: int = 0
     total_evals: int = 0
@@ -468,7 +470,7 @@ def _build_templates(
                 loadout=lo,
                 is_token=False,
                 owner_slot_idx=None,
-                role_tag=(seed_h.role_tag if seed_h and seed_h.role_tag else ""),
+                role_tag=(seed_h.role_tag if seed_h and seed_h.role_tag else _classify_unit_role(lo)),
                 token_name="",
                 token_index=0,
                 token_total=0,
@@ -1767,6 +1769,7 @@ def evolve_placements_with_simulator(
     seed_placements: Sequence[TilePlacementHint] | None = None,
     locked_rcs: set[tuple[int, int]] | None = None,
     eval_dt: float = 0.25,
+    robust_dts: Sequence[float] | None = None,
     on_generation: Callable[[EvolutionGenerationStats], None] | None = None,
     use_native: bool = True,
     evolution_mode: str = "placement",
@@ -1796,6 +1799,17 @@ def evolve_placements_with_simulator(
     req_cids = frozenset(str(c).strip() for c in (required_char_ids or ()) if str(c).strip())
     minimize_spec = evo_mode == "spec" and str(spec_optimize_direction or "minimize").lower() != "free"
     native_enabled = bool(use_native) and is_native_sim_available()
+
+    check_dts: tuple[float, ...] = ()
+    if robust_dts:
+        seen_dts: list[float] = []
+        for d_raw in robust_dts:
+            dv = max(1.0 / 60.0, min(0.50, float(d_raw)))
+            if not any(abs(dv - prev) <= 1e-6 for prev in seen_dts):
+                seen_dts.append(dv)
+        check_dts = tuple(seen_dts)
+    primary_dt = check_dts[0] if check_dts else float(eval_dt)
+    extra_robust_dts: tuple[float, ...] = check_dts[1:] if len(check_dts) >= 2 else ()
 
     t_start = time.perf_counter()
     pop_size = max(4, int(population_size))
@@ -1957,7 +1971,11 @@ def evolve_placements_with_simulator(
             roster=eff_roster,
         )
 
-    def _encode_genome_episode(genome: PlacementGenome) -> tuple[float, bool, list[tuple[Any, ...]]]:
+    def _encode_genome_episode(
+        genome: PlacementGenome,
+        *,
+        dt_override: float | None = None,
+    ) -> tuple[float, bool, list[tuple[Any, ...]]]:
         units: list[tuple[Any, ...]] = []
         occupied_main: set[tuple[int, int]] = {
             (genome.genes[m].row, genome.genes[m].col) for m in genome.deploy_order
@@ -2051,7 +2069,7 @@ def evolve_placements_with_simulator(
             units.append(
                 (pool_k2i[f"slot:{c_tpl.slot_idx}"], cg.row, cg.col, 0, -1, -1, 0, 0, -1, False, None, mine_opt)
             )
-        return (float(eval_dt), True, units)
+        return (float(primary_dt if dt_override is None else dt_override), True, units)
 
     def _compute_fitness(genome: PlacementGenome, res: BattleSimResult) -> tuple[Any, ...]:
         base_f = _evolution_fitness(res, last_spawn_t)
@@ -2098,13 +2116,40 @@ def evolve_placements_with_simulator(
             skill_timings=sk_map or None,
             redeploy_specs=redep_map or None,
             mine_timings=mine_t_map or None,
-            dt=eval_dt,
+            dt=primary_dt,
             snapshot_interval=9999.0,
             _schedule=schedule,
         )
+        total_evals += 1
+        if res.cleared and extra_robust_dts:
+            worst_res = res
+            worst_key = _evolution_fitness(res, last_spawn_t)
+            for x_dt in extra_robust_dts:
+                x_res = simulate_stage_battle(
+                    stage,
+                    hints,
+                    level_json=level_json,
+                    roster=g_roster,
+                    challenge_mode=challenge_mode,
+                    respect_input_order=True,
+                    retreat_policies=ret_map or None,
+                    skill_timings=sk_map or None,
+                    redeploy_specs=redep_map or None,
+                    mine_timings=mine_t_map or None,
+                    dt=x_dt,
+                    snapshot_interval=9999.0,
+                    _schedule=schedule,
+                )
+                total_evals += 1
+                x_key = _evolution_fitness(x_res, last_spawn_t)
+                if x_key < worst_key:
+                    worst_res = x_res
+                    worst_key = x_key
+                if not x_res.cleared:
+                    break
+            res = worst_res
         fit = _compute_fitness(genome, res)
         eval_cache[sig] = (fit, res)
-        total_evals += 1
         return fit, res, False
 
     # Generation 0: random legal individuals (in "spec" mode, 35% start near max spec to anchor clearing!)
@@ -2177,10 +2222,37 @@ def evolve_placements_with_simulator(
                     labels_by_idx=pool_labels,
                     record_events=True,
                 )
+                total_evals += len(batch_results)
+                gen_evals += len(batch_results)
+                if extra_robust_dts:
+                    cleared_idxs = [i for i, r in enumerate(batch_results) if r.cleared]
+                    if cleared_idxs:
+                        extra_pairs: list[tuple[int, tuple[float, bool, list[tuple[Any, ...]]]]] = []
+                        for x_dt in extra_robust_dts:
+                            for idx_c in cleared_idxs:
+                                ep_base = uncached_eps[idx_c]
+                                extra_pairs.append((idx_c, (float(x_dt), ep_base[1], ep_base[2])))
+                        extra_results = simulate_batch_genes_native(
+                            stage,
+                            compiled_stage,
+                            compiled_pool,
+                            [ep for _, ep in extra_pairs],
+                            labels_by_idx=pool_labels,
+                            record_events=True,
+                        )
+                        total_evals += len(extra_results)
+                        gen_evals += len(extra_results)
+                        worst_keys = {
+                            idx_c: _evolution_fitness(batch_results[idx_c], last_spawn_t)
+                            for idx_c in cleared_idxs
+                        }
+                        for (idx_c, _), x_res in zip(extra_pairs, extra_results):
+                            x_key = _evolution_fitness(x_res, last_spawn_t)
+                            if x_key < worst_keys[idx_c]:
+                                batch_results[idx_c] = x_res
+                                worst_keys[idx_c] = x_key
                 for sig, g_u, res in zip(uncached_sigs, uncached_genomes, batch_results):
                     eval_cache[sig] = (_compute_fitness(g_u, res), res)
-                    total_evals += 1
-                    gen_evals += 1
 
         seen_in_gen: set[tuple[Any, ...]] = set()
         for genome in population:
@@ -2385,6 +2457,54 @@ def evolve_placements_with_simulator(
             candidate_pool=candidate_pool,
             cand_token_specs=cand_token_specs,
         )
+        if extra_robust_dts:
+            sim_primary = simulate_stage_battle(
+                stage,
+                c_hints,
+                level_json=level_json,
+                roster=c_roster,
+                challenge_mode=challenge_mode,
+                respect_input_order=True,
+                retreat_policies=c_ret or None,
+                skill_timings=c_sk or None,
+                redeploy_specs=c_redep or None,
+                mine_timings=c_mine_t or None,
+                dt=primary_dt,
+                snapshot_interval=0.25,
+                _schedule=schedule,
+            )
+            if sim_primary.cleared:
+                worst_sim = sim_primary
+                worst_dt = primary_dt
+                worst_key = _evolution_fitness(sim_primary, last_spawn_t)
+                for x_dt in extra_robust_dts:
+                    x_sim = simulate_stage_battle(
+                        stage,
+                        c_hints,
+                        level_json=level_json,
+                        roster=c_roster,
+                        challenge_mode=challenge_mode,
+                        respect_input_order=True,
+                        retreat_policies=c_ret or None,
+                        skill_timings=c_sk or None,
+                        redeploy_specs=c_redep or None,
+                        mine_timings=c_mine_t or None,
+                        dt=x_dt,
+                        snapshot_interval=9999.0,
+                        _schedule=schedule,
+                    )
+                    x_key = _evolution_fitness(x_sim, last_spawn_t)
+                    if (not x_sim.cleared) or x_key < worst_key:
+                        worst_sim = x_sim
+                        worst_dt = x_dt
+                        worst_key = x_key
+                    if not x_sim.cleared:
+                        return c_hints, c_sk, c_ret, c_redep, c_mine_t, x_sim, x_dt, c_specs, c_fp
+                # All robust_dts cleared -> keep primary playback frames with worst-case star/score parity
+                if worst_sim is not sim_primary and worst_sim.stars < sim_primary.stars:
+                    return c_hints, c_sk, c_ret, c_redep, c_mine_t, worst_sim, worst_dt, c_specs, c_fp
+            return c_hints, c_sk, c_ret, c_redep, c_mine_t, sim_primary, primary_dt, c_specs, c_fp
+
         sim_20 = simulate_stage_battle(
             stage,
             c_hints,
@@ -2580,6 +2700,7 @@ def evolve_placements_with_simulator(
         spec_footprint=final_fp,
         evolution_mode=evo_mode,
         sim_dt=round(float(final_dt), 3),
+        robust_dts=check_dts,
         discovered_clears=discovered_clears,
         generations_run=len(history),
         total_evals=total_evals,

@@ -439,3 +439,232 @@ def test_squad_evolution_and_sim_never_spawn_orphan_summons() -> None:
         _assert_no_orphan_tokens(variant.placements, variant.sim_result)
 
 
+def test_gene_eval_and_json_playback_parity_tokens_and_vanguards() -> None:
+    """Issue #11: Zero-JSON gene eval and JSON playback path must produce identical results
+    for squads containing both summon tokens (owner-interleaved deploy order) and vanguards
+    (role_tag-driven retreat heuristics)."""
+    import random
+
+    import pytest
+
+    from src.api.api_server import StonefishApiService
+    from src.sim.battle_sim import extract_battle_schedule, simulate_stage_battle
+    from src.sim.native_bridge import (
+        RETREAT_POLICY_TO_ID,
+        SKILL_TIMING_TO_ID,
+        NativePoolEntrySpec,
+        compile_loadout_pool_native,
+        compile_stage_native,
+        is_native_sim_available,
+        simulate_batch_genes_native,
+    )
+    from src.sim.tactic_evolution import (
+        _RETREAT_POLICY_TO_ENGINE,
+        _SKILL_TIMING_TO_ENGINE,
+        _build_templates,
+        _decode_genome,
+        _random_genome,
+    )
+
+    if not is_native_sim_available():
+        pytest.skip("Requires compiled Rust stonefish_sim")
+
+    svc = StonefishApiService()
+    repo = svc._stage_repo
+
+    scenarios = [
+        (
+            "main_01-07",
+            [
+                "char_151_myrtle#S1",
+                "char_102_texas#S2",
+                "char_003_kalts#S3",
+                "char_172_svrash#S3",
+                "char_1035_wisdel#S3",
+            ],
+        ),
+        (
+            "tough_10-11",
+            [
+                "char_151_myrtle#S1",
+                "char_102_texas#S2",
+                "char_172_svrash#S3",
+                "char_202_demkni#S1",
+                "char_017_huang#S2",
+                "char_147_shining#S3",
+                "char_180_amgoat#S2",
+                "char_293_thorns#S3",
+            ],
+        ),
+    ]
+
+    for stage_id, squad_specs in scenarios:
+        stage = repo.load_stage(stage_id)
+        lvl = repo.load_level_json_for_stage(stage.stage_id)
+        sched = extract_battle_schedule(stage, lvl)
+        loadouts = [svc._resolve_loadout_spec(s) for s in squad_specs]
+        tpls = _build_templates(stage, loadouts, forbid_locations=sched.runes.forbid_locations)
+        rows_n, cols_n = len(stage.tile_grid), len(stage.tile_grid[0])
+
+        c_stage, sched_n, runes_n = compile_stage_native(stage, level_json=lvl, schedule=sched)
+        pool_specs = []
+        for tpl in tpls:
+            if tpl.is_stage_card:
+                pool_specs.append(NativePoolEntrySpec(key=f"slot:{tpl.slot_idx}", card_device_id=tpl.stage_card_id))
+            elif tpl.is_token:
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"slot:{tpl.slot_idx}",
+                        loadout=tpl.loadout,
+                        is_token=True,
+                        token_name=tpl.token_name,
+                        token_index=tpl.token_index,
+                        token_total=tpl.token_total,
+                        uses_deploy_limit=tpl.uses_deploy_limit,
+                        role_tag=tpl.role_tag,
+                    )
+                )
+            else:
+                pool_specs.append(
+                    NativePoolEntrySpec(
+                        key=f"slot:{tpl.slot_idx}",
+                        loadout=tpl.loadout,
+                        role_tag=tpl.role_tag,
+                    )
+                )
+        c_pool, k2i, labels = compile_loadout_pool_native(stage, pool_specs, schedule=sched_n, runes=runes_n)
+
+        tokens_by_owner: dict[int, list] = {}
+        for tpl in tpls:
+            if tpl.is_token and tpl.owner_slot_idx is not None:
+                tokens_by_owner.setdefault(tpl.owner_slot_idx, []).append(tpl)
+
+        for seed in range(6):
+            genome = _random_genome(tpls, random.Random(seed), rows=rows_n, cols=cols_n)
+            units = []
+            for main_idx in genome.deploy_order:
+                tpl = tpls[main_idx]
+                ug = genome.genes[main_idx]
+                sk_id = (
+                    SKILL_TIMING_TO_ID.get(_SKILL_TIMING_TO_ENGINE.get(ug.skill_timing, "auto"), 0)
+                    if ug.skill_timing != "AUTO"
+                    else 0
+                )
+                ret_id = (
+                    RETREAT_POLICY_TO_ID.get(_RETREAT_POLICY_TO_ENGINE.get(ug.retreat_policy, "auto"), 0)
+                    if ug.retreat_policy != "KEEP"
+                    else 0
+                )
+                owner_pos = len(units)
+                units.append(
+                    (k2i[f"slot:{main_idx}"], ug.row, ug.col, ug.direction, -1, -1, sk_id, ret_id, -1, tpl.pre_deployed, None, None)
+                )
+                for tok_tpl in tokens_by_owner.get(main_idx, ()):
+                    tg = genome.genes[tok_tpl.slot_idx]
+                    units.append(
+                        (k2i[f"slot:{tok_tpl.slot_idx}"], tg.row, tg.col, tg.direction, -1, -1, 0, 0, owner_pos, False, None, None)
+                    )
+
+            res_gene = simulate_batch_genes_native(
+                stage, c_stage, c_pool, [(0.20, True, units)], labels_by_idx=labels, record_events=True
+            )[0]
+            hints, sk_map, ret_map, redep_map, mine_map = _decode_genome(stage, genome, tpls, None)
+            res_json = simulate_stage_battle(
+                stage,
+                hints,
+                level_json=lvl,
+                respect_input_order=True,
+                retreat_policies=ret_map or None,
+                skill_timings=sk_map or None,
+                redeploy_specs=redep_map or None,
+                mine_timings=mine_map or None,
+                dt=0.20,
+                snapshot_interval=0.25,
+                _schedule=sched,
+                use_native=True,
+            )
+
+            assert (
+                res_gene.cleared,
+                res_gene.stars,
+                res_gene.enemies_killed,
+                res_gene.leaked_count,
+                res_gene.retreats,
+            ) == (
+                res_json.cleared,
+                res_json.stars,
+                res_json.enemies_killed,
+                res_json.leaked_count,
+                res_json.retreats,
+            ), f"Gene vs JSON mismatch on {stage_id} seed={seed}"
+
+
+def test_spec_evolution_opt_in_robust_dts_verifies_all_dts() -> None:
+    """Issue #13: opt-in `robust_dts` requires clears to hold across every requested dt,
+    while defaulting to off (empty tuple) for backward compatibility."""
+    from src.api.api_server import StonefishApiService
+    from src.sim.battle_sim import simulate_stage_battle
+    from src.sim.tactic_evolution import _overlay_genome_roster
+
+    svc = StonefishApiService()
+    eng = svc.loadout_engine
+    repo = svc._stage_repo
+    stage = repo.load_stage("1-7")
+    lvl = repo.load_level_json_for_stage(stage.stage_id)
+    base_los = [eng.resolve_loadout(q)[1] for q in ("실버애쉬#S3", "사리아#S1")]
+
+    # Default off: robust_dts stays empty
+    res_default = evolve_placements_with_simulator(
+        stage,
+        base_los,
+        level_json=lvl,
+        stage_repo=repo,
+        evolution_mode="spec",
+        population_size=20,
+        elite_count=4,
+        offspring_per_elite=4,
+        max_generations=3,
+        seed=5,
+    )
+    assert res_default.robust_dts == ()
+
+    # Opt-in multi-dt: every discovered clear must actually clear at BOTH 0.20 and 1/30
+    dts = (0.20, 1.0 / 30.0)
+    res_robust = evolve_placements_with_simulator(
+        stage,
+        base_los,
+        level_json=lvl,
+        stage_repo=repo,
+        evolution_mode="spec",
+        robust_dts=dts,
+        population_size=24,
+        elite_count=5,
+        offspring_per_elite=4,
+        max_generations=4,
+        seed=5,
+    )
+    assert len(res_robust.robust_dts) == 2
+    assert res_robust.sim_result.cleared is True
+    assert len(res_robust.discovered_clears) >= 1
+
+    winner = res_robust.discovered_clears[0]
+    w_roster = _overlay_genome_roster(None, winner.unit_specs)
+    for dt_chk in dts:
+        chk_sim = simulate_stage_battle(
+            stage,
+            winner.placements,
+            level_json=lvl,
+            roster=w_roster,
+            respect_input_order=True,
+            retreat_policies=winner.retreat_policies or None,
+            skill_timings=winner.skill_timings or None,
+            redeploy_specs=winner.redeploy_specs or None,
+            mine_timings=winner.mine_timings or None,
+            dt=dt_chk,
+            snapshot_interval=9999.0,
+        )
+        assert chk_sim.cleared is True, f"Robust clear failed at dt={dt_chk}"
+
+
+
+

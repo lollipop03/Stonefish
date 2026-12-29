@@ -187,21 +187,33 @@ class StageRuneModifiers:
     char_hp_mul: float = 1.0
     char_atk_mul: float = 1.0
     char_def_mul: float = 1.0
+    char_hp_add: float = 0.0
+    char_atk_add: float = 0.0
+    char_def_add: float = 0.0
     char_respawn_mul: float = 1.0
+    char_respawn_add: float = 0.0
     forbid_locations: frozenset[tuple[int, int]] = frozenset()  # top-down (row, col)
     excluded_char_ids: frozenset[str] = frozenset()
     excluded_professions: frozenset[str] = frozenset()
     char_cost_rules: tuple[tuple[str, str, float], ...] = ()  # (prof_mask, buildable_mask, scale)
+    char_cost_add_rules: tuple[tuple[str, str, float], ...] = ()  # (prof_mask, buildable_mask, delta)
     char_block_rules: tuple[tuple[str, str, int], ...] = ()  # (prof_mask, buildable_mask, delta)
+    char_skill_cd_rules: tuple[tuple[str, str, str, float], ...] = ()  # (prof_mask, buildable_mask, char_filter, scale)
     enemy_mul: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> attr -> mul
     enemy_add: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> attr -> add
     enemy_range_mul: dict[str, float] = field(default_factory=dict)
+    enemy_weight_add: dict[str, int] = field(default_factory=dict)
+    enemy_skill_cd_mul: dict[str, float] = field(default_factory=dict)
+    enemy_skill_init_cd_mul: dict[str, float] = field(default_factory=dict)
     enemy_boom_mul: float = 1.0
+    enemy_replace: dict[str, str] = field(default_factory=dict)  # src_enemy_id -> dst_enemy_id
+    enemy_dynamic_abilities: dict[str, tuple[str, ...]] = field(default_factory=dict)  # enemy_id ("" = all) -> ability keys
     # Authentic `globalBuffs` (toxic mist `periodic_damage`, DP-on-kill `kill_to_add_cost`)
     global_periodic_true_dps: float = 0.0
     global_kill_dp_gain: float = 0.0
     disable_natural_dp: bool = False
     enabled_hidden_groups: frozenset[str] = frozenset()
+    disabled_hidden_groups: frozenset[str] = frozenset()
     predef_enable_overrides: dict[str, bool] = field(default_factory=dict)
 
 
