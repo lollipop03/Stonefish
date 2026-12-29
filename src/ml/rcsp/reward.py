@@ -104,11 +104,17 @@ def shaped_reward(
     *,
     gamma_step: float,
     weights: ShapingWeights | None = None,
+    done: bool = False,
 ) -> float:
-    """Dense shaping term `gamma^{Δt} Φ(s') - Φ(s)` (Ng et al. 1999)."""
+    """Potential shaping `γ^Δt Φ(s') − Φ(s)`, with absorbing terminal Φ=0.
+
+    Setting terminal potential to zero is required for the policy-invariance guarantee when
+    terminal outcomes have different state potentials (Ng et al. 1999).
+    """
     if not 0.0 < gamma_step <= 1.0:
         raise ValueError(f"gamma_step must be in (0, 1], got {gamma_step!r}")
-    return float(gamma_step * potential(nxt, weights) - potential(prev, weights))
+    phi_next = 0.0 if done else potential(nxt, weights)
+    return float(gamma_step * phi_next - potential(prev, weights))
 
 
 def terminal_reward(cleared: bool, stars: int, *, clean_bonus: float = 15.0, clear_bonus: float = 8.0, fail_penalty: float = -10.0) -> float:
@@ -137,6 +143,13 @@ def episode_shaped_return(
     discount = 1.0
     for index, dt in enumerate(dts_sec):
         gamma_step = gamma_sec ** dt
-        total += discount * shaped_reward(states[index], states[index + 1], gamma_step=gamma_step, weights=weights)
+        is_terminal = index == len(dts_sec) - 1
+        total += discount * shaped_reward(
+            states[index],
+            states[index + 1],
+            gamma_step=gamma_step,
+            weights=weights,
+            done=is_terminal,
+        )
         discount *= gamma_step
     return float(total + discount * terminal)

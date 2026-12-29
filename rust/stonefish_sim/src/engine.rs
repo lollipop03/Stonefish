@@ -1461,8 +1461,9 @@ impl SimWorld {
         (base + delta).max(0.0)
     }
 
-    /// Single source of truth for deploy legality (shared by `deploy_unit` and RL `compute_action_mask`).
-    pub fn can_deploy_unit(&self, uid: usize) -> bool {
+    /// Tile-independent readiness for a deploy action. A tile-aware policy combines this with
+    /// its per-operator tile mask; the legacy action mask still calls `can_deploy_unit` below.
+    pub fn can_deploy_unit_ready(&self, uid: usize) -> bool {
         let Some(a) = self.allies.get(uid) else {
             return false;
         };
@@ -1481,28 +1482,38 @@ impl SimWorld {
         if a.spec.uses_deploy_limit && self.active_deploy_used() >= self.stage.char_limit {
             return false;
         }
-        let req_cost = self.effective_deploy_cost(uid);
-        if self.dp < req_cost {
+        self.dp >= self.effective_deploy_cost(uid)
+    }
+
+    /// Exact tile-aware deploy legality (same source used by `deploy_unit_at`).
+    pub fn can_deploy_unit_at(&self, uid: usize, row: i32, col: i32) -> bool {
+        if !self.can_deploy_unit_ready(uid) || !self.is_tile_buildable_for_unit(uid, row, col) {
             return false;
         }
-        let r = a.row;
-        let c = a.col;
-        if !self.is_tile_buildable_for_unit(uid, r, c) {
+        let Some(a) = self.allies.get(uid) else {
             return false;
-        }
+        };
         if !a.spec.is_trap {
             let occupied = self.allies.iter().any(|o| {
                 o.deployed
                     && !o.spec.is_trap
                     && o.devoured_by_eid < 0
-                    && ((o.row == r && o.col == c)
-                        || (o.spec.is_anchor_dash_skill && o.anchor_dashed && o.orig_row == r && o.orig_col == c))
+                    && ((o.row == row && o.col == col)
+                        || (o.spec.is_anchor_dash_skill && o.anchor_dashed && o.orig_row == row && o.orig_col == col))
             });
             if occupied {
                 return false;
             }
         }
         true
+    }
+
+    /// Single source of truth for the legacy compiled-tile action mask.
+    pub fn can_deploy_unit(&self, uid: usize) -> bool {
+        let Some(a) = self.allies.get(uid) else {
+            return false;
+        };
+        self.can_deploy_unit_at(uid, a.row, a.col)
     }
 
     #[inline]

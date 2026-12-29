@@ -1197,13 +1197,29 @@ class TacticalTransformer(nn.Module):
         df_d = torch.stack(df_list)
         h_t_d = h_tile_d[torch.arange(len(dep_indices)), t_t]
         d_logits = self.dir_logits(h_cls_d, h_u_d, h_t_d, df_d)
-        d_dist_eval = torch.distributions.Categorical(logits=d_logits)
-        if deterministic:
-            d_t = d_logits.argmax(dim=-1)
-        elif temperature != 1.0:
-            d_t = torch.distributions.Categorical(logits=d_logits / max(0.05, temperature)).sample()
+        d_masks = None
+        if all("direction_action_mask" in obs_list[i] for i in dep_indices):
+            d_masks = torch.stack(
+                [obs_list[i]["direction_action_mask"][a_list[i], t_list[k]] for k, i in enumerate(dep_indices)]
+            )
+        if d_masks is None:
+            d_dist_eval = torch.distributions.Categorical(logits=d_logits)
+            if deterministic:
+                d_t = d_logits.argmax(dim=-1)
+            elif temperature != 1.0:
+                d_t = torch.distributions.Categorical(
+                    logits=d_logits / max(0.05, temperature)
+                ).sample()
+            else:
+                d_t = d_dist_eval.sample()
         else:
-            d_t = d_dist_eval.sample()
+            d_dist_eval = _safe_categorical(d_logits, d_masks, temperature=1.0)
+            if deterministic:
+                d_t = _masked_logits(d_logits, d_masks).argmax(dim=-1)
+            elif temperature != 1.0:
+                d_t = _safe_categorical(d_logits, d_masks, temperature=temperature).sample()
+            else:
+                d_t = d_dist_eval.sample()
         d_lp = d_dist_eval.log_prob(d_t).tolist()
         d_list = d_t.tolist()
 
@@ -1301,7 +1317,15 @@ class TacticalTransformer(nn.Module):
             t_dist = _safe_categorical(t_logits, safe_t_mask)
             h_t = h_tile[b_idx, t_act]
             d_logits = self.dir_logits(h_cls, h_u, h_t, batch["dir_feats"])
-            d_dist = torch.distributions.Categorical(logits=d_logits)
+            d_mask = batch.get("direction_action_mask")
+            if d_mask is not None:
+                fallback_d = torch.zeros_like(d_mask)
+                fallback_d[:, 0] = True
+                safe_d_mask = torch.where(is_deploy.unsqueeze(-1), d_mask, fallback_d)
+                d_dist = _safe_categorical(d_logits, safe_d_mask)
+            else:
+                safe_d_mask = None
+                d_dist = torch.distributions.Categorical(logits=d_logits)
 
             dep_f = is_deploy.float()
             log_prob = log_prob + dep_f * (t_dist.log_prob(t_act) + d_dist.log_prob(d_act))

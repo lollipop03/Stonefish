@@ -1,0 +1,335 @@
+"""First P3-aligned benchmark for a tile-aware policy on upstream Clean Static Core records.
+
+Upstream `todo.md` P3 asks for a high-confidence curriculum (`Clean Static Core` + implemented
+mechanics) and a negative/precision gate. This benchmark uses the **record-level audit ledger**
+from `sim_to_real_audit --outcomes` to select the same clean-static subset, then runs the agent on
+the same stage/squad episodes. It deliberately reports whether the policy is trained or a
+seeded random initialization; it is not a claim that an untrained checkpoint is competitive.
+
+Example (local full-action corpus stays local / gitignored):
+
+    python -m src.sim.sim_to_real_audit \
+      --records records/zoot_full_actions.jsonl --max-records 100 \
+      --out /tmp/clean-report.json --outcomes /tmp/clean-ledger.jsonl --no-camp
+    python -m tools.benchmark_tile_policy \
+      --records records/zoot_full_actions.jsonl --ledger /tmp/clean-ledger.jsonl \
+      --limit 21 --out /tmp/tile-policy-clean-core.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+
+from src.ml.active_learner import _classify_unit_role, create_manual_placement_hint
+from src.ml.placement_transformer import enumerate_operator_candidates, extract_stage_map_context
+from src.ml.rcsp.rl_v2 import V2Config, collect_rollout
+from src.ml.rcsp.stats import paired_binary
+from src.ml.rcsp.tile_observation import TileAwareObservationBuilder
+from src.ml.rl_model import TacticalTransformer, TransformerConfig
+from src.sim.sim_to_real_audit import _build_roster_from_squad
+from src.operators.loadout import LoadoutSimilarityEngine
+from src.sim.native_rl_env import NativeTacticalEnv
+from src.sim.stage import StageRepository
+
+
+def _clean_static(row: dict[str, Any]) -> bool:
+    return bool(
+        row.get("is_clean_stage")
+        and not row.get("is_annihilation")
+        and not row.get("has_redeploy_dup")
+        and not row.get("has_invalid_tile")
+        and row.get("engine") == "rust"
+    )
+
+
+def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimilarityEngine, roster: Any):
+    """Make collision-free, legal template placements; the policy chooses actual tiles later."""
+    ctx = extract_stage_map_context(stage)
+    used: set[tuple[int, int]] = set()
+    melee: set[tuple[int, int]] = set()
+    ranged: set[tuple[int, int]] = set()
+    all_placed: set[tuple[int, int]] = set()
+    engage: set[tuple[int, int]] = set()
+    hints = []
+
+    for member in squad:
+        cid = str(member.get("char_id") or "")
+        if not cid:
+            continue
+        slot = int(member.get("skill_slot", 1))
+        try:
+            _idx, lo = eng.resolve_loadout(cid, skill_slot=slot)
+        except Exception:
+            continue
+        role = _classify_unit_role(lo)
+        phase = max(0, min(2, int(member.get("phase", lo.operator.max_phase))))
+        candidates, _rid, _skill = enumerate_operator_candidates(
+            ctx,
+            lo,
+            role,
+            phase,
+            used_tiles=used,
+            melee_placed=melee,
+            ranged_placed=ranged,
+            melee_engage_tiles=engage,
+            all_placed=all_placed,
+        )
+        if not candidates:
+            continue
+        cand = max(candidates, key=lambda a: (a.physics_score, -a.row, -a.col, -a.direction))
+        hint = create_manual_placement_hint(
+            stage,
+            lo,
+            cand.row,
+            cand.col,
+            cand.direction,
+            roster=roster,
+            reason="benchmark template (policy controls actual tile)",
+        )
+        hints.append(hint)
+        rc = (cand.row, cand.col)
+        used.add(rc)
+        all_placed.add(rc)
+        if float(lo.features.get("is_ranged", 0.0)) >= 0.5:
+            ranged.add(rc)
+        else:
+            melee.add(rc)
+            for ti, (r, c) in enumerate(ctx.tactical_tiles):
+                if ctx.ground_hits[r, c] > 0.0 and abs(r - cand.row) + abs(c - cand.col) <= 2:
+                    engage.add((r, c))
+    return hints
+
+
+def run(
+    *,
+    records_path: Path,
+    ledger_path: Path,
+    limit: int,
+    seed: int,
+    checkpoint: Path | None,
+    dt: float,
+    ticks_per_step: int,
+    max_ticks: int,
+    max_steps: int,
+    max_units: int,
+    preset: str,
+    out_path: Path,
+) -> dict[str, Any]:
+    ledger = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    eligible = [r for r in ledger if _clean_static(r)]
+    wanted = {str(r.get("record_id") or "") for r in eligible}
+    raw_records: dict[str, dict[str, Any]] = {}
+    # Stream records instead of materializing the entire multi-GB local corpus in memory.
+    with records_path.open(encoding="utf-8") as source:
+        for line in source:
+            record = json.loads(line)
+            record_id = str(record.get("record_id") or "")
+            if record_id in wanted:
+                raw_records[record_id] = record
+                if len(raw_records) == len(wanted):
+                    break
+    eligible = [r for r in eligible if str(r.get("record_id") or "") in raw_records]
+    eligible.sort(key=lambda r: (r.get("stage_id", ""), r.get("record_id", "")))
+    if limit > 0 and len(eligible) > limit:
+        # Deterministic stage-stratified sampling so a small first benchmark is not just one map.
+        buckets: dict[str, list[dict[str, Any]]] = {}
+        for row in eligible:
+            buckets.setdefault(str(row.get("stage_id", "")), []).append(row)
+        sampled: list[dict[str, Any]] = []
+        stage_ids = sorted(buckets)
+        while len(sampled) < limit:
+            made_progress = False
+            for sid in stage_ids:
+                if buckets[sid] and len(sampled) < limit:
+                    sampled.append(buckets[sid].pop(0))
+                    made_progress = True
+            if not made_progress:
+                break
+        eligible = sampled
+    if not eligible:
+        raise RuntimeError("ledger contains no eligible Clean Static Core rows")
+
+    torch.manual_seed(seed)
+    random.seed(seed)
+    model = TacticalTransformer(TransformerConfig.from_preset(preset))
+    if checkpoint is not None:
+        loaded, _extra = TacticalTransformer.load_checkpoint(checkpoint)
+        model = loaded
+    model.eval()
+
+    repo = StageRepository()
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    cfg = V2Config(
+        updates=1,
+        envs=1,
+        steps_per_env=max_steps,
+        squad_size=12,
+        max_units=max_units,
+        dt=dt,
+        ticks_per_step=ticks_per_step,
+        max_ticks=max_ticks,
+        event_mode=True,
+        shaping=False,
+        tile_aware=True,
+        seed=seed,
+    )
+
+    results: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    started = time.perf_counter()
+    for i, audit in enumerate(eligible, 1):
+        record = raw_records[audit["record_id"]]
+        stage = repo.load_stage(str(record["stage_id"]))
+        squad = record.get("squad") or []
+        roster = _build_roster_from_squad(squad, eng=eng)
+        hints = _initial_hints(stage, squad, eng, roster)
+        if not hints:
+            skipped.append({"stage_id": str(record["stage_id"]), "reason": "no legal template placement"})
+            continue
+        if len(hints) > max_units:
+            skipped.append({"stage_id": str(record["stage_id"]), "reason": "squad exceeds max_units"})
+            continue
+        env = NativeTacticalEnv(
+            stage,
+            hints,
+            roster=roster,
+            challenge_mode=bool(record.get("challenge_mode", False)),
+            dt=dt,
+            ticks_per_step=ticks_per_step,
+        )
+        env.tile_observation_builder = TileAwareObservationBuilder(stage, hints, max_units=max_units)
+        transitions = collect_rollout(model, [env], cfg, deterministic=True)
+        raw_env = env.raw
+        sim = raw_env.result()
+        live = [t for t in transitions if t.action >= 0]
+        results.append(
+            {
+                "record_id": str(audit["record_id"]),
+                "stage_id": str(record["stage_id"]),
+                "human_clear": bool(audit["cleared"]),
+                "human_stars": int(audit["stars"]),
+                "policy_clear": bool(sim.cleared),
+                "policy_stars": int(sim.stars),
+                "policy_leaks": int(sim.leaked_count),
+                "policy_lp": int(sim.life_points_left),
+                "policy_terminal": bool(env.is_done()),
+                "decisions": len(live),
+                "mean_dt_sec": round(sum(t.dt_sec for t in live) / max(1, len(live)), 3),
+                "deploys": sum(1 for t in live if t.action < max_units),
+                "invalid_deploys": sum(1 for t in live if t.action < max_units and not t.deploy_valid),
+            }
+        )
+        if i % 10 == 0 or i == len(eligible):
+            print(f"evaluated {i}/{len(eligible)} clean-static records", flush=True)
+
+    n = len(results)
+    if not n:
+        raise RuntimeError("no Clean Static Core records could be evaluated")
+    completed = [r for r in results if r["policy_terminal"]]
+    policy_clears = sum(r["policy_clear"] for r in completed)
+    policy_star3 = sum(r["policy_stars"] >= 3 for r in completed)
+    human_clears = sum(r["human_clear"] for r in completed)
+    human_star3 = sum(r["human_stars"] >= 3 for r in completed)
+    policy_clear_by_id = {r["record_id"]: bool(r["policy_clear"]) for r in completed}
+    human_clear_by_id = {r["record_id"]: bool(r["human_clear"]) for r in completed}
+    policy_star3_by_id = {r["record_id"]: bool(r["policy_stars"] >= 3) for r in completed}
+    human_star3_by_id = {r["record_id"]: bool(r["human_stars"] >= 3) for r in completed}
+    paired = {}
+    if completed:
+        for name, a, b, metric in (
+            ("clear", policy_clear_by_id, human_clear_by_id, "cleared"),
+            ("star3", policy_star3_by_id, human_star3_by_id, "star3"),
+        ):
+            paired[name] = paired_binary(a, b, label_a="tile_policy", label_b="audit_human", metric=metric).__dict__
+
+    report = {
+        "standard": "upstream todo.md P3: Clean Static Core, implemented mechanics, Rust legality",
+        "model_status": "checkpoint" if checkpoint else "seeded random initialization (integration baseline, not trained)",
+        "checkpoint": str(checkpoint) if checkpoint else None,
+        "records_path": str(records_path),
+        "ledger_path": str(ledger_path),
+        "dt": dt,
+        "ticks_per_step": ticks_per_step,
+        "limit": limit,
+        "records_selected": len(eligible),
+        "records_evaluated": n,
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+        "completed_episodes": len(completed),
+        "incomplete_episodes": n - len(completed),
+        "human_audit": {
+            "count": len(completed),
+            "clear_recall": round(human_clears / n, 4),
+            "star3_recall": round(human_star3 / n, 4),
+        },
+        "paired_vs_human_audit": paired,
+        "policy": {
+            "count": len(completed),
+            "clear_recall": round(policy_clears / max(1, len(completed)), 4),
+            "star3_recall": round(policy_star3 / max(1, len(completed)), 4),
+            "avg_leaks": round(sum(r["policy_leaks"] for r in completed) / max(1, len(completed)), 3),
+            "avg_remaining_life": round(sum(r["policy_lp"] for r in completed) / max(1, len(completed)), 3),
+            "avg_decisions": round(sum(r["decisions"] for r in completed) / max(1, len(completed)), 2),
+            "avg_dt_sec": round(sum(r["mean_dt_sec"] for r in completed) / max(1, len(completed)), 3),
+            "invalid_deploys": sum(r["invalid_deploys"] for r in results),
+        },
+        "by_stage": {
+            sid: {
+                "count": sum(1 for r in completed if r["stage_id"] == sid),
+                "clear_recall": round(sum(r["policy_clear"] for r in completed if r["stage_id"] == sid) / max(1, sum(1 for r in completed if r["stage_id"] == sid)), 4),
+                "star3_recall": round(sum(r["policy_stars"] >= 3 for r in completed if r["stage_id"] == sid) / max(1, sum(1 for r in completed if r["stage_id"] == sid)), 4),
+            }
+            for sid in sorted({r["stage_id"] for r in completed})
+        },
+        "elapsed_sec": round(time.perf_counter() - started, 1),
+        # Keep source record ids local to the pairing calculation, not in the exported report.
+        "episodes": [{k: v for k, v in r.items() if k != "record_id"} for r in results],
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the initial upstream Clean Static Core tile-policy benchmark.")
+    parser.add_argument("--records", default="records/zoot_full_actions.jsonl")
+    parser.add_argument("--ledger", required=True, help="record-level sim_to_real_audit --outcomes ledger")
+    parser.add_argument("--limit", type=int, default=0, help="0 evaluates all eligible records")
+    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--checkpoint", default="")
+    parser.add_argument("--dt", type=float, default=0.20, help="match upstream audit default")
+    parser.add_argument("--ticks-per-step", type=int, default=1)
+    parser.add_argument("--max-ticks", type=int, default=300)
+    parser.add_argument("--max-steps", type=int, default=200)
+    parser.add_argument("--max-units", type=int, default=24)
+    parser.add_argument("--preset", choices=("nano", "micro", "tiny", "small"), default="tiny")
+    parser.add_argument("--out", default="artifacts/tile_policy_clean_static_core.json")
+    args = parser.parse_args(argv)
+
+    report = run(
+        records_path=Path(args.records),
+        ledger_path=Path(args.ledger),
+        limit=args.limit,
+        seed=args.seed,
+        checkpoint=Path(args.checkpoint) if args.checkpoint else None,
+        dt=args.dt,
+        ticks_per_step=args.ticks_per_step,
+        max_ticks=args.max_ticks,
+        max_steps=args.max_steps,
+        max_units=args.max_units,
+        preset=args.preset,
+        out_path=Path(args.out),
+    )
+    print(json.dumps({k: report[k] for k in ("standard", "model_status", "records_evaluated", "completed_episodes", "incomplete_episodes", "human_audit", "policy", "elapsed_sec")}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

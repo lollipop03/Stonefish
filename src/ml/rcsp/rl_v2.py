@@ -35,7 +35,7 @@ from typing import Any, Sequence
 import torch
 import torch.nn.functional as F
 
-from src.ml.rl_model import TacticalTransformer, TransformerConfig
+from src.ml.rl_model import NUM_DIRS, TacticalTransformer, TransformerConfig
 from src.ml.rl_train import (
     MAX_STEPS_PER_EPISODE,
     PpoConfig,
@@ -49,6 +49,12 @@ from src.ml.rl_train import (
 )
 from src.ml.rcsp.reward import OutcomeState, ShapingWeights, potential
 from src.ml.rcsp.semi_mdp import SemiMdpConfig, discounted_gae, sec_discount
+from src.ml.rcsp.tile_observation import (
+    GRID_W,
+    TileAwareObservationBuilder,
+    TileAwareTokens,
+    dispatch_tile_aware_action,
+)
 
 #: Event bits from `rust/stonefish_sim/src/rl_env.rs:10-15`.
 RL_EVENT_MASK_CHANGE = 1 << 0
@@ -96,6 +102,10 @@ class V2Config:
     max_ticks: int = 300
     shaping: bool = True
     shaping_weights: ShapingWeights = field(default_factory=ShapingWeights)
+    # Use real stage tile tokens and `NativeTacticalEnv.deploy_at`. False retains the historical
+    # timing-only control for reproducing the original v1/v2 A/B runs.
+    tile_aware: bool = True
+    max_units: int = 24
 
     def semi(self) -> SemiMdpConfig:
         return SemiMdpConfig(gamma_sec=self.gamma_sec, lam=self.lam)
@@ -111,6 +121,8 @@ class V2Config:
             "steps_per_env": self.steps_per_env,
             "event_mode": self.event_mode,
             "shaping": self.shaping,
+            "tile_aware": self.tile_aware,
+            "max_units": self.max_units,
             "dt_step_sec": self.dt_step_sec,
             "gamma_step": sec_discount(self.gamma_sec, self.dt_step_sec),
             **{"semi": self.semi().describe(self.dt_step_sec)},
@@ -145,14 +157,15 @@ def shaped_step_reward(
     *,
     dt_sec: float,
     cfg: V2Config,
+    done: bool = False,
 ) -> float:
-    """Env reward (scaled) plus potential-based shaping for one decision interval."""
+    """Env reward (scaled) plus potential shaping; terminal next-state potential is zero."""
     base = float(reward) * cfg.reward_scale
     if not cfg.shaping:
         return base
     gamma_step = sec_discount(cfg.gamma_sec, dt_sec)
     phi_prev = potential(state_from_obs(prev_obs), cfg.shaping_weights)
-    phi_next = potential(state_from_obs(next_obs), cfg.shaping_weights)
+    phi_next = 0.0 if done else potential(state_from_obs(next_obs), cfg.shaping_weights)
     return base + float(gamma_step * phi_next - phi_prev)
 
 
@@ -170,6 +183,12 @@ class Transition:
     star3: float
     env_id: int
     dt_sec: float
+    model_tokens: TileAwareTokens | None = None
+    tile_pair_feats: torch.Tensor | None = None
+    dir_feats: torch.Tensor | None = None
+    deploy_valid: bool = True
+    star3_known: bool = False
+    bootstrap_value: float = 0.0
 
 
 def collect_rollout(
@@ -179,8 +198,9 @@ def collect_rollout(
     *,
     update_index: int = 0,
     generator: torch.Generator | None = None,
+    deterministic: bool = False,
 ) -> list[Transition]:
-    """Collect one rollout batch across `envs` (one episode each, truncated at `steps_per_env`)."""
+    """Collect rollouts; tile-aware envs choose a real map tile and facing on DEPLOY."""
     transitions: list[Transition] = []
     max_steps = min(cfg.steps_per_env, MAX_STEPS_PER_EPISODE)
 
@@ -188,32 +208,98 @@ def collect_rollout(
         obs, mask = env.reset()
         steps = 0
         done = False
+        builder: TileAwareObservationBuilder | None = getattr(env, "tile_observation_builder", None)
         while steps < max_steps and not done:
             k = infer_num_allies(obs)
-            tokens = flat_obs_to_tokens(obs, mask, k)
-            with torch.inference_mode():
-                action, _tile, _direction, logprob, value = model.act(
-                    tokens_to_obs_dict(tokens),
-                    lambda _u, _t=tokens: _t.pair_feats,
-                    lambda _u, _c, _t=tokens: _t.dir_feats,
-                    deterministic=False,
-                )[:5]
-            env_action = model_action_to_env(int(action), k)
-            if cfg.event_mode:
-                obs2, reward, done, mask2, elapsed = env.step_until(int(env_action), cfg.max_ticks, cfg.event_mask)
-                dt_sec = max(1, int(elapsed)) * cfg.dt
+            raw_env = getattr(env, "raw", env)
+            time_before = float(raw_env.current_time()) if hasattr(raw_env, "current_time") else None
+            if builder is not None:
+                ready_mask = env.deploy_ready_mask() if hasattr(env, "deploy_ready_mask") else None
+                tile_legal = (
+                    [env.legal_deploy_tile_mask(uid) for uid in range(min(k, builder.n_hints))]
+                    if hasattr(env, "legal_deploy_tile_mask")
+                    else None
+                )
+                tokens = builder.build(
+                    obs,
+                    mask,
+                    deploy_ready_mask=ready_mask,
+                    legal_deploy_tile_masks=tile_legal,
+                    current_time=float(raw_env.current_time()),
+                )
+                if steps == 0:
+                    if tokens.native_units != len(builder.hints):
+                        raise RuntimeError(
+                            "native slot order/count does not match deployment hints at reset: "
+                            f"native={tokens.native_units}, hints={len(builder.hints)}; "
+                            "tile-aware uid→loadout alignment would be unsafe"
+                        )
+                    if hasattr(env, "action_space_size") and env.action_space_size() != 1 + 3 * tokens.native_units:
+                        raise RuntimeError("native action-space size is inconsistent with observed ally slots")
+                model_obs = tokens.obs_dict()
+                pair_fn = lambda u, t=tokens: t.pair_features_for(u)
+                dir_fn = lambda u, tile, t=tokens: t.direction_features_for(u, tile)
             else:
-                obs2, reward, done, mask2 = env.step(int(env_action))
-                dt_sec = cfg.dt_step_sec
+                tokens = flat_obs_to_tokens(obs, mask, k)
+                model_obs = tokens_to_obs_dict(tokens)
+                pair_fn = lambda _u, t=tokens: t.pair_feats
+                dir_fn = lambda _u, _tile, t=tokens: t.dir_feats
 
-            shaped = shaped_step_reward(obs, obs2, float(reward), dt_sec=dt_sec, cfg=cfg)
+            with torch.inference_mode():
+                action, tile_idx, direction, logprob, value, pair_feats, dir_feats = model.act(
+                    model_obs,
+                    pair_fn,
+                    dir_fn,
+                    deterministic=deterministic,
+                )
+
+            if builder is not None:
+                obs2, reward, done, mask2, dt_sec, deploy_ok = dispatch_tile_aware_action(
+                    env,
+                    int(action),
+                    int(tile_idx),
+                    int(direction),
+                    policy_units=cfg.max_units,
+                    native_units=tokens.native_units,
+                    event_mode=cfg.event_mode,
+                    max_ticks=cfg.max_ticks,
+                    event_mask=cfg.event_mask,
+                    dt=cfg.dt,
+                )
+                # The Python mask is conservative; a native rejection is a correctness signal.
+                # Keep the transition (the simulator advanced), but mark it in info/history.
+            else:
+                env_action = model_action_to_env(int(action), k)
+                if cfg.event_mode:
+                    obs2, reward, done, mask2, elapsed = env.step_until(
+                        int(env_action), cfg.max_ticks, cfg.event_mask
+                    )
+                    fallback_dt = max(0, int(elapsed)) * cfg.dt
+                else:
+                    obs2, reward, done, mask2 = env.step(int(env_action))
+                    fallback_dt = cfg.dt_step_sec
+                # Use the simulator clock for both fixed and event-driven paths when available.
+                # This keeps the GAE Δt identical to the actual world transition.
+                dt_sec = (
+                    max(0.0, float(raw_env.current_time()) - time_before)
+                    if time_before is not None and hasattr(raw_env, "current_time")
+                    else fallback_dt
+                )
+
+            if builder is not None and int(action) < cfg.max_units and deploy_ok:
+                row, col = divmod(int(tile_idx), GRID_W)
+                builder.record_deploy(int(action), row, col, int(direction), float(raw_env.current_time()))
+
+            shaped = shaped_step_reward(
+                obs, obs2, float(reward), dt_sec=dt_sec, cfg=cfg, done=bool(done)
+            )
             transitions.append(
                 Transition(
                     obs=list(obs),
                     mask=list(mask),
                     action=int(action),
-                    tile=int(_tile),
-                    direction=int(_direction),
+                    tile=int(tile_idx),
+                    direction=int(direction),
                     logprob=float(logprob),
                     value=float(value),
                     reward=shaped,
@@ -221,12 +307,52 @@ def collect_rollout(
                     star3=0.0,
                     env_id=env_id,
                     dt_sec=float(dt_sec),
+                    model_tokens=tokens if builder is not None else None,
+                    # In tile-aware mode the cached pair/dir tables live on model_tokens; don't
+                    # allocate two more per-transition copies.
+                    tile_pair_feats=None if builder is not None else pair_feats.detach().cpu(),
+                    dir_feats=None if builder is not None else dir_feats.detach().cpu(),
+                    deploy_valid=deploy_ok if builder is not None and int(action) < cfg.max_units else True,
                 )
             )
             obs, mask = obs2, mask2
             steps += 1
 
-        result = env.result()
+        raw_env = getattr(env, "raw", env)
+        raw_env = getattr(env, "raw", env)
+        result = raw_env.result()
+        terminal = bool(done or raw_env.is_done())
+        bootstrap = 0.0
+        if not terminal:
+            if builder is not None:
+                ready_mask = env.deploy_ready_mask() if hasattr(env, "deploy_ready_mask") else None
+                tile_legal = (
+                    [env.legal_deploy_tile_mask(uid) for uid in range(min(infer_num_allies(obs), builder.n_hints))]
+                    if hasattr(env, "legal_deploy_tile_mask")
+                    else None
+                )
+                final_tokens = builder.build(
+                    obs,
+                    mask,
+                    deploy_ready_mask=ready_mask,
+                    legal_deploy_tile_masks=tile_legal,
+                    current_time=float(raw_env.current_time()),
+                )
+                value_obs = final_tokens.obs_dict()
+            else:
+                final_tokens = flat_obs_to_tokens(obs, mask, infer_num_allies(obs))
+                value_obs = tokens_to_obs_dict(final_tokens)
+            with torch.inference_mode():
+                encoded = model.encode(
+                    value_obs["meta"].unsqueeze(0),
+                    value_obs["tiles"].unsqueeze(0),
+                    value_obs["tile_valid"].unsqueeze(0),
+                    value_obs["units"].unsqueeze(0),
+                    value_obs["unit_valid"].unsqueeze(0),
+                    value_obs["enemies"].unsqueeze(0),
+                    value_obs["enemy_valid"].unsqueeze(0),
+                )
+                bootstrap = float(encoded[4][0].item())
         transitions.append(
             Transition(
                 obs=list(obs),
@@ -235,12 +361,14 @@ def collect_rollout(
                 tile=0,
                 direction=0,
                 logprob=0.0,
-                value=0.0,
+                value=bootstrap,
                 reward=0.0,
-                done=True,
-                star3=1.0 if (result.cleared and result.stars >= 3) else 0.0,
+                done=terminal,
+                star3=1.0 if (terminal and result.cleared and result.stars >= 3) else 0.0,
                 env_id=env_id,
                 dt_sec=1.0,
+                star3_known=terminal,
+                bootstrap_value=bootstrap,
             )
         )
     return transitions
@@ -251,7 +379,10 @@ def transitions_to_arrays(transitions: Sequence[Transition]) -> dict[str, Any]:
     live = [t for t in transitions if t.action >= 0]
     if not live:
         raise RuntimeError("no transitions collected")
-    star3 = {t.env_id: t.star3 for t in transitions if t.action < 0}
+    episode_tail = {t.env_id: t for t in transitions if t.action < 0}
+    star3 = {env_id: tail.star3 for env_id, tail in episode_tail.items()}
+    star3_known = {env_id: tail.star3_known for env_id, tail in episode_tail.items()}
+    bootstrap_values = {env_id: tail.bootstrap_value for env_id, tail in episode_tail.items()}
     return {
         "live": live,
         "rewards": torch.tensor([t.reward for t in live], dtype=torch.float32),
@@ -260,11 +391,67 @@ def transitions_to_arrays(transitions: Sequence[Transition]) -> dict[str, Any]:
         "dts": [t.dt_sec for t in live],
         "env_ids": [t.env_id for t in live],
         "star3": torch.tensor([star3.get(t.env_id, 0.0) for t in live], dtype=torch.float32),
+        "star3_valid": torch.tensor([star3_known.get(t.env_id, False) for t in live], dtype=torch.bool),
+        "bootstrap_values": bootstrap_values,
+        "policy_valid": torch.tensor([bool(t.deploy_valid) for t in live], dtype=torch.bool),
         "logprobs": torch.tensor([t.logprob for t in live], dtype=torch.float32),
         "actions": [t.action for t in live],
         "tiles": [t.tile for t in live],
         "dirs": [t.direction for t in live],
+        "model_tokens": [t.model_tokens for t in live],
+        "tile_pair_feats": [t.tile_pair_feats for t in live],
+        "dir_feats": [t.dir_feats for t in live],
+        "invalid_deploys": sum(
+            1 for t in live if 0 <= t.action < (t.model_tokens.controllable_units if t.model_tokens is not None else 0) and not t.deploy_valid
+        ),
     }
+
+
+def _collate_tile_aware_batch(arrays: dict[str, Any]) -> dict[str, torch.Tensor]:
+    """Collate fixed-size TileAwareTokens and the chosen action's candidate features."""
+    tokens: list[TileAwareTokens | None] = arrays["model_tokens"]
+    if not tokens or any(t is None for t in tokens):
+        raise ValueError("tile-aware PPO batch must contain TileAwareTokens for every transition")
+    rows: list[TileAwareTokens] = [t for t in tokens if t is not None]
+    keys = ("meta", "tiles", "tile_valid", "units", "unit_valid", "enemies", "enemy_valid", "action_mask")
+    batch = {key: torch.stack([getattr(t, key) for t in rows]) for key in keys}
+
+    selected_masks: list[torch.Tensor] = []
+    selected_dir_masks: list[torch.Tensor] = []
+    pair_features: list[torch.Tensor] = []
+    dir_features: list[torch.Tensor] = []
+    for token, action, tile in zip(rows, arrays["actions"], arrays["tiles"]):
+        if 0 <= int(action) < token.tile_action_mask.shape[0]:
+            mask = token.tile_action_mask[int(action)].clone()
+            if not bool(mask.any()):
+                # Non-deploy actions use a harmless fallback; their pointer terms are gated out.
+                mask[0] = True
+        else:
+            mask = torch.zeros(token.tile_action_mask.shape[1], dtype=torch.bool)
+            mask[0] = True
+        selected_masks.append(mask)
+        if 0 <= int(action) < token.tile_action_mask.shape[0] and 0 <= int(tile) < token.tile_action_mask.shape[1]:
+            dm = token.direction_action_mask[int(action), int(tile)].clone()
+            if not bool(dm.any()):
+                dm[0] = True
+            selected_dir_masks.append(dm)
+            pair_features.append(token.pair_feats[int(action)].float())
+            dir_features.append(token.dir_feats[int(action), int(tile)].float())
+        else:
+            dm = torch.zeros(NUM_DIRS, dtype=torch.bool)
+            dm[0] = True
+            selected_dir_masks.append(dm)
+            pair_features.append(torch.zeros_like(token.pair_feats[0]).float())
+            dir_features.append(torch.zeros_like(token.dir_feats[0, 0]).float())
+    batch["tile_action_mask"] = torch.stack(selected_masks)
+    batch["tile_mask_all"] = torch.stack([t.tile_action_mask for t in rows])
+    batch["direction_action_mask"] = torch.stack(selected_dir_masks)
+    batch["tile_pair_feats"] = torch.stack(pair_features)
+    batch["dir_feats"] = torch.stack(dir_features)
+    batch["act_id"] = torch.tensor(arrays["actions"], dtype=torch.long)
+    batch["t_act"] = torch.tensor(arrays["tiles"], dtype=torch.long)
+    batch["d_act"] = torch.tensor(arrays["dirs"], dtype=torch.long)
+    return batch
 
 
 def gae_per_env(arrays: dict[str, Any], cfg: V2Config) -> tuple[torch.Tensor, torch.Tensor]:
@@ -283,7 +470,7 @@ def gae_per_env(arrays: dict[str, Any], cfg: V2Config) -> tuple[torch.Tensor, to
             [arrays["dts"][i] for i in idxs],
             config=cfg.semi(),
             dones=[bool(dones[i] > 0.5) for i in idxs],
-            last_value=0.0,
+            last_value=float(arrays.get("bootstrap_values", {}).get(int(arrays["env_ids"][idxs[-1]]), 0.0)),
         )
         adv[idxs] = torch.tensor(res.advantages, dtype=torch.float32)
     returns = adv + values
@@ -303,14 +490,24 @@ def ppo_update(
     if n > 1:
         adv = (adv - adv.mean()) / (adv.std() + 1e-6)
 
-    rollout = Rollout(
-        tokens=[flat_obs_to_tokens(t.obs, t.mask, infer_num_allies(t.obs)) for t in live],
-        actions=list(arrays["actions"]),
-        t_acts=list(arrays["tiles"]),
-        d_acts=list(arrays["dirs"]),
-    )
-    batch = _batch_from_rollout(rollout)
+    has_tile_tokens = [t is not None for t in arrays["model_tokens"]]
+    if any(has_tile_tokens) and not all(has_tile_tokens):
+        raise ValueError("mixed tile-aware and timing-only transitions in one PPO batch")
+    if cfg.tile_aware and not all(has_tile_tokens):
+        raise ValueError("cfg.tile_aware=True but a transition lacks TileAwareTokens")
+    if all(has_tile_tokens):
+        batch = _collate_tile_aware_batch(arrays)
+    else:
+        rollout = Rollout(
+            tokens=[flat_obs_to_tokens(t.obs, t.mask, infer_num_allies(t.obs)) for t in live],
+            actions=list(arrays["actions"]),
+            t_acts=list(arrays["tiles"]),
+            d_acts=list(arrays["dirs"]),
+        )
+        batch = _batch_from_rollout(rollout)
     star3_target = arrays["star3"]
+    star3_valid = arrays.get("star3_valid", torch.ones_like(star3_target, dtype=torch.bool))
+    policy_valid = arrays.get("policy_valid", torch.ones(n, dtype=torch.bool))
     old_logprobs = arrays["logprobs"]
     old_values = arrays["values"]
 
@@ -323,13 +520,28 @@ def ppo_update(
                 {k: v[mb] for k, v in batch.items()}, return_star3_logit=True
             )
             mb_adv = adv[mb]
+            valid_policy = policy_valid[mb].float()
+            valid_count = valid_policy.sum().clamp_min(1.0)
             ratio = torch.exp(torch.clamp(logprob - old_logprobs[mb], -20.0, 20.0))
-            pg = -torch.min(ratio * mb_adv, torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * mb_adv).mean()
+            pg_items = -torch.minimum(
+                ratio * mb_adv,
+                torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * mb_adv,
+            )
+            pg = (pg_items * valid_policy).sum() / valid_count
+            entropy_mean = (entropy * valid_policy).sum() / valid_count
             old_v = old_values[mb]
             v_clipped = old_v + (value - old_v).clamp(-cfg.clip, cfg.clip)
             v_loss = 0.5 * torch.max((value - returns[mb]).pow(2), (v_clipped - returns[mb]).pow(2)).mean()
-            aux = F.binary_cross_entropy_with_logits(star3_logit, star3_target[mb])
-            loss = pg + cfg.value_coef * v_loss - cfg.entropy_coef * entropy.mean() + cfg.aux_s3_coef * aux
+            s3_mask = star3_valid[mb].float()
+            s3_count = s3_mask.sum()
+            if bool(s3_count.item() > 0):
+                s3_items = F.binary_cross_entropy_with_logits(
+                    star3_logit, star3_target[mb], reduction="none"
+                )
+                aux = (s3_items * s3_mask).sum() / s3_count
+            else:
+                aux = torch.zeros((), dtype=star3_logit.dtype, device=star3_logit.device)
+            loss = pg + cfg.value_coef * v_loss - cfg.entropy_coef * entropy_mean + cfg.aux_s3_coef * aux
             if not torch.isfinite(loss):
                 continue
             optimizer.zero_grad()
@@ -340,7 +552,9 @@ def ppo_update(
                 "policy_loss": round(float(pg.item()), 4),
                 "value_loss": round(float(v_loss.item()), 4),
                 "aux_s3_loss": round(float(aux.item()), 4),
-                "entropy": round(float(entropy.mean().item()), 4),
+                "entropy": round(float(entropy_mean.item()), 4),
+                "invalid_policy_rows": int((valid_policy < 0.5).sum().item()),
+                "star3_supervised_rows": int(s3_count.item()),
                 "mean_dt_sec": round(sum(arrays["dts"]) / n, 3),
             }
     return stats
@@ -358,6 +572,7 @@ def train_v2(
     from src.ml.rl_train import episode_hints as _hints  # local import keeps the module light
     from src.operators.loadout import LoadoutSimilarityEngine
     from src.sim.native_bridge import make_native_rl_env
+    from src.sim.native_rl_env import NativeTacticalEnv
     from src.sim.stage import StageRepository
 
     torch.manual_seed(cfg.seed)
@@ -379,14 +594,26 @@ def train_v2(
             hints = _hints(stage, eng, cfg.squad_size, seed=cfg.seed + 1000 * update + env_id)
             if not hints:
                 continue
-            envs.append(
-                make_native_rl_env(
+            if cfg.tile_aware:
+                env = NativeTacticalEnv(
                     stage,
                     hints,
                     dt=cfg.dt,
                     ticks_per_step=cfg.ticks_per_step,
                 )
-            )
+                env.tile_observation_builder = TileAwareObservationBuilder(
+                    stage,
+                    hints,
+                    max_units=cfg.max_units,
+                )
+            else:
+                env = make_native_rl_env(
+                    stage,
+                    hints,
+                    dt=cfg.dt,
+                    ticks_per_step=cfg.ticks_per_step,
+                )
+            envs.append(env)
         if not envs:
             raise RuntimeError("no environments built - check stages / squad size")
 
@@ -399,6 +626,7 @@ def train_v2(
             "transitions": len(arrays["live"]),
             "decisions_per_env": round(len(arrays["live"]) / len(envs), 2),
             "episodes_3star": clears,
+            "invalid_deploys": arrays.get("invalid_deploys", 0),
             **stats,
         }
         history.append(entry)
@@ -435,6 +663,7 @@ def v1_config(**overrides: Any) -> V2Config:
     base = V2Config(
         event_mode=False,
         shaping=False,
+        tile_aware=False,
         gamma_sec=0.99,
         updates=overrides.pop("updates", 40),
     )

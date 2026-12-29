@@ -63,6 +63,15 @@ def test_leaking_life_points_is_penalised_by_the_potential():
     assert leak < -0.1
 
 
+def test_terminal_shaping_zeroes_next_potential():
+    from src.ml.rcsp.reward import potential
+
+    cfg = V2Config(shaping=True, reward_scale=0.0, gamma_sec=0.999)
+    prev, terminal = _obs(kill=0.4), _obs(kill=1.0, lp=1.0)
+    shaped = shaped_step_reward(prev, terminal, 0.0, dt_sec=2.0, cfg=cfg, done=True)
+    assert shaped == pytest.approx(-potential(state_from_obs(prev), cfg.shaping_weights))
+
+
 def test_discounted_shaping_telescopes_to_the_boundary_terms():
     """D_T·Φ_T − Φ_0 must equal the *discounted* sum of step shaping.
 
@@ -99,7 +108,7 @@ def _transition(env_id: int, reward: float, value: float, done: bool, dt: float,
 def test_transitions_to_arrays_drops_label_rows_and_keeps_env_ids():
     label = Transition(
         obs=_obs(), mask=[True] * 4, action=-1, tile=0, direction=0, logprob=0.0, value=0.0,
-        reward=0.0, done=True, star3=1.0, env_id=0, dt_sec=1.0,
+        reward=0.0, done=True, star3=1.0, env_id=0, dt_sec=1.0, star3_known=True,
     )
     transitions = [
         _transition(0, 1.0, 0.5, False, 1.0),
@@ -113,6 +122,7 @@ def test_transitions_to_arrays_drops_label_rows_and_keeps_env_ids():
     assert list(arrays["rewards"].numpy()) == [1.0, 2.0, 3.0]
     # every live transition of env 0 carries that episode's 3★ label
     assert list(arrays["star3"].numpy()) == [1.0, 0.0, 1.0]
+    assert list(arrays["star3_valid"].numpy()) == [True, False, True]
 
 
 def test_gae_matches_the_per_environment_reference():
@@ -150,6 +160,22 @@ def test_gae_matches_the_per_environment_reference():
     assert float(adv[5]) == pytest.approx(float(env1.advantages[2]), rel=1e-6)
 
 
+def test_truncated_episode_bootstraps_gae_and_does_not_fake_star3_label():
+    transitions = [
+        _transition(0, reward=1.0, value=2.0, done=False, dt=1.0),
+        Transition(
+            obs=_obs(), mask=[True] * 4, action=-1, tile=0, direction=0,
+            logprob=0.0, value=5.0, reward=0.0, done=False, star3=0.0,
+            env_id=0, dt_sec=1.0, star3_known=False, bootstrap_value=5.0,
+        ),
+    ]
+    arrays = transitions_to_arrays(transitions)
+    adv, _returns = gae_per_env(arrays, V2Config(gamma_sec=0.9, lam=0.95))
+    # δ = reward + gamma * V(next) - V(now) = 1 + .9*5 - 2 = 3.5.
+    assert float(adv[0]) == pytest.approx(3.5)
+    assert not bool(arrays["star3_valid"][0])
+
+
 def test_gae_uses_per_transition_dt():
     """A 4 s interval must discount ~4x as much as a 1 s interval."""
     short = transitions_to_arrays(
@@ -169,6 +195,7 @@ def test_v1_config_is_the_control_arm():
     cfg = v1_config(updates=3)
     assert cfg.event_mode is False
     assert cfg.shaping is False
+    assert cfg.tile_aware is False
     assert cfg.gamma_sec == pytest.approx(0.99)
     # 1 s steps -> per-step factor equals the v1 trainer's gamma
     assert cfg.describe()["gamma_step"] == pytest.approx(0.99)

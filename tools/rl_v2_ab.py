@@ -115,6 +115,7 @@ def run(
             event_mode=False,
             shaping=False,
             gamma_sec=0.99,
+            tile_aware=False,
         ),
         # v2: this branch (event-driven, per-second discount, potential shaping)
         "v2_event_gammasec_shaped": V2Config(
@@ -124,6 +125,7 @@ def run(
             event_mode=True,
             shaping=True,
             gamma_sec=0.999,
+            tile_aware=False,
         ),
     }
 

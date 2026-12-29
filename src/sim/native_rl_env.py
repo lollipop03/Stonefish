@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Sequence
 
 from src.core.ranges import get_loadout_range_offsets, project_range_to_grid
+from src.ml.d4_augment import d4_stage_is_mirrored, mirror_range_offsets
 
 if TYPE_CHECKING:  # pragma: no cover
     from src.core.roster import UserRoster
@@ -55,6 +56,9 @@ def range_cells_for(
     rows = len(stage.tile_grid)
     cols = len(stage.tile_grid[0]) if rows else 0
     base_off, skill_off, _base_label, _skill_label = get_loadout_range_offsets(loadout)
+    if d4_stage_is_mirrored(stage.stage_id):
+        base_off = mirror_range_offsets(base_off)
+        skill_off = mirror_range_offsets(skill_off)
     base = project_range_to_grid(row, col, direction, base_off, rows, cols)
     skill = project_range_to_grid(row, col, direction, skill_off, rows, cols) or base
     return base, skill
@@ -62,13 +66,14 @@ def range_cells_for(
 
 @dataclass(frozen=True)
 class DeployCall:
-    """Result of `NativeTacticalEnv.step_deploy`."""
+    """Result of `NativeTacticalEnv.step_deploy[_until]`."""
 
     ok: bool
     obs: list[float]
     reward: float
     done: bool
     mask: list[bool]
+    elapsed_ticks: int = 0
 
 
 def build_env(
@@ -79,6 +84,7 @@ def build_env(
     dt: float = 0.25,
     ticks_per_step: int = 1,
     level_json: dict[str, Any] | None = None,
+    challenge_mode: bool = False,
 ) -> Any:
     """Compile `placements` into an episode and return a raw `NativeBattleEnv`."""
     from src.sim.native_bridge import make_native_rl_env
@@ -88,6 +94,7 @@ def build_env(
         placements,
         level_json=level_json,
         roster=roster,
+        challenge_mode=challenge_mode,
         dt=dt,
         ticks_per_step=ticks_per_step,
     )
@@ -106,6 +113,7 @@ class NativeTacticalEnv:
         dt: float = 0.25,
         ticks_per_step: int = 1,
         level_json: dict[str, Any] | None = None,
+        challenge_mode: bool = False,
     ) -> None:
         self.stage = stage
         self.roster = roster
@@ -118,6 +126,7 @@ class NativeTacticalEnv:
             dt=dt,
             ticks_per_step=ticks_per_step,
             level_json=level_json,
+            challenge_mode=challenge_mode,
         )
 
     # -- passthrough surface -------------------------------------------------------------------
@@ -130,6 +139,12 @@ class NativeTacticalEnv:
 
     def step(self, action: int) -> tuple[list[float], float, bool, list[bool]]:
         return self._env.step(action)
+
+    def step_until(
+        self, action: int, max_ticks: int = 300, event_mask: int = 63
+    ) -> tuple[list[float], float, bool, list[bool], int]:
+        """Advance to the next native tactical event (upstream issue #14 implementation)."""
+        return self._env.step_until(action, max_ticks=max_ticks, event_mask=event_mask)
 
     def wait(self, ticks: int | None = None) -> tuple[list[float], float, bool, list[bool]]:
         return self._env.wait(ticks)
@@ -146,6 +161,17 @@ class NativeTacticalEnv:
     def current_time(self) -> float:
         return self._env.current_time()
 
+    def result(self) -> Any:
+        return self._env.result()
+
+    def deploy_ready_mask(self) -> list[bool]:
+        """Native tile-independent deploy readiness; combine with the Python per-tile mask."""
+        return list(self._env.deploy_ready_mask())
+
+    def legal_deploy_tile_mask(self, uid: int) -> list[bool]:
+        """Exact native legality over all row-major stage cells for one unit slot."""
+        return list(self._env.legal_deploy_tile_mask(int(uid)))
+
     def is_done(self) -> bool:
         return self._env.is_done()
 
@@ -158,3 +184,28 @@ class NativeTacticalEnv:
             uid, row, col, direction, base_cells=base, skill_cells=skill
         )
         return DeployCall(ok=ok, obs=obs, reward=reward, done=done, mask=mask)
+
+    def step_deploy_until(
+        self,
+        uid: int,
+        row: int,
+        col: int,
+        direction: int,
+        *,
+        max_ticks: int = 300,
+        event_mask: int = 63,
+    ) -> DeployCall:
+        """Deploy at a policy-selected tile, then advance to the next event window."""
+        loadout = self.loadouts[uid]
+        base, skill = range_cells_for(self.stage, loadout, row, col, direction)
+        ok, obs, reward, done, mask, elapsed = self._env.deploy_at_until(
+            uid,
+            row,
+            col,
+            direction,
+            max_ticks=max_ticks,
+            event_mask=event_mask,
+            base_cells=base,
+            skill_cells=skill,
+        )
+        return DeployCall(ok=ok, obs=obs, reward=reward, done=done, mask=mask, elapsed_ticks=int(elapsed))

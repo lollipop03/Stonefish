@@ -1,0 +1,549 @@
+"""Tile-aware observation and legality adapter for the RCSP tactical policy.
+
+The v1 tokenizer in ``src/ml/rl_train.py`` deliberately creates one dummy tile per unit and
+sets ``tile_action_mask = eye(K)``. That is suitable for timing-only PPO but it prevents the
+policy from choosing a deployment location. This adapter instead:
+
+* encodes the actual stage grid into the model's 26-d tile tokens;
+* encodes real loadout features into the static 24-d unit prefix and maps the native 10-float
+  ally observation into the model's *dynamic* 20-d suffix;
+* enumerates legal ``(tile, direction)`` candidates with Stonefish's existing placement
+  candidate function, exposes legal tile masks, and retains direction-conditioned features;
+* pads to fixed model dimensions, so PPO minibatches can mix stages and runtime token counts.
+
+The Rust kernel remains authoritative: ``deploy_at`` validates the selected cell again. The
+Python mask is a conservative pre-mask, not a substitute for native legality.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+import numpy as np
+import torch
+
+from src.ml.active_learner import _classify_unit_role
+from src.ml.placement_transformer import (
+    ROLE_TO_IDX,
+    enumerate_operator_candidates,
+    extract_stage_map_context,
+)
+from src.ml.rl_model import (
+    DIR_FEAT_DIM,
+    ENEMY_DIM,
+    GRID_H,
+    GRID_W,
+    META_COL_ACTIVE_FRAC,
+    META_DIM,
+    NUM_DIRS,
+    PAIR_TILE_FEAT_DIM,
+    TILE_DIM,
+    UNIT_DIM,
+    UNIT_STATIC_DIM,
+)
+from src.ml.rl_train import ENEMY_FLAT_DIM, GLOBAL_FLAT_DIM, NUM_ENEMY_SPECS, ALLY_FLAT_DIM
+
+MAX_TILE_TOKENS = GRID_H * GRID_W
+
+
+@dataclass
+class TileAwareTokens:
+    """One model-ready state. All tensors have fixed dimensions for PPO collation."""
+
+    meta: torch.Tensor                    # (32,)
+    tiles: torch.Tensor                   # (192, 26)
+    tile_valid: torch.Tensor              # (192,)
+    units: torch.Tensor                   # (max_units, 44)
+    unit_valid: torch.Tensor              # (max_units,)
+    enemies: torch.Tensor                 # (12, 22)
+    enemy_valid: torch.Tensor             # (12,)
+    action_mask: torch.Tensor             # (3*max_units+2,)
+    tile_action_mask: torch.Tensor        # (max_units, 192)
+    direction_action_mask: torch.Tensor   # (max_units, 192, 4)
+    pair_feats: torch.Tensor              # (max_units, 192, 12), episode-static cache
+    dir_feats: torch.Tensor               # (max_units, 192, 4, 9), episode-static cache
+    native_units: int                     # current Rust slot count (operators + runtime tokens)
+    controllable_units: int               # initial operator slots with known loadouts
+
+    def obs_dict(self) -> dict[str, torch.Tensor]:
+        return {
+            "meta": self.meta,
+            "tiles": self.tiles,
+            "tile_valid": self.tile_valid,
+            "units": self.units,
+            "unit_valid": self.unit_valid,
+            "enemies": self.enemies,
+            "enemy_valid": self.enemy_valid,
+            "action_mask": self.action_mask,
+            "tile_action_mask": self.tile_action_mask,
+            "direction_action_mask": self.direction_action_mask,
+        }
+
+    def pair_features_for(self, unit_idx: int) -> torch.Tensor:
+        return self.pair_feats[unit_idx]
+
+    def direction_features_for(self, unit_idx: int, tile_idx: int) -> torch.Tensor:
+        return self.dir_feats[unit_idx, tile_idx]
+
+
+class TileAwareObservationBuilder:
+    """Stage-static candidate cache + native-observation-to-token projection."""
+
+    def __init__(
+        self,
+        stage: Any,
+        hints: Sequence[Any],
+        *,
+        max_units: int = 24,
+    ) -> None:
+        if max_units <= 0:
+            raise ValueError("max_units must be positive")
+        self.stage = stage
+        self.hints = list(hints)
+        self.max_units = int(max_units)
+        self.rows = len(stage.tile_grid)
+        self.cols = len(stage.tile_grid[0]) if self.rows else 0
+        if self.rows > GRID_H or self.cols > GRID_W:
+            raise ValueError(
+                f"stage grid {self.rows}x{self.cols} exceeds RL encoder grid {GRID_H}x{GRID_W}"
+            )
+        if len(self.hints) > self.max_units:
+            raise ValueError(f"{len(self.hints)} operator hints exceed max_units={self.max_units}")
+
+        self.map_ctx = extract_stage_map_context(stage)
+        self.n_hints = len(self.hints)
+        self.tiles_static = torch.zeros((MAX_TILE_TOKENS, TILE_DIM), dtype=torch.float32)
+        self.tile_valid = torch.zeros((MAX_TILE_TOKENS,), dtype=torch.bool)
+        self.base_tile_legal = torch.zeros((self.max_units, MAX_TILE_TOKENS), dtype=torch.bool)
+        self.base_pair_feats = torch.zeros(
+            (self.max_units, MAX_TILE_TOKENS, PAIR_TILE_FEAT_DIM), dtype=torch.float32
+        )
+        self.base_dir_feats = torch.zeros(
+            (self.max_units, MAX_TILE_TOKENS, NUM_DIRS, DIR_FEAT_DIM), dtype=torch.float32
+        )
+        self.base_dir_legal = torch.zeros(
+            (self.max_units, MAX_TILE_TOKENS, NUM_DIRS), dtype=torch.bool
+        )
+        self.unit_static = torch.zeros((self.max_units, UNIT_STATIC_DIM), dtype=torch.float32)
+        self.unit_directions = [int(getattr(h, "direction", 0)) % NUM_DIRS for h in self.hints]
+        self.deploy_counts = [0 for _ in range(self.max_units)]
+        self.last_deploy_time = [0.0 for _ in range(self.max_units)]
+        self.current_time = 0.0
+        self._build_map_tokens()
+        self._build_operator_tokens_and_candidates()
+
+    @staticmethod
+    def _tile_flat(row: int, col: int) -> int:
+        return int(row) * GRID_W + int(col)
+
+    def _build_map_tokens(self) -> None:
+        """Use the repository's actual StageProfile/map features, not a synthetic 10x15 grid."""
+        ctx = self.map_ctx
+        rows, cols = self.rows, self.cols
+        diag = max(1.0, float(np.hypot(rows, cols)))
+        for r in range(rows):
+            for c in range(cols):
+                idx = self._tile_flat(r, c)
+                cell = self.stage.tile_grid[r][c]
+                buildable = str(getattr(cell, "buildable_type", "NONE"))
+                feats = self.tiles_static[idx]
+                feats[0] = r / max(1.0, rows - 1.0)
+                feats[1] = c / max(1.0, cols - 1.0)
+                feats[2] = float(buildable in ("MELEE", "ALL"))
+                feats[3] = float(buildable in ("RANGED", "ALL"))
+                ground = float(ctx.ground_hits[r, c])
+                fly = float(ctx.fly_hits[r, c])
+                feats[4] = min(1.0, (ground + fly) / 3.0)
+                feats[5] = min(1.0, ground / 3.0)
+                feats[6] = min(1.0, fly / 3.0)
+                feats[7] = float(ctx.danger_map.threat_at(r, c))
+                feats[8] = float(ctx.danger_map.exposure_at(r, c))
+                r0, r1 = max(0, r - 1), min(rows, r + 2)
+                c0, c1 = max(0, c - 1), min(cols, c + 2)
+                local = ctx.danger_map.enemy_threat[r0:r1, c0:c1]
+                feats[9] = float(local.mean()) if local.size else 0.0
+                exact = ctx.tile_to_idx.get((r, c))
+                if exact is not None:
+                    static = ctx.tile_features[exact]
+                    feats[10] = float(static[18])
+                    feats[11] = float(static[19])
+                    # Same two urgency channels as the existing RL model. The placement map
+                    # encoder does not expose first-arrival-by-tile, so leave them zero rather
+                    # than invent timing labels.
+                else:
+                    goals = ctx.goal_cells
+                    spawns = ctx.spawn_cells
+                    feats[10] = min(
+                        (float(np.hypot(r - gr, c - gc)) / diag for gr, gc in goals),
+                        default=1.0,
+                    )
+                    feats[11] = min(
+                        (float(np.hypot(r - sr, c - sc)) / diag for sr, sc in spawns),
+                        default=1.0,
+                    )
+                # Tile feature 12 is a choke indicator. We leave it neutral (0) until the
+                # stage parser supplies a verified movement-connectivity mask.
+                feats[12] = 0.0
+                self.tile_valid[idx] = True
+
+    def _encode_unit_static(self, unit_idx: int, hint: Any) -> None:
+        """A documented semantic layout; keep the model's relied-on columns stable.
+
+        The old tokenizer accidentally copied the native 10-float dynamic slice into columns
+        0:10 (static features). Here static loadout features occupy 0:24 and native live values
+        go into the proper `UNIT_STATIC_DIM + offset` columns in `build()`.
+        """
+        feat = hint.loadout.features
+        role = str(hint.role_tag or _classify_unit_role(hint.loadout))
+        role_idx = ROLE_TO_IDX.get(role)
+        if role_idx is not None:
+            self.unit_static[unit_idx, role_idx] = 1.0
+        # Column 7 is reserved for the legacy melee/ground role bit. The policy explicitly
+        # consumes column 8 as ranged and columns 15/20/23 below as DP-gen/infinite/refund.
+        self.unit_static[unit_idx, 7] = float(feat.get("is_ranged", 0.0) < 0.5)
+        self.unit_static[unit_idx, 8] = float(feat.get("is_ranged", 0.0))
+        self.unit_static[unit_idx, 9] = float(feat.get("active_is_heal", 0.0))
+        self.unit_static[unit_idx, 10] = float(feat.get("high_ground_melee", 0.0))
+        self.unit_static[unit_idx, 11] = float(feat.get("cap_shift", 0.0))
+        self.unit_static[unit_idx, 12] = float(feat.get("active_block", 0.0) >= 3.0)
+        self.unit_static[unit_idx, 13] = float(feat.get("has_combat_summon", 0.0))
+        self.unit_static[unit_idx, 14] = min(1.5, float(feat.get("cost", 0.0)) / 40.0)
+        self.unit_static[unit_idx, 15] = float(feat.get("cap_dp_gen", 0.0))
+        self.unit_static[unit_idx, 16] = min(1.5, float(feat.get("active_block", 0.0)) / 4.0)
+        self.unit_static[unit_idx, 17] = min(1.5, float(feat.get("active_range_tiles", 0.0)) / 16.0)
+        self.unit_static[unit_idx, 18] = min(1.5, max(0.0, float(feat.get("range_expansion", 0.0)) / 12.0))
+        self.unit_static[unit_idx, 19] = min(2.0, float(feat.get("combined_cycle_dps", 0.0)) / 2500.0)
+        self.unit_static[unit_idx, 20] = float(feat.get("is_infinite", 0.0))
+        self.unit_static[unit_idx, 21] = float(feat.get("is_manual", 0.0))
+        self.unit_static[unit_idx, 22] = min(1.5, float(feat.get("sp_cost", 0.0)) / 100.0)
+        self.unit_static[unit_idx, 23] = min(1.5, float(feat.get("dp_refund_ratio", 0.0)))
+
+    def _build_operator_tokens_and_candidates(self) -> None:
+        empty: set[tuple[int, int]] = set()
+        for u, hint in enumerate(self.hints):
+            self._encode_unit_static(u, hint)
+            phase = int(getattr(hint.loadout.operator, "max_phase", 2))
+            role = str(hint.role_tag or _classify_unit_role(hint.loadout))
+            candidates, _base_range_id, _skill_label = enumerate_operator_candidates(
+                self.map_ctx,
+                hint.loadout,
+                role,
+                phase,
+                used_tiles=empty,
+                melee_placed=empty,
+                ranged_placed=empty,
+                melee_engage_tiles=empty,
+                all_placed=empty,
+            )
+            best_score = np.full((MAX_TILE_TOKENS,), -np.inf, dtype=np.float32)
+            for candidate in candidates:
+                tile_idx = self._tile_flat(candidate.row, candidate.col)
+                if not (0 <= tile_idx < MAX_TILE_TOKENS):
+                    continue
+                # An empty range projection means deploy_at would silently retain the template
+                # range; do not expose that no-op facing as a policy action.
+                if not candidate.base_cells:
+                    continue
+                self.base_tile_legal[u, tile_idx] = True
+                self.base_dir_legal[u, tile_idx, int(candidate.direction) % NUM_DIRS] = True
+                score = float(candidate.physics_score)
+                if score >= best_score[tile_idx]:
+                    best_score[tile_idx] = score
+                    self.base_pair_feats[u, tile_idx, :10] = torch.as_tensor(
+                        candidate.action_feats, dtype=torch.float32
+                    )
+                    self.base_pair_feats[u, tile_idx, 10] = float(np.tanh(score / 10.0))
+                    self.base_pair_feats[u, tile_idx, 11] = 1.0
+                d = int(candidate.direction) % NUM_DIRS
+                dfeat = self.base_dir_feats[u, tile_idx, d]
+                dfeat.zero_()
+                dfeat[d] = 1.0
+                action = candidate.action_feats
+                # Direction-specific tactical context, plus a bounded prior. All 4 facings are
+                # enumerated for every legal tile by `enumerate_operator_candidates`.
+                dfeat[4] = float(action[0])
+                dfeat[5] = float(action[2])
+                dfeat[6] = float(action[4])
+                dfeat[7] = float(action[6])
+                dfeat[8] = float(np.tanh(score / 10.0))
+
+    @staticmethod
+    def _flat(mask: Sequence[bool], idx: int) -> bool:
+        return bool(mask[idx]) if 0 <= idx < len(mask) else False
+
+    def record_deploy(self, unit_idx: int, row: int, col: int, direction: int, time_sec: float) -> None:
+        """Remember dynamic fields omitted by the Rust flat observation (facing/deploy count/time)."""
+        if not 0 <= unit_idx < self.n_hints:
+            return
+        self.unit_directions[unit_idx] = int(direction) % NUM_DIRS
+        self.deploy_counts[unit_idx] += 1
+        self.last_deploy_time[unit_idx] = float(time_sec)
+        self.current_time = float(time_sec)
+
+    def build(
+        self,
+        native_obs: Sequence[float],
+        native_mask: Sequence[bool],
+        *,
+        deploy_ready_mask: Sequence[bool] | None = None,
+        legal_deploy_tile_masks: Sequence[Sequence[bool]] | None = None,
+        current_time: float | None = None,
+    ) -> TileAwareTokens:
+        """Project one Rust observation and action mask into the real tile/operator tokens.
+
+        Runtime-created token slots may make native K grow after reset. The model sees the first
+        `max_units` slots; any surplus is left to the simulator's automatic token behavior and is
+        never exposed as an unconditioned policy action.
+        """
+        k_native = max(0, (len(native_obs) - GLOBAL_FLAT_DIM - NUM_ENEMY_SPECS * ENEMY_FLAT_DIM) // ALLY_FLAT_DIM)
+        k = min(k_native, self.max_units)
+        native_obs_t = torch.as_tensor(native_obs, dtype=torch.float32)
+        if current_time is not None:
+            self.current_time = float(current_time)
+        meta = torch.zeros((META_DIM,), dtype=torch.float32)
+        meta[:GLOBAL_FLAT_DIM] = native_obs_t[:GLOBAL_FLAT_DIM]
+        # Reserve meta 8:12 for static map-size / deployable ratios; the remaining static
+        # and dynamic channels are zero until the Rust observation grows beyond its v1 layout.
+        meta[8] = self.rows / GRID_H
+        meta[9] = self.cols / GRID_W
+        meta[10] = min(1.0, len(self.map_ctx.tactical_tiles) / MAX_TILE_TOKENS)
+        meta[11] = min(1.0, len(self.hints) / max(1, self.max_units))
+        # The actor's retreat head explicitly consumes the live deployment fraction.
+        meta[META_COL_ACTIVE_FRAC] = native_obs_t[5] if len(native_obs_t) > 5 else 0.0
+
+        tiles = self.tiles_static.clone()
+        tile_action_mask = self.base_tile_legal.clone()
+        direction_action_mask = self.base_dir_legal
+        units = torch.zeros((self.max_units, UNIT_DIM), dtype=torch.float32)
+        unit_valid = torch.zeros((self.max_units,), dtype=torch.bool)
+        enemies = torch.zeros((NUM_ENEMY_SPECS, ENEMY_DIM), dtype=torch.float32)
+        enemy_valid = torch.zeros((NUM_ENEMY_SPECS,), dtype=torch.bool)
+
+        ally_start = GLOBAL_FLAT_DIM
+        for u in range(k):
+            start = ally_start + u * ALLY_FLAT_DIM
+            chunk = native_obs_t[start : start + ALLY_FLAT_DIM]
+            unit_valid[u] = True
+            if u < self.n_hints:
+                units[u, :UNIT_STATIC_DIM] = self.unit_static[u]
+            # Native dynamic fields: deployed, hp, sp, skill-active, cooldown, cost,
+            # blocked count, normalized row, normalized col, ready-to-deploy.
+            if len(chunk) >= ALLY_FLAT_DIM:
+                dyn = UNIT_STATIC_DIM
+                units[u, dyn + 0] = chunk[9]                    # ready
+                units[u, dyn + 1] = chunk[0]                    # deployed
+                units[u, dyn + 2] = chunk[4]                    # redeploy cooldown fraction
+                units[u, dyn + 3] = chunk[3]                    # skill active
+                units[u, dyn + 6] = chunk[1]                    # HP ratio
+                units[u, dyn + 9] = chunk[2]                    # SP fraction / readiness proxy
+                units[u, dyn + 5] = chunk[5]                    # current deploy cost / 40
+                units[u, dyn + 15] = chunk[7]
+                units[u, dyn + 16] = chunk[8]
+                if u < self.n_hints:
+                    units[u, dyn + 17] = self.unit_directions[u] / 3.0
+                    units[u, dyn + 18] = min(1.0, self.deploy_counts[u] / 3.0)
+                    units[u, dyn + 19] = (
+                        min(1.0, max(0.0, self.current_time - self.last_deploy_time[u]) / 180.0)
+                        if chunk[0] > 0.5
+                        else 0.0
+                    )
+
+        enemy_start = ally_start + ALLY_FLAT_DIM * k_native
+        for e in range(NUM_ENEMY_SPECS):
+            start = enemy_start + e * ENEMY_FLAT_DIM
+            chunk = native_obs_t[start : start + ENEMY_FLAT_DIM]
+            if len(chunk) < ENEMY_FLAT_DIM:
+                break
+            enemies[e, :ENEMY_FLAT_DIM] = chunk
+            enemy_valid[e] = bool(chunk[0] > 0.5)
+
+        # Live tile suffix (legacy model contract): 13=occupied, 14=live enemy, 15=upcoming
+        # enemy (not present in the flat native obs), 16=ally occupancy, 17=damage coverage,
+        # 18=healing coverage. Columns 19:24 and early-arrival 24:26 stay neutral until Rust
+        # exports those channels. Also update per-operator in-range features. Native coordinates
+        # divide by stage.rows/stage.cols (not extent - 1).
+        from src.sim.native_rl_env import range_cells_for
+
+        deployed: list[tuple[int, int, int, float]] = []
+        for u in range(k):
+            start = ally_start + u * ALLY_FLAT_DIM
+            if native_obs_t[start] <= 0.5:
+                continue
+            row = int(round(float(native_obs_t[start + 7]) * self.rows))
+            col = int(round(float(native_obs_t[start + 8]) * self.cols))
+            hp_ratio = float(native_obs_t[start + 1])
+            if 0 <= row < self.rows and 0 <= col < self.cols:
+                deployed.append((u, row, col, hp_ratio))
+                flat = self._tile_flat(row, col)
+                tiles[flat, 13] = 1.0
+                tiles[flat, 16] = min(1.0, float(tiles[flat, 16]) + 0.5)
+                for u_other in range(self.n_hints):
+                    tile_action_mask[u_other, flat] = False
+
+        enemies_live: list[tuple[int, int, float]] = []
+        for e in range(NUM_ENEMY_SPECS):
+            if not enemy_valid[e]:
+                continue
+            er = int(round(float(enemies[e, 3]) * self.rows))
+            ec = int(round(float(enemies[e, 4]) * self.cols))
+            hp_ratio = float(enemies[e, 1])
+            if 0 <= er < self.rows and 0 <= ec < self.cols:
+                enemies_live.append((er, ec, hp_ratio))
+                flat = self._tile_flat(er, ec)
+                tiles[flat, 14] = min(1.0, float(tiles[flat, 14]) + 0.25)
+
+        for uid, row, col, _hp in deployed:
+            if uid >= self.n_hints:
+                continue
+            hint = self.hints[uid]
+            base_cells, skill_cells = range_cells_for(
+                self.stage, hint.loadout, row, col, self.unit_directions[uid]
+            )
+            active_cells = set(skill_cells if native_obs_t[ally_start + uid * ALLY_FLAT_DIM + 3] > 0.5 else base_cells)
+            active_cells.update(base_cells)
+            is_healer = float(hint.loadout.features.get("active_is_heal", 0.0)) >= 0.5
+            for rr, cc in active_cells:
+                if not (0 <= rr < self.rows and 0 <= cc < self.cols):
+                    continue
+                flat = self._tile_flat(rr, cc)
+                cov_col = 18 if is_healer else 17
+                tiles[flat, cov_col] = min(1.0, float(tiles[flat, cov_col]) + 0.25)
+
+            # The Rust observation omits exact in-range counts, but map geometry + current enemy
+            # and ally positions are enough for coarse policy features.
+            if len(units[uid]) > UNIT_STATIC_DIM + 14:
+                in_range = [(er, ec, hp) for er, ec, hp in enemies_live if (er, ec) in active_cells]
+                injured = [
+                    (other_row, other_col, other_hp)
+                    for other_uid, other_row, other_col, other_hp in deployed
+                    if other_uid != uid and other_hp < 0.95 and (other_row, other_col) in active_cells
+                ]
+                units[uid, UNIT_STATIC_DIM + 12] = min(1.0, len(in_range) / 4.0)
+                units[uid, UNIT_STATIC_DIM + 13] = min(1.0, sum(hp for _, _, hp in in_range) / 4.0)
+                units[uid, UNIT_STATIC_DIM + 14] = min(1.0, len(injured) / 4.0)
+
+        action_mask = torch.zeros((3 * self.max_units + 2,), dtype=torch.bool)
+        for u in range(min(k, self.n_hints)):
+            if legal_deploy_tile_masks is not None and u < len(legal_deploy_tile_masks):
+                legal = legal_deploy_tile_masks[u]
+                native_tiles = torch.zeros((MAX_TILE_TOKENS,), dtype=torch.bool)
+                for r in range(self.rows):
+                    for c in range(self.cols):
+                        source_idx = r * self.cols + c
+                        if source_idx < len(legal) and bool(legal[source_idx]):
+                            native_tiles[self._tile_flat(r, c)] = True
+                tile_action_mask[u] &= native_tiles
+            else:
+                native_deploy = (
+                    bool(deploy_ready_mask[u])
+                    if deploy_ready_mask is not None and u < len(deploy_ready_mask)
+                    else self._flat(native_mask, 1 + u)
+                )
+                tile_action_mask[u] &= bool(native_deploy)
+            native_skill = self._flat(native_mask, 1 + k_native + u)
+            native_retreat = self._flat(native_mask, 1 + 2 * k_native + u)
+            action_mask[u] = bool(tile_action_mask[u].any())
+            action_mask[self.max_units + u] = native_skill
+            action_mask[2 * self.max_units + u] = native_retreat
+        action_mask[3 * self.max_units] = True       # WAIT always valid
+        # HOLD is intentionally disabled in the first tile-aware slice. The existing head's
+        # always-valid HOLD alias let an untrained policy terminate immediately; add it back only
+        # after a progress-aware stopping mask is implemented.
+
+        # Discrete state does not expose dynamic enemy-in-range/healer coverage or exact first-arrival
+        # forecasts yet; preserve static role/route/threat features and provide explicit zero feature
+        # slots rather than misplacing the 10-float obs vector in the static prefix.
+        return TileAwareTokens(
+            meta=meta,
+            tiles=tiles,
+            tile_valid=self.tile_valid.clone(),
+            units=units,
+            unit_valid=unit_valid,
+            enemies=enemies,
+            enemy_valid=enemy_valid,
+            action_mask=action_mask,
+            tile_action_mask=tile_action_mask,
+            direction_action_mask=direction_action_mask,
+            # Episode-static candidate features are shared across observations. Do not clone
+            # the ~0.85 MB pair+direction cache for every decision.
+            pair_feats=self.base_pair_feats,
+            dir_feats=self.base_dir_feats,
+            native_units=k_native,
+            controllable_units=min(k, self.n_hints),
+        )
+
+
+def dispatch_tile_aware_action(
+    env: Any,
+    action_id: int,
+    tile_idx: int,
+    direction: int,
+    *,
+    policy_units: int,
+    native_units: int,
+    event_mode: bool,
+    max_ticks: int,
+    event_mask: int,
+    dt: float,
+) -> tuple[list[float], float, bool, list[bool], float, bool]:
+    """Execute one sampled model action, returning (obs, reward, done, mask, Δt_sec, valid).
+
+    `policy_units` is the padded model slot count; `native_units` is the live Rust slot count.
+    Runtime-generated tokens are never exposed as controllable candidates until they have a
+    known loadout/range description.
+    """
+    raw = getattr(env, "raw", env)
+    before = float(raw.current_time())
+    valid = True
+    if action_id < policy_units:
+        uid = int(action_id)
+        loadouts = getattr(env, "loadouts", None)
+        if loadouts is None or uid >= native_units or uid >= len(loadouts):
+            raise ValueError(f"DEPLOY selected unmapped slot {uid} (native={native_units})")
+        row, col = divmod(int(tile_idx), GRID_W)
+        if not (0 <= row < getattr(env, "stage").tiles.rows and 0 <= col < getattr(env, "stage").tiles.cols):
+            raise ValueError(f"tile index {tile_idx} decodes outside the stage grid")
+        if event_mode:
+            call = env.step_deploy_until(
+                uid,
+                row,
+                col,
+                int(direction) % NUM_DIRS,
+                max_ticks=max_ticks,
+                event_mask=event_mask,
+            )
+        else:
+            call = env.step_deploy(uid, row, col, int(direction) % NUM_DIRS)
+        obs, reward, done, mask, valid = call.obs, call.reward, call.done, call.mask, bool(call.ok)
+    elif action_id < 2 * policy_units:
+        uid = action_id - policy_units
+        if uid >= native_units:
+            raise ValueError(f"SKILL selected unmapped slot {uid}")
+        native_action = 1 + native_units + uid
+        if event_mode:
+            obs, reward, done, mask, _elapsed = raw.step_until(native_action, max_ticks, event_mask)
+        else:
+            obs, reward, done, mask = raw.step(native_action)
+    elif action_id < 3 * policy_units:
+        uid = action_id - 2 * policy_units
+        if uid >= native_units:
+            raise ValueError(f"RETREAT selected unmapped slot {uid}")
+        native_action = 1 + 2 * native_units + uid
+        if event_mode:
+            obs, reward, done, mask, _elapsed = raw.step_until(native_action, max_ticks, event_mask)
+        else:
+            obs, reward, done, mask = raw.step(native_action)
+    elif action_id == 3 * policy_units:
+        if event_mode:
+            obs, reward, done, mask, _elapsed = raw.step_until(0, max_ticks, event_mask)
+        else:
+            obs, reward, done, mask = raw.step(0)
+    elif action_id == 3 * policy_units + 1:
+        # HOLD is intentionally terminal: run the native episode to completion. `max_ticks`
+        # is only the per-decision cap for event mode, not a total-battle cap.
+        obs, reward, done, mask = raw.hold()
+    else:
+        raise ValueError(f"action id {action_id} outside policy space 0..{3 * policy_units + 1}")
+    elapsed = max(0.0, float(raw.current_time()) - before)
+    return list(obs), float(reward), bool(done), list(mask), elapsed, valid

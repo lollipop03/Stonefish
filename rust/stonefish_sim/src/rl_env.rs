@@ -241,11 +241,38 @@ impl RlEnvCore {
         base_cells: Vec<(i32, i32)>,
         skill_cells: Vec<(i32, i32)>,
     ) -> (bool, Vec<f32>, f32, bool, Vec<bool>) {
+        if self.world.is_done() {
+            let (reward, done) = self.compute_step_reward();
+            return (false, extract_obs(&self.world), reward, done, compute_action_mask(&self.world));
+        }
         let ok = self
             .world
             .deploy_unit_at(uid, row, col, direction, &base_cells, &skill_cells);
         let (obs, reward, done, mask) = self.advance_ticks(self.ticks_per_step);
         (ok, obs, reward, done, mask)
+    }
+
+    /// Tile-aware deploy followed by the same event-driven advance as `step_until`.
+    pub fn deploy_at_until(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        base_cells: Vec<(i32, i32)>,
+        skill_cells: Vec<(i32, i32)>,
+        max_ticks: usize,
+        event_mask: u32,
+    ) -> (bool, Vec<f32>, f32, bool, Vec<bool>, usize) {
+        if self.world.is_done() {
+            let (obs, reward, done, mask, elapsed) = self.step_until(0, max_ticks, event_mask);
+            return (false, obs, reward, done, mask, elapsed);
+        }
+        let ok = self
+            .world
+            .deploy_unit_at(uid, row, col, direction, &base_cells, &skill_cells);
+        let (obs, reward, done, mask, elapsed) = self.step_until(0, max_ticks, event_mask);
+        (ok, obs, reward, done, mask, elapsed)
     }
 
     pub fn step(&mut self, action: usize) -> (Vec<f32>, f32, bool, Vec<bool>) {
@@ -441,6 +468,30 @@ impl NativeBattleEnv {
             .deploy_at(uid, row, col, direction, base_cells, skill_cells)
     }
 
+    #[pyo3(signature = (uid, row, col, direction, max_ticks = 300, event_mask = RL_EVENT_MASK_CHANGE, base_cells = Vec::new(), skill_cells = Vec::new()))]
+    pub fn deploy_at_until(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        max_ticks: usize,
+        event_mask: u32,
+        base_cells: Vec<(i32, i32)>,
+        skill_cells: Vec<(i32, i32)>,
+    ) -> (bool, Vec<f32>, f32, bool, Vec<bool>, usize) {
+        self.core.deploy_at_until(
+            uid,
+            row,
+            col,
+            direction,
+            base_cells,
+            skill_cells,
+            max_ticks,
+            event_mask,
+        )
+    }
+
     /// WAIT: advance without acting (default one `ticks_per_step`).
     #[pyo3(signature = (ticks = None))]
     pub fn wait(&mut self, ticks: Option<usize>) -> (Vec<f32>, f32, bool, Vec<bool>) {
@@ -493,6 +544,30 @@ impl NativeBattleEnv {
     /// because `SimResultOut` itself is not exposed to Python.
     pub fn result(&self) -> crate::NativeSimResult {
         crate::NativeSimResult::from(self.core.world.build_result())
+    }
+
+    /// Tile-independent deploy readiness for tile-aware Python action masks.
+    pub fn deploy_ready_mask(&self) -> Vec<bool> {
+        (0..self.core.world.allies.len())
+            .map(|uid| self.core.world.can_deploy_unit_ready(uid))
+            .collect()
+    }
+
+    /// Exact current legality of every row-major tile for one unit, including DP/cooldown,
+    /// buildability and occupancy. Python intersects this with its direction/range candidates.
+    pub fn legal_deploy_tile_mask(&self, uid: usize) -> Vec<bool> {
+        let rows = self.core.world.stage.rows as usize;
+        let cols = self.core.world.stage.cols as usize;
+        let mut mask = vec![false; rows * cols];
+        for row in 0..rows {
+            for col in 0..cols {
+                mask[row * cols + col] = self
+                    .core
+                    .world
+                    .can_deploy_unit_at(uid, row as i32, col as i32);
+            }
+        }
+        mask
     }
 }
 

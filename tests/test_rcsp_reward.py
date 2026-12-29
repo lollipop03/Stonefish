@@ -46,8 +46,8 @@ def test_lexicographic_weight_validation():
         ShapingWeights(cleared=0.4, three_star=0.4, boss=0.1, lp=0.1, deaths=-0.1).validate()
 
 
-def test_shaping_telescopes_to_boundary_terms():
-    """Σ γ^{t}·(γ^{Δt}Φ(s') − Φ(s)) == γ^{Δt_total}Φ(s_T) − Φ(s_0)."""
+def test_shaping_telescopes_with_zero_terminal_potential():
+    """Absorbing terminal Φ=0 leaves only the policy-independent start-state constant."""
     states = [_state(killed=k, lp=3 if k < 6 else 3, deaths=k // 4) for k in range(0, 11)]
     dts = [0.5, 1.0, 0.25, 2.0, 1.0, 1.5, 0.5, 0.75, 1.0, 0.5]
     gamma_sec = 0.999
@@ -58,8 +58,19 @@ def test_shaping_telescopes_to_boundary_terms():
     discount = 1.0
     for dt in dts:
         discount *= gamma_sec ** dt
-    expected = discount * potential(states[-1], weights) - potential(states[0], weights)
+    expected = -potential(states[0], weights)
     assert shaped == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    assert discount > 0.0  # total elapsed time still changes the underlying terminal return
+
+
+def test_terminal_shaping_uses_absorbing_zero_potential():
+    start = _state(killed=4)
+    terminal_a = _state(killed=8, lp=3)
+    terminal_b = _state(killed=10, lp=1)
+    ra = shaped_reward(start, terminal_a, gamma_step=0.9, done=True)
+    rb = shaped_reward(start, terminal_b, gamma_step=0.9, done=True)
+    assert ra == pytest.approx(-potential(start))
+    assert rb == pytest.approx(ra)
 
 
 def test_shaping_does_not_change_relative_order_of_two_paths():
