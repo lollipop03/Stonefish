@@ -38,6 +38,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--timing-only", action="store_true", help="use the legacy fixed-placement tokenizer")
     parser.add_argument("--no-shaping", action="store_true")
+    parser.add_argument("--init-checkpoint", default="", help="optional checkpoint to continue training from")
+    parser.add_argument("--start-update", type=int, default=None, help="global update offset if resuming an older checkpoint")
     parser.add_argument("--out", default="records/agent/checkpoints/tile_policy.pt")
     parser.add_argument("--report", default="")
     args = parser.parse_args(argv)
@@ -62,7 +64,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         tile_aware=not args.timing_only,
         shaping=not args.no_shaping,
     )
-    result = train_v2(stages, cfg, out_path=Path(args.out), log=True)
+    result = train_v2(
+        stages,
+        cfg,
+        out_path=Path(args.out),
+        init_checkpoint=Path(args.init_checkpoint) if args.init_checkpoint else None,
+        start_update=args.start_update,
+        log=True,
+    )
     report_path = Path(args.report) if args.report else Path(args.out).with_suffix(".json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report = result["report"]

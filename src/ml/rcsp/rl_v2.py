@@ -571,6 +571,8 @@ def train_v2(
     cfg: V2Config,
     *,
     out_path: Path | None = None,
+    init_checkpoint: Path | None = None,
+    start_update: int | None = None,
     loadout_engine: Any | None = None,
     log: bool = True,
 ) -> dict[str, Any]:
@@ -593,8 +595,24 @@ def train_v2(
         torch.cuda.manual_seed_all(cfg.seed)
     repo = StageRepository()
     eng = loadout_engine or LoadoutSimilarityEngine.from_artifacts()
-    model = TacticalTransformer(TransformerConfig.from_preset(cfg.preset)).to(device)
+    checkpoint_extra: dict[str, Any] = {}
+    if init_checkpoint is not None:
+        model, checkpoint_extra = TacticalTransformer.load_checkpoint(Path(init_checkpoint))
+        if model.cfg.d_model != TransformerConfig.from_preset(cfg.preset).d_model:
+            raise ValueError(
+                f"checkpoint d_model={model.cfg.d_model} does not match preset={cfg.preset}"
+            )
+    else:
+        model = TacticalTransformer(TransformerConfig.from_preset(cfg.preset))
+    model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
+    if checkpoint_extra.get("optimizer_state_dict") is not None:
+        optimizer.load_state_dict(checkpoint_extra["optimizer_state_dict"])
+    update_offset = (
+        int(start_update)
+        if start_update is not None
+        else int(checkpoint_extra.get("global_update", 0))
+    )
 
     stage_cache = {code: repo.load_stage(code) for code in stages}
     started = time.perf_counter()
@@ -602,10 +620,11 @@ def train_v2(
 
     for update in range(1, cfg.updates + 1):
         envs = []
+        global_update = update_offset + update
         for env_id in range(cfg.envs):
-            code = stages[(update * cfg.envs + env_id) % len(stages)]
+            code = stages[(global_update * cfg.envs + env_id) % len(stages)]
             stage = stage_cache[code]
-            hints = _hints(stage, eng, cfg.squad_size, seed=cfg.seed + 1000 * update + env_id)
+            hints = _hints(stage, eng, cfg.squad_size, seed=cfg.seed + 1000 * global_update + env_id)
             if not hints:
                 continue
             if cfg.tile_aware:
@@ -637,6 +656,7 @@ def train_v2(
         clears = sum(1 for t in transitions if t.action < 0 and t.star3 > 0)
         entry = {
             "update": update,
+            "global_update": update_offset + update,
             "transitions": len(arrays["live"]),
             "decisions_per_env": round(len(arrays["live"]) / len(envs), 2),
             "episodes_3star": clears,
@@ -659,12 +679,23 @@ def train_v2(
         "device_actual": str(device),
         "stages": list(stages),
         "updates": cfg.updates,
+        "start_update": update_offset,
+        "global_update": update_offset + cfg.updates,
+        "init_checkpoint": str(init_checkpoint) if init_checkpoint else None,
         "elapsed_sec": elapsed,
         "history": history,
         "checkpoint": None,
     }
     if out_path is not None:
-        model.save_checkpoint(out_path)
+        model.save_checkpoint(
+            out_path,
+            extra={
+                "optimizer_state_dict": optimizer.state_dict(),
+                "global_update": update_offset + cfg.updates,
+                "stages": list(stages),
+                "config": cfg.describe(),
+            },
+        )
         report["checkpoint"] = str(out_path)
     return {"report": report, "model": model}
 
