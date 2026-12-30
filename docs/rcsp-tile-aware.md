@@ -106,26 +106,30 @@ Python candidate mask와 Rust `legal_deploy_tile_mask`를 대조(precision/recal
 **P3 전체 통과는 아님**: 이건 tile legality slice뿐이고, anti-air 누락/힐러 없는 elemental/저지 불가
 누수 등 combat negative suite와 domain randomization은 아직 구현하지 않았다.
 
-### 10-update training pilot (same Clean Static Core sample)
+### Colab training and same-set Clean Static Core benchmark
 
-The first trained pilot used `nano`, seed 7, 10 PPO updates, 2 envs, 48 decisions/env, squad size 3,
-train stages `main_02-07, main_03-08, main_04-04, tr_05` (all verified clean by
-`audit_stage_gimmicks`), `dt=0.2`, `gamma_sec=0.99`, event stepping + potential shaping. It was evaluated
-on the same 19 Clean Static Core records, with their recorded squads and the tile-aware policy choosing
-placements and tactical actions:
+Training used a Colab **Tesla T4**; raw contributor records were not uploaded. The staged train set was
+`main_02-07, main_03-08, main_04-04, tr_05` (verified clean with `audit_stage_gimmicks`), held out from
+the 19 evaluated records on `main_00-01` / `main_00-07`. All runs used tile-aware PPO, event stepping,
+`dt=0.2`, `gamma_sec=0.99`, `squad_size=4`, `nano` (88,792 params), and potential shaping:
 
-| policy | clear | 3★ | avg leaks | invalid deploys |
-|---|---:|---:|---:|---:|
-| recorded human audit | 1.000 | **0.947** | — | — |
-| seeded random initialization | 1.000 | 0.842 | 0.474 | 0 |
-| **10-update PPO pilot** | 1.000 | **0.526** | 4.158 | 0 |
+| total updates | incremental run | LR | Clear | 3★ | avg leaks | invalid deploys |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 (seeded random) | — | — | 1.000 | **0.842** | 0.474 | 0 |
+| 40 | initial | 2e-3 | 0.789 | 0.263 | 6.632 | 0 |
+| 140 | +100 resumed | 5e-4 | **1.000** | 0.579 | **1.526** | 0 |
+| 440 | +300 resumed | 2e-4 | 0.789 | 0.526 | 3.842 | 0 |
+| human audit | — | — | **1.000** | **0.947** | — | — |
 
-Paired on the same 19 records, PPO vs human 3★ had 0 policy-only / 8 human-only discordances,
-McNemar p=0.0078. **This short PPO run regressed 3★ quality relative to the random initialization**;
-it is a negative result, not a success claim. It establishes that the full tile-aware PPO path can
-train, save a checkpoint, and execute selected tiles legally, but 10 updates without a BC warm start
-are insufficient and the current reward/advantage mix is not reliable. Checkpoint and detailed outputs
-remain under `/tmp`; no raw records or model artifacts were committed.
+On the final 440-update policy, paired vs human on 19 rows: clear 0.789 vs 1.000; 3★ 0.526 vs 0.947
+(8 human-only discordances, p=0.0078). More PPO updates did **not** monotonically improve the held-out
+metric; the best pilot was at 140 total updates, still below the seeded-random 3★ rate and human audit.
+So this is a useful negative result: **tile actions train and remain Rust-legal, but the current BC-free
+PPO objective/pilot data do not generalize to clean held-out records**. Next work should add BC from
+recorded action sequences or change the training distribution/reward, then rerun the same test split.
+
+The 19-row clean-static benchmark and 440-update checkpoint/report are local under `/tmp`; no raw records
+or checkpoints were committed.
 
 ## 검증
 
