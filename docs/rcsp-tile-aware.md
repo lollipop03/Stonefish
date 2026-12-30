@@ -105,6 +105,27 @@ Python candidate mask와 Rust `legal_deploy_tile_mask`를 대조(precision/recal
 **P3 전체 통과는 아님**: 이건 tile legality slice뿐이고, anti-air 누락/힐러 없는 elemental/저지 불가
 누수 등 combat negative suite와 domain randomization은 아직 구현하지 않았다.
 
+### 10-update training pilot (same Clean Static Core sample)
+
+The first trained pilot used `nano`, seed 7, 10 PPO updates, 2 envs, 48 decisions/env, squad size 3,
+train stages `main_02-07, main_03-08, main_04-04, tr_05` (all verified clean by
+`audit_stage_gimmicks`), `dt=0.2`, `gamma_sec=0.99`, event stepping + potential shaping. It was evaluated
+on the same 19 Clean Static Core records, with their recorded squads and the tile-aware policy choosing
+placements and tactical actions:
+
+| policy | clear | 3★ | avg leaks | invalid deploys |
+|---|---:|---:|---:|---:|
+| recorded human audit | 1.000 | **0.947** | — | — |
+| seeded random initialization | 1.000 | 0.842 | 0.474 | 0 |
+| **10-update PPO pilot** | 1.000 | **0.526** | 4.158 | 0 |
+
+Paired on the same 19 records, PPO vs human 3★ had 0 policy-only / 8 human-only discordances,
+McNemar p=0.0078. **This short PPO run regressed 3★ quality relative to the random initialization**;
+it is a negative result, not a success claim. It establishes that the full tile-aware PPO path can
+train, save a checkpoint, and execute selected tiles legally, but 10 updates without a BC warm start
+are insufficient and the current reward/advantage mix is not reliable. Checkpoint and detailed outputs
+remain under `/tmp`; no raw records or model artifacts were committed.
+
 ## 검증
 
 - `tests/test_rcsp_tile_aware.py` — real map token shape/coord, dynamic slot mapping, occupied tile mask,
@@ -131,5 +152,5 @@ Python candidate mask와 Rust `legal_deploy_tile_mask`를 대조(precision/recal
 6. Domain randomization (HP/ATK ±5–10%, spawn/skill timing ±0.4s) is not implemented yet; the first benchmark
    should use the upstream Clean Static Core filter at `dt=0.2`, then add randomization once the deterministic
    baseline is stable.
-7. No learned tile-aware checkpoint exists yet. The 8-step rollout is an interface smoke test, not a
-   policy-performance claim; see the separate P3 benchmark report for the initial Clean Static Core run.
+7. No trained tile-aware checkpoint is committed/shipped. A 10-update pilot exists only in `/tmp` and
+   regresses 3★; treat it as a negative training result, not a deployable policy.
