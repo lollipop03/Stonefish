@@ -96,6 +96,7 @@ class V2Config:
     ticks_per_step: int = 4
     preset: str = "tiny"
     seed: int = 42
+    device: str = "auto"  # auto | cpu | cuda
     # v2 toggles
     event_mode: bool = True
     event_mask: int = RL_EVENT_ALL
@@ -123,6 +124,7 @@ class V2Config:
             "shaping": self.shaping,
             "tile_aware": self.tile_aware,
             "max_units": self.max_units,
+            "device": self.device,
             "dt_step_sec": self.dt_step_sec,
             "gamma_step": sec_discount(self.gamma_sec, self.dt_step_sec),
             **{"semi": self.semi().describe(self.dt_step_sec)},
@@ -204,6 +206,7 @@ def collect_rollout(
     transitions: list[Transition] = []
     max_steps = min(cfg.steps_per_env, MAX_STEPS_PER_EPISODE)
 
+    device = next(model.parameters()).device
     for env_id, env in enumerate(envs):
         obs, mask = env.reset()
         steps = 0
@@ -236,14 +239,14 @@ def collect_rollout(
                         )
                     if hasattr(env, "action_space_size") and env.action_space_size() != 1 + 3 * tokens.native_units:
                         raise RuntimeError("native action-space size is inconsistent with observed ally slots")
-                model_obs = tokens.obs_dict()
-                pair_fn = lambda u, t=tokens: t.pair_features_for(u)
-                dir_fn = lambda u, tile, t=tokens: t.direction_features_for(u, tile)
+                model_obs = {name: value.to(device) for name, value in tokens.obs_dict().items()}
+                pair_fn = lambda u, t=tokens, d=device: t.pair_features_for(u).to(d)
+                dir_fn = lambda u, tile, t=tokens, d=device: t.direction_features_for(u, tile).to(d)
             else:
                 tokens = flat_obs_to_tokens(obs, mask, k)
-                model_obs = tokens_to_obs_dict(tokens)
-                pair_fn = lambda _u, t=tokens: t.pair_feats
-                dir_fn = lambda _u, _tile, t=tokens: t.dir_feats
+                model_obs = {name: value.to(device) for name, value in tokens_to_obs_dict(tokens).items()}
+                pair_fn = lambda _u, t=tokens, d=device: t.pair_feats.to(d)
+                dir_fn = lambda _u, _tile, t=tokens, d=device: t.dir_feats.to(d)
 
             with torch.inference_mode():
                 action, tile_idx, direction, logprob, value, pair_feats, dir_feats = model.act(
@@ -319,7 +322,6 @@ def collect_rollout(
             steps += 1
 
         raw_env = getattr(env, "raw", env)
-        raw_env = getattr(env, "raw", env)
         result = raw_env.result()
         terminal = bool(done or raw_env.is_done())
         bootstrap = 0.0
@@ -344,13 +346,13 @@ def collect_rollout(
                 value_obs = tokens_to_obs_dict(final_tokens)
             with torch.inference_mode():
                 encoded = model.encode(
-                    value_obs["meta"].unsqueeze(0),
-                    value_obs["tiles"].unsqueeze(0),
-                    value_obs["tile_valid"].unsqueeze(0),
-                    value_obs["units"].unsqueeze(0),
-                    value_obs["unit_valid"].unsqueeze(0),
-                    value_obs["enemies"].unsqueeze(0),
-                    value_obs["enemy_valid"].unsqueeze(0),
+                    value_obs["meta"].unsqueeze(0).to(device),
+                    value_obs["tiles"].unsqueeze(0).to(device),
+                    value_obs["tile_valid"].unsqueeze(0).to(device),
+                    value_obs["units"].unsqueeze(0).to(device),
+                    value_obs["unit_valid"].unsqueeze(0).to(device),
+                    value_obs["enemies"].unsqueeze(0).to(device),
+                    value_obs["enemy_valid"].unsqueeze(0).to(device),
                 )
                 bootstrap = float(encoded[4][0].item())
         transitions.append(
@@ -486,6 +488,7 @@ def ppo_update(
     """Clipped PPO update mirroring `rl_train.py:596-670` but on the Δt-aware advantages."""
     live = arrays["live"]
     n = len(live)
+    device = next(model.parameters()).device
     adv, returns = gae_per_env(arrays, cfg)
     if n > 1:
         adv = (adv - adv.mean()) / (adv.std() + 1e-6)
@@ -505,11 +508,14 @@ def ppo_update(
             d_acts=list(arrays["dirs"]),
         )
         batch = _batch_from_rollout(rollout)
-    star3_target = arrays["star3"]
-    star3_valid = arrays.get("star3_valid", torch.ones_like(star3_target, dtype=torch.bool))
-    policy_valid = arrays.get("policy_valid", torch.ones(n, dtype=torch.bool))
-    old_logprobs = arrays["logprobs"]
-    old_values = arrays["values"]
+    batch = {key: value.to(device) for key, value in batch.items()}
+    adv = adv.to(device)
+    returns = returns.to(device)
+    star3_target = arrays["star3"].to(device)
+    star3_valid = arrays.get("star3_valid", torch.ones_like(arrays["star3"], dtype=torch.bool)).to(device)
+    policy_valid = arrays.get("policy_valid", torch.ones(n, dtype=torch.bool)).to(device)
+    old_logprobs = arrays["logprobs"].to(device)
+    old_values = arrays["values"].to(device)
 
     stats: dict[str, float] = {}
     for _epoch in range(cfg.epochs):
@@ -577,9 +583,17 @@ def train_v2(
 
     torch.manual_seed(cfg.seed)
     random.seed(cfg.seed)
+    if cfg.device == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(cfg.device)
+        if device.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("device='cuda' requested but CUDA is unavailable")
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(cfg.seed)
     repo = StageRepository()
     eng = loadout_engine or LoadoutSimilarityEngine.from_artifacts()
-    model = TacticalTransformer(TransformerConfig.from_preset(cfg.preset))
+    model = TacticalTransformer(TransformerConfig.from_preset(cfg.preset)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
 
     stage_cache = {code: repo.load_stage(code) for code in stages}
@@ -642,6 +656,7 @@ def train_v2(
     elapsed = round(time.perf_counter() - started, 1)
     report = {
         "config": cfg.describe(),
+        "device_actual": str(device),
         "stages": list(stages),
         "updates": cfg.updates,
         "elapsed_sec": elapsed,

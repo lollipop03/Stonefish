@@ -65,10 +65,11 @@ Python candidate set은 여전히 보수적 pre-filter일 수 있지만 false-po
 python -m tools.train_tile_policy \
   --stages main_00-01,main_00-07,main_01-08 \
   --updates 20 --envs 2 --steps-per-env 64 \
-  --squad-size 6 --max-units 24 --preset tiny \
+  --squad-size 6 --max-units 24 --preset tiny --device auto \
   --out records/agent/checkpoints/tile_policy.pt
 ```
 
+`--device auto`는 CUDA가 있으면 GPU, 없으면 CPU를 선택하고, `--device cuda`로 강제할 수도 있다.
 `tools/rl_v2_ab.py`의 과거 고정-placement A/B는 재현성을 위해 `tile_aware=False`를 명시한다.
 새 tile-aware 정책과 기존 timing-only 정책의 성능을 직접 비교하려면 **둘 다 같은 squad·stage·seed로
 평가하고**, deployment tile을 고르는 정책과 timing-only baseline의 차이를 보고해야 한다.

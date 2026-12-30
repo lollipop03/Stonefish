@@ -35,6 +35,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ticks-per-step", type=int, default=4)
     parser.add_argument("--max-ticks", type=int, default=300)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--timing-only", action="store_true", help="use the legacy fixed-placement tokenizer")
     parser.add_argument("--no-shaping", action="store_true")
     parser.add_argument("--out", default="records/agent/checkpoints/tile_policy.pt")
@@ -57,6 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ticks_per_step=args.ticks_per_step,
         max_ticks=args.max_ticks,
         seed=args.seed,
+        device=args.device,
         tile_aware=not args.timing_only,
         shaping=not args.no_shaping,
     )
