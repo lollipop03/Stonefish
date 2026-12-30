@@ -131,6 +131,28 @@ recorded action sequences or change the training distribution/reward, then rerun
 The 19-row clean-static benchmark and 440-update checkpoint/report are local under `/tmp`; no raw records
 or checkpoints were committed.
 
+### Stage-disjoint map holdout (to test the overfitting hypothesis)
+
+To separate map-stage generalization from the earlier two-map test, I also selected clean-static records
+from **9 stage IDs not used in the RL train list and not in the prior `main_00-01`/`main_00-07` eval**;
+then matched the test roster-size distribution to squad sizes 3–4 (the learner trained at size 4). The
+14 evaluable rows span `main_00-02`, `00-03`, `00-06`, `00-09`, `00-10`, `00-11` (six stages; a few
+stages had no usable 3–4 member clean record). All 14 human audit rows were 3★ clears.
+
+| policy | clear | 3★ | avg leaks | invalid deploys |
+|---|---:|---:|---:|---:|
+| Human audit | **1.000** | **1.000** | — | — |
+| Random initialization | 0.571 | 0.143 | 6.250 | 0 |
+| PPO, 140 updates | 0.571 | 0.214 | 8.357 | 0 |
+| PPO, 440 updates | 0.357 | 0.214 | 10.000 | 0 |
+
+Paired with random init (`n=14`): u140 clear is tied (0/0 discordant), 3★ has only a 2-to-1 discordance
+(p=1.0); u440 has 3 random-only clears (p=0.25). This is **consistent with poor OOD generalization and
+possibly overfitting/optimization instability**, but does not identify map overfit by itself: test squads
+have different operator identities/roles, and all six held-out maps are still in the prologue family.
+It does answer the immediate question: more PPO updates did not normalize performance on unseen stage IDs.
+The full map-heldout outputs remain local: `/tmp/tile_policy_unseen_matched_{random,u140,u440}.json`.
+
 ## 검증
 
 - `tests/test_rcsp_tile_aware.py` — real map token shape/coord, dynamic slot mapping, occupied tile mask,
