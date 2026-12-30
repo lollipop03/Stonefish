@@ -120,7 +120,15 @@ class V2Config:
             "updates": self.updates,
             "envs": self.envs,
             "steps_per_env": self.steps_per_env,
+            "epochs": self.epochs,
+            "minibatch": self.minibatch,
+            "lr": self.lr,
+            "seed": self.seed,
+            "squad_size": self.squad_size,
+            "preset": self.preset,
             "event_mode": self.event_mode,
+            "event_mask": self.event_mask,
+            "max_ticks": self.max_ticks,
             "shaping": self.shaping,
             "tile_aware": self.tile_aware,
             "max_units": self.max_units,
@@ -608,6 +616,10 @@ def train_v2(
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
     if checkpoint_extra.get("optimizer_state_dict") is not None:
         optimizer.load_state_dict(checkpoint_extra["optimizer_state_dict"])
+        # The CLI config is authoritative when resuming; this allows an explicit LR decay
+        # without discarding Adam's moments.
+        for group in optimizer.param_groups:
+            group["lr"] = cfg.lr
     update_offset = (
         int(start_update)
         if start_update is not None
