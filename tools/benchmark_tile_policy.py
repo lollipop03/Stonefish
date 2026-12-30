@@ -114,6 +114,9 @@ def run(
     limit: int,
     seed: int,
     checkpoint: Path | None,
+    exclude_stages: Sequence[str],
+    min_squad_size: int,
+    max_squad_size: int,
     dt: float,
     ticks_per_step: int,
     max_ticks: int,
@@ -123,7 +126,11 @@ def run(
     out_path: Path,
 ) -> dict[str, Any]:
     ledger = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
-    eligible = [r for r in ledger if _clean_static(r)]
+    excluded = {s.strip() for s in exclude_stages if s.strip()}
+    eligible = [
+        r for r in ledger
+        if _clean_static(r) and str(r.get("stage_id", "")) not in excluded
+    ]
     wanted = {str(r.get("record_id") or "") for r in eligible}
     raw_records: dict[str, dict[str, Any]] = {}
     # Stream records instead of materializing the entire multi-GB local corpus in memory.
@@ -136,6 +143,10 @@ def run(
                 if len(raw_records) == len(wanted):
                     break
     eligible = [r for r in eligible if str(r.get("record_id") or "") in raw_records]
+    eligible = [
+        r for r in eligible
+        if min_squad_size <= len(raw_records[str(r.get("record_id") or "")].get("squad") or []) <= max_squad_size
+    ]
     eligible.sort(key=lambda r: (r.get("stage_id", ""), r.get("record_id", "")))
     if limit > 0 and len(eligible) > limit:
         # Deterministic stage-stratified sampling so a small first benchmark is not just one map.
@@ -258,6 +269,8 @@ def run(
         "dt": dt,
         "ticks_per_step": ticks_per_step,
         "limit": limit,
+        "excluded_stages": sorted(excluded),
+        "squad_size_filter": [min_squad_size, max_squad_size],
         "records_selected": len(eligible),
         "records_evaluated": n,
         "skipped_count": len(skipped),
@@ -304,6 +317,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates all eligible records")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--checkpoint", default="")
+    parser.add_argument("--exclude-stages", default="", help="comma-separated training/previously-seen stage ids")
+    parser.add_argument("--min-squad-size", type=int, default=1)
+    parser.add_argument("--max-squad-size", type=int, default=24)
     parser.add_argument("--dt", type=float, default=0.20, help="match upstream audit default")
     parser.add_argument("--ticks-per-step", type=int, default=1)
     parser.add_argument("--max-ticks", type=int, default=300)
@@ -319,6 +335,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         limit=args.limit,
         seed=args.seed,
         checkpoint=Path(args.checkpoint) if args.checkpoint else None,
+        exclude_stages=[s.strip() for s in args.exclude_stages.split(",") if s.strip()],
+        min_squad_size=args.min_squad_size,
+        max_squad_size=args.max_squad_size,
         dt=args.dt,
         ticks_per_step=args.ticks_per_step,
         max_ticks=args.max_ticks,
