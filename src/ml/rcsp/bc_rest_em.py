@@ -18,7 +18,7 @@ import random
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import torch
 import torch.nn.functional as F
@@ -1048,6 +1048,10 @@ def run_kl_ppo(
     critic_warmup_lr: float = 5e-4,
     target_kl: float = 0.15,
     adaptive_kl: bool = True,
+    anchor_refresh_every: int = 0,
+    eval_every: int = 0,
+    eval_callback: Callable[[int, TacticalTransformer], dict[str, Any]] | None = None,
+    log_prefix: str = "PPO",
     device: torch.device = torch.device("cpu"),
 ) -> list[dict[str, Any]]:
     """Fine-tune a BC/ReST-EM initialized policy with critic warmup and KL-stabilized PPO."""
@@ -1139,7 +1143,7 @@ def run_kl_ppo(
                     mb_cnt += 1
             clears = sum(1 for t in transitions if t.action < 0 and t.star3 > 0)
             print(
-                f"[PPO-CRITIC] warmup {wu}/{critic_warmup_updates} | 3★ {clears}/{len(envs)} | "
+                f"[{log_prefix}-CRITIC] warmup {wu}/{critic_warmup_updates} | 3★ {clears}/{len(envs)} | "
                 f"n={n} | v={v_sum / max(1, mb_cnt):.3f} | s3={s3_sum / max(1, mb_cnt):.3f}",
                 flush=True,
             )
@@ -1279,10 +1283,22 @@ def run_kl_ppo(
         if upd == 1 or upd % 3 == 0 or upd == cfg.updates:
             stop_tag = " [KL-STOP]" if kl_stopped else ""
             print(
-                f"[PPO] upd {upd:2d}/{cfg.updates} | 3★ {clears}/{len(envs)} | "
+                f"[{log_prefix}] upd {upd:2d}/{cfg.updates} | 3★ {clears}/{len(envs)} | "
                 f"n={n} | v={stats['v_loss']:.3f} | kl={stats['kl']:.4f} | "
                 f"kl_old={stats['kl_old']:.4f} | β={stats['kl_coef']:.3f} | "
                 f"ent={stats['ent']:.3f} | inv={entry['invalid_deploys']}{stop_tag}",
+                flush=True,
+            )
+        if eval_callback is not None and eval_every > 0 and (upd % eval_every == 0 or upd == cfg.updates):
+            model.eval()
+            entry["eval"] = eval_callback(upd, model)
+        if anchor_refresh_every > 0 and upd % anchor_refresh_every == 0 and upd < cfg.updates:
+            ref_model.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
+            ref_model.eval()
+            cur_kl_coef = float(kl_coef)
+            entry["anchor_refreshed"] = True
+            print(
+                f"[{log_prefix}] anchor refreshed at upd {upd}/{cfg.updates} (β reset -> {cur_kl_coef:.3f})",
                 flush=True,
             )
     return history

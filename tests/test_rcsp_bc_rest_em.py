@@ -172,3 +172,14 @@ def test_critic_parameters_excludes_policy_weights():
     for name, p in model.named_parameters():
         if name in before:
             assert torch.equal(p.detach(), before[name]), f"non-critic param mutated: {name}"
+
+
+def test_long_ppo_and_benchmark_caching_signatures():
+    import inspect
+
+    from tools.benchmark_tile_policy import run as run_benchmark
+
+    ppo_params = set(inspect.signature(run_kl_ppo).parameters)
+    assert {"anchor_refresh_every", "eval_every", "eval_callback", "log_prefix"} <= ppo_params
+    bench_params = set(inspect.signature(run_benchmark).parameters)
+    assert {"model", "repo", "eng", "stage_cache", "level_json_cache", "env_cache", "quiet"} <= bench_params

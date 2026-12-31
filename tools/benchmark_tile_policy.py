@@ -64,7 +64,14 @@ def run(
     max_steps: int,
     max_units: int,
     preset: str,
-    out_path: Path,
+    out_path: Path | None = None,
+    model: TacticalTransformer | None = None,
+    repo: StageRepository | None = None,
+    eng: LoadoutSimilarityEngine | None = None,
+    stage_cache: dict[str, Any] | None = None,
+    level_json_cache: dict[str, dict[str, Any] | None] | None = None,
+    env_cache: dict[tuple[str, str], tuple[NativeTacticalEnv, TileAwareObservationBuilder]] | None = None,
+    quiet: bool = False,
 ) -> dict[str, Any]:
     ledger = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
     excluded = {s.strip() for s in exclude_stages if s.strip()}
@@ -110,14 +117,21 @@ def run(
 
     torch.manual_seed(seed)
     random.seed(seed)
-    model = TacticalTransformer(TransformerConfig.from_preset(preset))
-    if checkpoint is not None:
-        loaded, _extra = TacticalTransformer.load_checkpoint(checkpoint)
-        model = loaded
+    was_training = False
+    model_status = "seeded random initialization (integration baseline, not trained)"
+    if model is not None:
+        was_training = bool(model.training)
+        model_status = "in-memory model"
+    else:
+        model = TacticalTransformer(TransformerConfig.from_preset(preset))
+        if checkpoint is not None:
+            loaded, _extra = TacticalTransformer.load_checkpoint(checkpoint)
+            model = loaded
+            model_status = "checkpoint"
     model.eval()
 
-    repo = StageRepository()
-    eng = LoadoutSimilarityEngine.from_artifacts()
+    repo = repo if repo is not None else StageRepository()
+    eng = eng if eng is not None else LoadoutSimilarityEngine.from_artifacts()
     cfg = V2Config(
         updates=1,
         envs=1,
@@ -135,67 +149,82 @@ def run(
 
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    stage_cache: dict[str, Any] = {}
-    level_json_cache: dict[str, dict[str, Any] | None] = {}
+    stage_cache = stage_cache if stage_cache is not None else {}
+    level_json_cache = level_json_cache if level_json_cache is not None else {}
     started = time.perf_counter()
-    for i, audit in enumerate(eligible, 1):
-        record = raw_records[audit["record_id"]]
-        sid = str(record["stage_id"])
-        if sid not in stage_cache:
-            stage_cache[sid] = repo.load_stage(sid)
-            level_json_cache[sid] = repo.load_level_json_for_stage(stage_cache[sid].stage_id)
-        stage = stage_cache[sid]
-        level_json = level_json_cache[sid]
-        rows = len(stage.tile_grid)
-        cols = len(stage.tile_grid[0]) if rows else 0
-        if rows > GRID_H or cols > GRID_W:
-            skipped.append({"stage_id": sid, "reason": "grid exceeds 12x16"})
-            continue
-        squad = record.get("squad") or []
-        roster = _build_roster_from_squad(squad, eng=eng)
-        hints = _initial_hints(stage, squad, eng, roster)
-        if not hints:
-            skipped.append({"stage_id": sid, "reason": "no legal template placement"})
-            continue
-        if len(hints) > max_units:
-            skipped.append({"stage_id": sid, "reason": "squad exceeds max_units"})
-            continue
-        env = NativeTacticalEnv(
-            stage,
-            hints,
-            roster=roster,
-            level_json=level_json,
-            stage_repo=repo,
-            challenge_mode=bool(record.get("challenge_mode", False)),
-            dt=dt,
-            ticks_per_step=ticks_per_step,
-        )
-        env.tile_observation_builder = TileAwareObservationBuilder(
-            stage, hints, max_units=max_units, level_json=level_json
-        )
-        transitions = collect_rollout(model, [env], cfg, deterministic=True)
-        raw_env = env.raw
-        sim = raw_env.result()
-        live = [t for t in transitions if t.action >= 0]
-        results.append(
-            {
-                "record_id": str(audit["record_id"]),
-                "stage_id": str(record["stage_id"]),
-                "human_clear": bool(audit["cleared"]),
-                "human_stars": int(audit["stars"]),
-                "policy_clear": bool(sim.cleared),
-                "policy_stars": int(sim.stars),
-                "policy_leaks": int(sim.leaked_count),
-                "policy_lp": int(sim.life_points_left),
-                "policy_terminal": bool(env.is_done()),
-                "decisions": len(live),
-                "mean_dt_sec": round(sum(t.dt_sec for t in live) / max(1, len(live)), 3),
-                "deploys": sum(1 for t in live if t.action < max_units),
-                "invalid_deploys": sum(1 for t in live if t.action < max_units and not t.deploy_valid),
-            }
-        )
-        if i % 10 == 0 or i == len(eligible):
-            print(f"evaluated {i}/{len(eligible)} clean-static records", flush=True)
+    try:
+        for i, audit in enumerate(eligible, 1):
+            record = raw_records[audit["record_id"]]
+            sid = str(record["stage_id"])
+            rid = str(audit["record_id"])
+            cache_key = (rid, sid)
+            if env_cache is not None and cache_key in env_cache:
+                env, builder = env_cache[cache_key]
+                builder.reset()
+                env.tile_observation_builder = builder
+            else:
+                if sid not in stage_cache:
+                    stage_cache[sid] = repo.load_stage(sid)
+                stage = stage_cache[sid]
+                if sid not in level_json_cache:
+                    level_json_cache[sid] = repo.load_level_json_for_stage(stage.stage_id)
+                level_json = level_json_cache[sid]
+                rows = len(stage.tile_grid)
+                cols = len(stage.tile_grid[0]) if rows else 0
+                if rows > GRID_H or cols > GRID_W:
+                    skipped.append({"stage_id": sid, "reason": "grid exceeds 12x16"})
+                    continue
+                squad = record.get("squad") or []
+                roster = _build_roster_from_squad(squad, eng=eng)
+                hints = _initial_hints(stage, squad, eng, roster)
+                if not hints:
+                    skipped.append({"stage_id": sid, "reason": "no legal template placement"})
+                    continue
+                if len(hints) > max_units:
+                    skipped.append({"stage_id": sid, "reason": "squad exceeds max_units"})
+                    continue
+                env = NativeTacticalEnv(
+                    stage,
+                    hints,
+                    roster=roster,
+                    level_json=level_json,
+                    stage_repo=repo,
+                    challenge_mode=bool(record.get("challenge_mode", False)),
+                    dt=dt,
+                    ticks_per_step=ticks_per_step,
+                )
+                builder = TileAwareObservationBuilder(
+                    stage, hints, max_units=max_units, level_json=level_json
+                )
+                env.tile_observation_builder = builder
+                if env_cache is not None:
+                    env_cache[cache_key] = (env, builder)
+            transitions = collect_rollout(model, [env], cfg, deterministic=True)
+            raw_env = env.raw
+            sim = raw_env.result()
+            live = [t for t in transitions if t.action >= 0]
+            results.append(
+                {
+                    "record_id": rid,
+                    "stage_id": sid,
+                    "human_clear": bool(audit["cleared"]),
+                    "human_stars": int(audit["stars"]),
+                    "policy_clear": bool(sim.cleared),
+                    "policy_stars": int(sim.stars),
+                    "policy_leaks": int(sim.leaked_count),
+                    "policy_lp": int(sim.life_points_left),
+                    "policy_terminal": bool(env.is_done()),
+                    "decisions": len(live),
+                    "mean_dt_sec": round(sum(t.dt_sec for t in live) / max(1, len(live)), 3),
+                    "deploys": sum(1 for t in live if t.action < max_units),
+                    "invalid_deploys": sum(1 for t in live if t.action < max_units and not t.deploy_valid),
+                }
+            )
+            if (not quiet) and (i % 10 == 0 or i == len(eligible)):
+                print(f"evaluated {i}/{len(eligible)} clean-static records", flush=True)
+    finally:
+        if was_training:
+            model.train()
 
     n = len(results)
     if not n:
@@ -219,7 +248,7 @@ def run(
 
     report = {
         "standard": "upstream todo.md P3: Clean Static Core, implemented mechanics, Rust legality",
-        "model_status": "checkpoint" if checkpoint else "seeded random initialization (integration baseline, not trained)",
+        "model_status": model_status,
         "checkpoint": str(checkpoint) if checkpoint else None,
         "records_path": str(records_path),
         "ledger_path": str(ledger_path),
@@ -262,8 +291,9 @@ def run(
         # Keep source record ids local to the pairing calculation, not in the exported report.
         "episodes": [{k: v for k, v in r.items() if k != "record_id"} for r in results],
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return report
 
 

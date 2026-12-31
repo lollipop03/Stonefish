@@ -77,6 +77,85 @@ def _mean_std(vals: Sequence[float]) -> dict[str, float]:
     return {"mean": round(m, 4), "std": round(s, 4)}
 
 
+def _best_ckpt_path(path: Path) -> Path:
+    return path.with_name(f"{path.stem}_best{path.suffix}")
+
+
+def _eval_rank(ev_policies: dict[str, dict[str, object]], eval_c_name: str) -> tuple[float, float, float, float]:
+    a = ev_policies.get("eval_a_main00_01_07") or {}
+    c = ev_policies.get(eval_c_name) or a
+    return (
+        float(c.get("star3_recall", 0.0)),
+        float(c.get("clear_recall", 0.0)),
+        float(a.get("star3_recall", 0.0)),
+        -float(c.get("avg_leaks", 999.0)),
+    )
+
+
+def _eval_model_all_splits(
+    model: TacticalTransformer,
+    eval_specs: Sequence[tuple[str, str, str, list[str], int, int]],
+    *,
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    stage_cache: dict[str, object],
+    level_json_cache: dict[str, dict[str, object] | None],
+    eval_env_cache: dict[tuple[str, str], tuple[object, object]],
+    args: argparse.Namespace,
+) -> dict[str, dict[str, object]]:
+    from tools.benchmark_tile_policy import run as run_benchmark
+
+    out: dict[str, dict[str, object]] = {}
+    for eval_name, rec_p, led_p, excl, min_sq, max_sq in eval_specs:
+        rep = run_benchmark(
+            records_path=Path(rec_p),
+            ledger_path=Path(led_p),
+            limit=0,
+            seed=args.eval_seed,
+            checkpoint=None,
+            exclude_stages=excl,
+            min_squad_size=min_sq,
+            max_squad_size=max_sq,
+            dt=args.dt,
+            ticks_per_step=1,
+            max_ticks=args.max_ticks,
+            max_steps=200,
+            max_units=args.max_units,
+            preset=args.preset,
+            out_path=None,
+            model=model,
+            repo=repo,
+            eng=eng,
+            stage_cache=stage_cache,
+            level_json_cache=level_json_cache,
+            env_cache=eval_env_cache,
+            quiet=True,
+        )
+        out[eval_name] = {
+            "human_audit": rep["human_audit"],
+            "policy": rep["policy"],
+            "paired_vs_human_audit": rep["paired_vs_human_audit"],
+            "records_evaluated": rep["records_evaluated"],
+            "completed_episodes": rep["completed_episodes"],
+        }
+    return out
+
+
+def _fmt_eval_line(label: str, ev_policies: dict[str, dict[str, object]], eval_c_name: str) -> str:
+    parts = [f"[{label}]"]
+    for key, tag in (
+        ("eval_a_main00_01_07", "A"),
+        ("eval_b_unseen_prologue", "B"),
+        (eval_c_name, "C"),
+    ):
+        pol = ev_policies.get(key)
+        if pol is not None:
+            parts.append(
+                f"{tag}: clr={pol['clear_recall']:.3f} 3*={pol['star3_recall']:.3f} lk={pol['avg_leaks']:.2f}"
+            )
+    return " | ".join(parts)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train BC -> ReST-EM -> KL-PPO on Clean Static Core records.")
     parser.add_argument("--records", default="records/zoot_full_actions.jsonl")
@@ -126,6 +205,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ppo-kl-coef", type=float, default=0.10)
     parser.add_argument("--ppo-target-kl", type=float, default=0.15)
     parser.add_argument("--ppo-adaptive-kl", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--ppo-anchor-refresh-every", type=int, default=0)
+    parser.add_argument("--ppo-eval-every", type=int, default=0)
+    parser.add_argument(
+        "--ab-compare-no-rest",
+        action="store_true",
+        help="run paired BC->PPO (no ReST-EM) vs BC->ReST-EM->PPO from identical BC weights",
+    )
     # Outputs
     parser.add_argument("--out-random", default="/tmp/rcsp_random.pt")
     parser.add_argument("--out-bc", default="/tmp/rcsp_bc.pt")
@@ -165,6 +251,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     repo = StageRepository()
     eng = LoadoutSimilarityEngine.from_artifacts()
     stage_cache: dict[str, object] = {}
+    level_json_cache: dict[str, dict[str, object] | None] = {}
+    eval_env_cache: dict[tuple[str, str], tuple[object, object]] = {}
     env_cache: dict[str, tuple[object, object, list[object]]] = {}
 
     base_cfg = V2Config(
@@ -309,112 +397,350 @@ def main(argv: Sequence[str] | None = None) -> int:
         bc_anchor = copy.deepcopy(model).eval()
         print(f"[BC] Saved {out_bc} best_ep={bc_best_epoch}/{len(bc_hist)} ({time.perf_counter() - t_bc:.1f}s)", flush=True)
 
-        # Stage 2: ReST-EM (all verified human BC samples seed elite_buffer)
-        t_rest = time.perf_counter()
-        rest_logs = run_rest_em(
-            model,
-            bc_anchor,
-            verified_records,
-            bc_samples,
-            repo,
-            eng,
-            stage_cache=stage_cache,
-            env_cache=env_cache,
-            cfg=cfg,
-            rounds=args.rest_rounds,
-            episodes_per_round=args.rest_episodes_per_round,
-            rollouts_per_ep=args.rest_rollouts_per_ep,
-            m_epochs=args.rest_epochs,
-            lr=args.rest_lr,
-            kl_coef=args.rest_kl_coef,
-            device=device,
-            seed=seed,
-        )
-        rest_extra = {"stage": "rest_em", "seed": seed, "train_stages": train_stages, "verified_records": len(verified_records)}
-        model.save_checkpoint(out_rest, extra=rest_extra)
-        if multi_seed:
-            model.save_checkpoint(_seeded_ckpt_path(args.out_rest, seed, True), extra=rest_extra)
-        rest_anchor = copy.deepcopy(model).eval()
-        print(f"[ReST-EM] Saved {out_rest} ({time.perf_counter() - t_rest:.1f}s)", flush=True)
-
-        # Stage 3: Critic warmup + KL-stabilized PPO
-        t_ppo = time.perf_counter()
-        ppo_logs = run_kl_ppo(
-            model,
-            rest_anchor,
-            verified_records,
-            repo,
-            eng,
-            stage_cache=stage_cache,
-            env_cache=env_cache,
-            cfg=cfg,
-            kl_coef=args.ppo_kl_coef,
-            critic_warmup_updates=args.ppo_critic_warmup,
-            target_kl=args.ppo_target_kl,
-            adaptive_kl=bool(args.ppo_adaptive_kl),
-            device=device,
-        )
-        ppo_extra = {
-            "stage": "ppo",
-            "seed": seed,
-            "train_stages": train_stages,
-            "verified_records": len(verified_records),
-            "critic_warmup_updates": args.ppo_critic_warmup,
-            "target_kl": args.ppo_target_kl,
-            "adaptive_kl": bool(args.ppo_adaptive_kl),
-        }
-        model.save_checkpoint(out_ppo, extra=ppo_extra)
-        if multi_seed:
-            model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra=ppo_extra)
-        print(f"[PPO] Saved {out_ppo} ({time.perf_counter() - t_ppo:.1f}s)", flush=True)
-
-        checkpoints = {
-            "random": str(out_random),
-            "bc": str(out_bc),
-            "rest_em": str(out_rest),
-            "ppo": str(out_ppo),
-        }
-        eval_results: dict[str, dict[str, object]] = {}
-        if eval_specs:
-            from tools.benchmark_tile_policy import run as run_benchmark
-
-            for eval_name, rec_p, led_p, excl, min_sq, max_sq in eval_specs:
-                eval_results[eval_name] = {}
-                for stage_name, ckpt_p in checkpoints.items():
-                    suffix = f"_seed{seed}" if multi_seed else ""
-                    rep = run_benchmark(
-                        records_path=Path(rec_p),
-                        ledger_path=Path(led_p),
-                        limit=0,
-                        seed=args.eval_seed,
-                        checkpoint=Path(ckpt_p),
-                        exclude_stages=excl,
-                        min_squad_size=min_sq,
-                        max_squad_size=max_sq,
-                        dt=args.dt,
-                        ticks_per_step=1,
-                        max_ticks=args.max_ticks,
-                        max_steps=200,
-                        max_units=args.max_units,
-                        preset=args.preset,
-                        out_path=out_dir / f"{eval_name}_{stage_name}{suffix}.json",
+        def _make_eval_callback(
+            arm_label: str,
+            curve: list[dict[str, object]],
+            best_ckpt_path: Path,
+            best_tracker: dict[str, object],
+        ):
+            def _cb(upd: int, cur_model: TacticalTransformer) -> dict[str, object]:
+                ev_full = _eval_model_all_splits(
+                    cur_model,
+                    eval_specs,
+                    repo=repo,
+                    eng=eng,
+                    stage_cache=stage_cache,
+                    level_json_cache=level_json_cache,
+                    eval_env_cache=eval_env_cache,
+                    args=args,
+                )
+                ev_pol = {k: v["policy"] for k, v in ev_full.items()}
+                rank = _eval_rank(ev_pol, args.eval_c_name)
+                is_best = rank > best_tracker["rank"]
+                if is_best:
+                    best_tracker["rank"] = rank
+                    best_tracker["update"] = upd
+                    best_tracker["eval"] = ev_pol
+                    cur_model.save_checkpoint(
+                        best_ckpt_path,
+                        extra={"stage": f"{arm_label}_best", "seed": seed, "update": upd, "eval": ev_pol},
                     )
-                    eval_results[eval_name][stage_name] = {
-                        "human_audit": rep["human_audit"],
-                        "policy": rep["policy"],
-                        "paired_vs_human_audit": rep["paired_vs_human_audit"],
-                        "records_evaluated": rep["records_evaluated"],
-                        "completed_episodes": rep["completed_episodes"],
-                    }
-                print(f"\n=== {eval_name} (seed {seed}) ===", flush=True)
-                print(f"{'stage':<10} {'n':>4} {'clear':>7} {'3*':>7} {'leaks':>7} {'inv':>5} {'dec':>6}", flush=True)
-                for stage_name in ("random", "bc", "rest_em", "ppo"):
-                    pol = eval_results[eval_name][stage_name]["policy"]
-                    print(
-                        f"{stage_name:<10} {pol['count']:>4d} {pol['clear_recall']:>7.3f} {pol['star3_recall']:>7.3f} "
-                        f"{pol['avg_leaks']:>7.3f} {pol['invalid_deploys']:>5d} {pol['avg_decisions']:>6.1f}",
-                        flush=True,
+                curve.append({"update": upd, "eval": ev_pol, "is_best": is_best})
+                star = " *" if is_best else ""
+                print(_fmt_eval_line(f"{arm_label}@{upd:3d}{star}", ev_pol, args.eval_c_name), flush=True)
+                return ev_pol
+
+            return _cb
+
+        ab_long_ppo: dict[str, object] | None = None
+        if args.ab_compare_no_rest:
+            # Evaluate shared random init & BC once for both paired arms.
+            rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
+            rand_ckpt = rand_ckpt.to(device).eval()
+            ev_random_full = _eval_model_all_splits(
+                rand_ckpt, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            ev_bc_full = _eval_model_all_splits(
+                model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            ev_bc_pol = {k: v["policy"] for k, v in ev_bc_full.items()}
+            print(_fmt_eval_line("random", {k: v["policy"] for k, v in ev_random_full.items()}, args.eval_c_name), flush=True)
+            print(_fmt_eval_line("bc@0", ev_bc_pol, args.eval_c_name), flush=True)
+
+            # Arm 1: BC -> Critic Warmup -> Long KL-PPO (skip ReST-EM)
+            t_arm1 = time.perf_counter()
+            bc_ppo_model = copy.deepcopy(model).to(device)
+            bc_ppo_anchor = copy.deepcopy(model).to(device).eval()
+            arm1_curve: list[dict[str, object]] = [{"update": 0, "eval": ev_bc_pol, "is_best": True}]
+            arm1_best: dict[str, object] = {"rank": _eval_rank(ev_bc_pol, args.eval_c_name), "update": 0, "eval": ev_bc_pol}
+            out_bc_ppo = out_ppo.with_name(f"{out_ppo.stem}_bc_ppo{out_ppo.suffix}")
+            out_bc_ppo_best = _best_ckpt_path(out_bc_ppo)
+            bc_ppo_model.save_checkpoint(out_bc_ppo_best, extra={"stage": "bc_to_ppo_best", "seed": seed, "update": 0})
+            arm1_cb = _make_eval_callback("BC->PPO", arm1_curve, out_bc_ppo_best, arm1_best) if (eval_specs and args.ppo_eval_every > 0) else None
+            arm1_logs = run_kl_ppo(
+                bc_ppo_model,
+                bc_ppo_anchor,
+                verified_records,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                kl_coef=args.ppo_kl_coef,
+                critic_warmup_updates=args.ppo_critic_warmup,
+                target_kl=args.ppo_target_kl,
+                adaptive_kl=bool(args.ppo_adaptive_kl),
+                anchor_refresh_every=args.ppo_anchor_refresh_every,
+                eval_every=args.ppo_eval_every,
+                eval_callback=arm1_cb,
+                log_prefix="BC->PPO",
+                device=device,
+            )
+            bc_ppo_model.save_checkpoint(out_bc_ppo, extra={"stage": "bc_to_ppo", "seed": seed, "updates": args.ppo_updates})
+            arm1_elapsed = round(time.perf_counter() - t_arm1, 1)
+            print(f"[BC->PPO] Saved {out_bc_ppo} & {out_bc_ppo_best} ({arm1_elapsed}s)", flush=True)
+
+            # Arm 2: BC -> ReST-EM -> Critic Warmup -> Long KL-PPO (from exact same BC weights)
+            t_rest = time.perf_counter()
+            rest_model = copy.deepcopy(model).to(device)
+            rest_logs = run_rest_em(
+                rest_model,
+                bc_anchor,
+                verified_records,
+                bc_samples,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                rounds=args.rest_rounds,
+                episodes_per_round=args.rest_episodes_per_round,
+                rollouts_per_ep=args.rest_rollouts_per_ep,
+                m_epochs=args.rest_epochs,
+                lr=args.rest_lr,
+                kl_coef=args.rest_kl_coef,
+                device=device,
+                seed=seed,
+            )
+            rest_extra = {"stage": "rest_em", "seed": seed, "train_stages": train_stages, "verified_records": len(verified_records)}
+            rest_model.save_checkpoint(out_rest, extra=rest_extra)
+            if multi_seed:
+                rest_model.save_checkpoint(_seeded_ckpt_path(args.out_rest, seed, True), extra=rest_extra)
+            print(f"[ReST-EM] Saved {out_rest} ({time.perf_counter() - t_rest:.1f}s)", flush=True)
+
+            ev_rest_full = _eval_model_all_splits(
+                rest_model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            ev_rest_pol = {k: v["policy"] for k, v in ev_rest_full.items()}
+            print(_fmt_eval_line("ReST@0", ev_rest_pol, args.eval_c_name), flush=True)
+
+            t_ppo = time.perf_counter()
+            rest_anchor = copy.deepcopy(rest_model).to(device).eval()
+            arm2_curve: list[dict[str, object]] = [{"update": 0, "eval": ev_rest_pol, "is_best": True}]
+            arm2_best: dict[str, object] = {"rank": _eval_rank(ev_rest_pol, args.eval_c_name), "update": 0, "eval": ev_rest_pol}
+            out_ppo_best = _best_ckpt_path(out_ppo)
+            rest_model.save_checkpoint(out_ppo_best, extra={"stage": "bc_rest_to_ppo_best", "seed": seed, "update": 0})
+            arm2_cb = _make_eval_callback("ReST->PPO", arm2_curve, out_ppo_best, arm2_best) if (eval_specs and args.ppo_eval_every > 0) else None
+            ppo_logs = run_kl_ppo(
+                rest_model,
+                rest_anchor,
+                verified_records,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                kl_coef=args.ppo_kl_coef,
+                critic_warmup_updates=args.ppo_critic_warmup,
+                target_kl=args.ppo_target_kl,
+                adaptive_kl=bool(args.ppo_adaptive_kl),
+                anchor_refresh_every=args.ppo_anchor_refresh_every,
+                eval_every=args.ppo_eval_every,
+                eval_callback=arm2_cb,
+                log_prefix="ReST->PPO",
+                device=device,
+            )
+            ppo_extra = {
+                "stage": "ppo",
+                "seed": seed,
+                "train_stages": train_stages,
+                "verified_records": len(verified_records),
+                "critic_warmup_updates": args.ppo_critic_warmup,
+                "target_kl": args.ppo_target_kl,
+                "adaptive_kl": bool(args.ppo_adaptive_kl),
+                "anchor_refresh_every": args.ppo_anchor_refresh_every,
+            }
+            rest_model.save_checkpoint(out_ppo, extra=ppo_extra)
+            if multi_seed:
+                rest_model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra=ppo_extra)
+            arm2_elapsed = round(time.perf_counter() - t_ppo, 1)
+            print(f"[ReST->PPO] Saved {out_ppo} & {out_ppo_best} ({arm2_elapsed}s)", flush=True)
+
+            # Print side-by-side learning curve table
+            print("\n=== A/B LONG KL-PPO LEARNING CURVE ===", flush=True)
+            print(f"{'upd':>4} | {'BC->PPO A 3*':>12} {'B 3*':>6} {'C clr/3*/lk':>16} | {'ReST->PPO A 3*':>14} {'B 3*':>6} {'C clr/3*/lk':>16}", flush=True)
+            a1_map = {int(x["update"]): x["eval"] for x in arm1_curve}
+            a2_map = {int(x["update"]): x["eval"] for x in arm2_curve}
+            for u in sorted(set(a1_map) | set(a2_map)):
+                def _cell(mp, k):
+                    e = mp.get(u) or {}
+                    pa = e.get("eval_a_main00_01_07") or {}
+                    pb = e.get("eval_b_unseen_prologue") or {}
+                    pc = e.get(args.eval_c_name) or {}
+                    if not e:
+                        return "   -    ", "  -  ", "      -       "
+                    return (
+                        f"{pa.get('star3_recall', 0.0):.3f}",
+                        f"{pb.get('star3_recall', 0.0):.3f}",
+                        f"{pc.get('clear_recall', 0.0):.3f}/{pc.get('star3_recall', 0.0):.3f}/{pc.get('avg_leaks', 0.0):.2f}",
                     )
+                a1a, a1b, a1c = _cell(a1_map, u)
+                a2a, a2b, a2c = _cell(a2_map, u)
+                print(f"{u:4d} | {a1a:>12} {a1b:>6} {a1c:>16} | {a2a:>14} {a2b:>6} {a2c:>16}", flush=True)
+
+            ab_long_ppo = {
+                "seed": seed,
+                "eval_c_name": args.eval_c_name,
+                "random": {k: v["policy"] for k, v in ev_random_full.items()},
+                "bc": ev_bc_pol,
+                "rest_em": ev_rest_pol,
+                "bc_to_ppo": {
+                    "elapsed_sec": arm1_elapsed,
+                    "curve": arm1_curve,
+                    "best_update": arm1_best["update"],
+                    "best_eval": arm1_best["eval"],
+                    "final_eval": arm1_curve[-1]["eval"],
+                    "ppo_history": arm1_logs,
+                    "checkpoint": str(out_bc_ppo),
+                    "best_checkpoint": str(out_bc_ppo_best),
+                },
+                "bc_rest_to_ppo": {
+                    "elapsed_sec": arm2_elapsed,
+                    "curve": arm2_curve,
+                    "best_update": arm2_best["update"],
+                    "best_eval": arm2_best["eval"],
+                    "final_eval": arm2_curve[-1]["eval"],
+                    "ppo_history": ppo_logs,
+                    "checkpoint": str(out_ppo),
+                    "best_checkpoint": str(out_ppo_best),
+                },
+            }
+            checkpoints = {
+                "random": str(out_random),
+                "bc": str(out_bc),
+                "rest_em": str(out_rest),
+                "ppo": str(out_ppo),
+            }
+            eval_results = {}
+            ev_arm2_final = _eval_model_all_splits(
+                rest_model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            for eval_name, *_rest in eval_specs:
+                eval_results[eval_name] = {
+                    "random": ev_random_full[eval_name],
+                    "bc": ev_bc_full[eval_name],
+                    "rest_em": ev_rest_full[eval_name],
+                    "ppo": ev_arm2_final[eval_name],
+                }
+        else:
+            # Stage 2: ReST-EM (all verified human BC samples seed elite_buffer)
+            t_rest = time.perf_counter()
+            rest_logs = run_rest_em(
+                model,
+                bc_anchor,
+                verified_records,
+                bc_samples,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                rounds=args.rest_rounds,
+                episodes_per_round=args.rest_episodes_per_round,
+                rollouts_per_ep=args.rest_rollouts_per_ep,
+                m_epochs=args.rest_epochs,
+                lr=args.rest_lr,
+                kl_coef=args.rest_kl_coef,
+                device=device,
+                seed=seed,
+            )
+            rest_extra = {"stage": "rest_em", "seed": seed, "train_stages": train_stages, "verified_records": len(verified_records)}
+            model.save_checkpoint(out_rest, extra=rest_extra)
+            if multi_seed:
+                model.save_checkpoint(_seeded_ckpt_path(args.out_rest, seed, True), extra=rest_extra)
+            rest_anchor = copy.deepcopy(model).eval()
+            print(f"[ReST-EM] Saved {out_rest} ({time.perf_counter() - t_rest:.1f}s)", flush=True)
+
+            # Stage 3: Critic warmup + KL-stabilized PPO
+            t_ppo = time.perf_counter()
+            ppo_curve: list[dict[str, object]] = []
+            ppo_best: dict[str, object] = {"rank": (-1.0, -1.0, -1.0, -999.0), "update": 0, "eval": {}}
+            out_ppo_best = _best_ckpt_path(out_ppo)
+            ppo_cb = _make_eval_callback("PPO", ppo_curve, out_ppo_best, ppo_best) if (eval_specs and args.ppo_eval_every > 0) else None
+            ppo_logs = run_kl_ppo(
+                model,
+                rest_anchor,
+                verified_records,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                kl_coef=args.ppo_kl_coef,
+                critic_warmup_updates=args.ppo_critic_warmup,
+                target_kl=args.ppo_target_kl,
+                adaptive_kl=bool(args.ppo_adaptive_kl),
+                anchor_refresh_every=args.ppo_anchor_refresh_every,
+                eval_every=args.ppo_eval_every,
+                eval_callback=ppo_cb,
+                device=device,
+            )
+            ppo_extra = {
+                "stage": "ppo",
+                "seed": seed,
+                "train_stages": train_stages,
+                "verified_records": len(verified_records),
+                "critic_warmup_updates": args.ppo_critic_warmup,
+                "target_kl": args.ppo_target_kl,
+                "adaptive_kl": bool(args.ppo_adaptive_kl),
+                "anchor_refresh_every": args.ppo_anchor_refresh_every,
+            }
+            model.save_checkpoint(out_ppo, extra=ppo_extra)
+            if multi_seed:
+                model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra=ppo_extra)
+            print(f"[PPO] Saved {out_ppo} ({time.perf_counter() - t_ppo:.1f}s)", flush=True)
+
+            checkpoints = {
+                "random": str(out_random),
+                "bc": str(out_bc),
+                "rest_em": str(out_rest),
+                "ppo": str(out_ppo),
+            }
+            eval_results = {}
+            if eval_specs:
+                from tools.benchmark_tile_policy import run as run_benchmark
+
+                for eval_name, rec_p, led_p, excl, min_sq, max_sq in eval_specs:
+                    eval_results[eval_name] = {}
+                    for stage_name, ckpt_p in checkpoints.items():
+                        suffix = f"_seed{seed}" if multi_seed else ""
+                        rep = run_benchmark(
+                            records_path=Path(rec_p),
+                            ledger_path=Path(led_p),
+                            limit=0,
+                            seed=args.eval_seed,
+                            checkpoint=Path(ckpt_p),
+                            exclude_stages=excl,
+                            min_squad_size=min_sq,
+                            max_squad_size=max_sq,
+                            dt=args.dt,
+                            ticks_per_step=1,
+                            max_ticks=args.max_ticks,
+                            max_steps=200,
+                            max_units=args.max_units,
+                            preset=args.preset,
+                            out_path=out_dir / f"{eval_name}_{stage_name}{suffix}.json",
+                        )
+                        eval_results[eval_name][stage_name] = {
+                            "human_audit": rep["human_audit"],
+                            "policy": rep["policy"],
+                            "paired_vs_human_audit": rep["paired_vs_human_audit"],
+                            "records_evaluated": rep["records_evaluated"],
+                            "completed_episodes": rep["completed_episodes"],
+                        }
+                    print(f"\n=== {eval_name} (seed {seed}) ===", flush=True)
+                    print(f"{'stage':<10} {'n':>4} {'clear':>7} {'3*':>7} {'leaks':>7} {'inv':>5} {'dec':>6}", flush=True)
+                    for stage_name in ("random", "bc", "rest_em", "ppo"):
+                        pol = eval_results[eval_name][stage_name]["policy"]
+                        print(
+                            f"{stage_name:<10} {pol['count']:>4d} {pol['clear_recall']:>7.3f} {pol['star3_recall']:>7.3f} "
+                            f"{pol['avg_leaks']:>7.3f} {pol['invalid_deploys']:>5d} {pol['avg_decisions']:>6.1f}",
+                            flush=True,
+                        )
 
         per_seed_entries.append(
             {
@@ -427,6 +753,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "ppo_history": ppo_logs,
                 "checkpoints": checkpoints,
                 "evaluations": eval_results,
+                "ab_long_ppo": ab_long_ppo,
             }
         )
 
@@ -490,12 +817,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "ppo_kl_coef": args.ppo_kl_coef,
             "ppo_target_kl": args.ppo_target_kl,
             "ppo_adaptive_kl": bool(args.ppo_adaptive_kl),
+            "ppo_anchor_refresh_every": args.ppo_anchor_refresh_every,
+            "ppo_eval_every": args.ppo_eval_every,
+            "ab_compare_no_rest": bool(args.ab_compare_no_rest),
         },
         "bc_history": last["bc_history"],
         "rest_em_rounds": last["rest_em_rounds"],
         "ppo_history": last["ppo_history"],
         "checkpoints": last["checkpoints"],
         "evaluations": last["evaluations"],
+        "ab_long_ppo": last["ab_long_ppo"],
         "per_seed": per_seed_entries,
         "aggregate": aggregate,
         "elapsed_sec": round(time.perf_counter() - t_start, 1),
