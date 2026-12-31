@@ -206,6 +206,17 @@ def load_clean_records(
     return selected
 
 
+_LEVEL_JSON_CACHE: dict[tuple[int, str], dict[str, Any] | None] = {}
+
+
+def _load_level_json_cached(repo: StageRepository, stage_id: str) -> dict[str, Any] | None:
+    """Cache raw `level_*.json` lookups per `(repo, stage_id)`."""
+    key = (id(repo), str(stage_id))
+    if key not in _LEVEL_JSON_CACHE:
+        _LEVEL_JSON_CACHE[key] = repo.load_level_json_for_stage(stage_id)
+    return _LEVEL_JSON_CACHE[key]
+
+
 def build_record_env(
     record: dict[str, Any],
     repo: StageRepository,
@@ -235,15 +246,20 @@ def build_record_env(
     hints = _initial_hints(stage, squad, eng, roster)
     if not hints or len(hints) > max_units:
         return None
+    level_json = _load_level_json_cached(repo, stage.stage_id)
     env = NativeTacticalEnv(
         stage,
         hints,
         roster=roster,
+        level_json=level_json,
+        stage_repo=repo,
         challenge_mode=bool(record.get("challenge_mode", False)),
         dt=dt,
         ticks_per_step=ticks_per_step,
     )
-    env.tile_observation_builder = TileAwareObservationBuilder(stage, hints, max_units=max_units)
+    env.tile_observation_builder = TileAwareObservationBuilder(
+        stage, hints, max_units=max_units, level_json=level_json
+    )
     entry = (env, env.tile_observation_builder, hints)
     if env_cache is not None and rid:
         env_cache[rid] = entry
@@ -521,6 +537,8 @@ def replay_record_to_bc_samples(
                 if u in pending_skill_uids or not bool(tokens.action_mask[cfg.max_units + u]):
                     continue
                 su = skill_usage_by_uid.get(u, -1)
+                if su == 0:
+                    continue
                 if su == 2 and skill_times_left.get(u, 0) <= 0:
                     continue
                 if su in (1, 2):

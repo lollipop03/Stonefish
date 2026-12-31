@@ -149,3 +149,26 @@ def test_tile_aware_event_mask_fires_even_when_template_tile_is_occupied():
     _obs, _r, done, ta_mask, _elapsed = env.step_until_tile_aware(0, max_ticks=300, event_mask=1)
     assert not done
     assert bool(ta_mask[2]), f"expected unit 1 ready bit in tile-aware mask, got {ta_mask}"
+
+
+def test_native_tactical_env_loads_real_level_json_schedule():
+    """Bug 7 regression: NativeTacticalEnv must load the real level_*.json waves by default."""
+    pytest.importorskip("stonefish_sim")
+    from src.sim.battle_sim import extract_battle_schedule
+    from src.sim.native_bridge import make_native_rl_env
+
+    repo = StageRepository()
+    stage = repo.load_stage("main_00-01")
+    level_json = repo.load_level_json_for_stage("main_00-01")
+    assert level_json is not None
+    expected_spawns = len(extract_battle_schedule(stage, level_json).spawns)
+
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    hints = episode_hints(stage, eng, 2, seed=31)
+    env_default = NativeTacticalEnv(stage, hints, dt=0.20, ticks_per_step=1)
+    env_explicit = make_native_rl_env(stage, hints, level_json=level_json, dt=0.20, ticks_per_step=1)
+
+    env_default.reset()
+    env_explicit.reset()
+    assert int(env_default.result().total_enemies) == expected_spawns
+    assert int(env_default.result().total_enemies) == int(env_explicit.result().total_enemies)

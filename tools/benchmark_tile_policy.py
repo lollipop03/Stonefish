@@ -27,8 +27,7 @@ from typing import Any, Sequence
 
 import torch
 
-from src.ml.active_learner import _classify_unit_role, create_manual_placement_hint
-from src.ml.placement_transformer import enumerate_operator_candidates, extract_stage_map_context
+from src.ml.rcsp.bc_rest_em import _initial_hints
 from src.ml.rcsp.rl_v2 import V2Config, collect_rollout
 from src.ml.rcsp.stats import paired_binary
 from src.ml.rcsp.tile_observation import TileAwareObservationBuilder
@@ -47,64 +46,6 @@ def _clean_static(row: dict[str, Any]) -> bool:
         and not row.get("has_invalid_tile")
         and row.get("engine") == "rust"
     )
-
-
-def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimilarityEngine, roster: Any):
-    """Make collision-free, legal template placements; the policy chooses actual tiles later."""
-    ctx = extract_stage_map_context(stage)
-    used: set[tuple[int, int]] = set()
-    melee: set[tuple[int, int]] = set()
-    ranged: set[tuple[int, int]] = set()
-    all_placed: set[tuple[int, int]] = set()
-    engage: set[tuple[int, int]] = set()
-    hints = []
-
-    for member in squad:
-        cid = str(member.get("char_id") or "")
-        if not cid:
-            continue
-        slot = int(member.get("skill_slot", 1))
-        try:
-            _idx, lo = eng.resolve_loadout(cid, skill_slot=slot)
-        except Exception:
-            continue
-        role = _classify_unit_role(lo)
-        phase = max(0, min(2, int(member.get("phase", lo.operator.max_phase))))
-        candidates, _rid, _skill = enumerate_operator_candidates(
-            ctx,
-            lo,
-            role,
-            phase,
-            used_tiles=used,
-            melee_placed=melee,
-            ranged_placed=ranged,
-            melee_engage_tiles=engage,
-            all_placed=all_placed,
-        )
-        if not candidates:
-            continue
-        cand = max(candidates, key=lambda a: (a.physics_score, -a.row, -a.col, -a.direction))
-        hint = create_manual_placement_hint(
-            stage,
-            lo,
-            cand.row,
-            cand.col,
-            cand.direction,
-            roster=roster,
-            reason="benchmark template (policy controls actual tile)",
-        )
-        hints.append(hint)
-        rc = (cand.row, cand.col)
-        used.add(rc)
-        all_placed.add(rc)
-        if float(lo.features.get("is_ranged", 0.0)) >= 0.5:
-            ranged.add(rc)
-        else:
-            melee.add(rc)
-            for ti, (r, c) in enumerate(ctx.tactical_tiles):
-                if ctx.ground_hits[r, c] > 0.0 and abs(r - cand.row) + abs(c - cand.col) <= 2:
-                    engage.add((r, c))
-    return hints
 
 
 def run(
@@ -194,28 +135,39 @@ def run(
 
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    stage_cache: dict[str, Any] = {}
+    level_json_cache: dict[str, dict[str, Any] | None] = {}
     started = time.perf_counter()
     for i, audit in enumerate(eligible, 1):
         record = raw_records[audit["record_id"]]
-        stage = repo.load_stage(str(record["stage_id"]))
+        sid = str(record["stage_id"])
+        if sid not in stage_cache:
+            stage_cache[sid] = repo.load_stage(sid)
+            level_json_cache[sid] = repo.load_level_json_for_stage(stage_cache[sid].stage_id)
+        stage = stage_cache[sid]
+        level_json = level_json_cache[sid]
         squad = record.get("squad") or []
         roster = _build_roster_from_squad(squad, eng=eng)
         hints = _initial_hints(stage, squad, eng, roster)
         if not hints:
-            skipped.append({"stage_id": str(record["stage_id"]), "reason": "no legal template placement"})
+            skipped.append({"stage_id": sid, "reason": "no legal template placement"})
             continue
         if len(hints) > max_units:
-            skipped.append({"stage_id": str(record["stage_id"]), "reason": "squad exceeds max_units"})
+            skipped.append({"stage_id": sid, "reason": "squad exceeds max_units"})
             continue
         env = NativeTacticalEnv(
             stage,
             hints,
             roster=roster,
+            level_json=level_json,
+            stage_repo=repo,
             challenge_mode=bool(record.get("challenge_mode", False)),
             dt=dt,
             ticks_per_step=ticks_per_step,
         )
-        env.tile_observation_builder = TileAwareObservationBuilder(stage, hints, max_units=max_units)
+        env.tile_observation_builder = TileAwareObservationBuilder(
+            stage, hints, max_units=max_units, level_json=level_json
+        )
         transitions = collect_rollout(model, [env], cfg, deterministic=True)
         raw_env = env.raw
         sim = raw_env.result()

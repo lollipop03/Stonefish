@@ -26,7 +26,20 @@ if TYPE_CHECKING:  # pragma: no cover
     from src.core.roster import UserRoster
     from src.ml.active_learner import TilePlacementHint
     from src.operators.loadout import OperatorLoadout
-    from src.sim.stage import StageProfile
+    from src.sim.stage import StageProfile, StageRepository
+
+
+_DEFAULT_STAGE_REPO: Any = None
+
+
+def _default_stage_repo() -> Any:
+    """Return a lazy singleton StageRepository so real level_*.json files are loaded by default."""
+    global _DEFAULT_STAGE_REPO
+    if _DEFAULT_STAGE_REPO is None:
+        from src.sim.stage import StageRepository
+
+        _DEFAULT_STAGE_REPO = StageRepository()
+    return _DEFAULT_STAGE_REPO
 
 
 def native_module() -> Any:
@@ -84,15 +97,20 @@ def build_env(
     dt: float = 0.25,
     ticks_per_step: int = 1,
     level_json: dict[str, Any] | None = None,
+    stage_repo: "StageRepository | None" = None,
     challenge_mode: bool = False,
 ) -> Any:
     """Compile `placements` into an episode and return a raw `NativeBattleEnv`."""
     from src.sim.native_bridge import make_native_rl_env
 
+    if level_json is None and stage_repo is None:
+        stage_repo = _default_stage_repo()
+
     return make_native_rl_env(
         stage,
         placements,
         level_json=level_json,
+        stage_repo=stage_repo,
         roster=roster,
         challenge_mode=challenge_mode,
         dt=dt,
@@ -113,6 +131,7 @@ class NativeTacticalEnv:
         dt: float = 0.25,
         ticks_per_step: int = 1,
         level_json: dict[str, Any] | None = None,
+        stage_repo: "StageRepository | None" = None,
         challenge_mode: bool = False,
     ) -> None:
         self.stage = stage
@@ -126,6 +145,7 @@ class NativeTacticalEnv:
             dt=dt,
             ticks_per_step=ticks_per_step,
             level_json=level_json,
+            stage_repo=stage_repo,
             challenge_mode=challenge_mode,
         )
 

@@ -29,6 +29,7 @@ from src.ml.placement_transformer import (
     enumerate_operator_candidates,
     extract_stage_map_context,
 )
+from src.sim.danger_zone import compute_stage_danger_map
 from src.ml.rl_model import (
     DIR_FEAT_DIM,
     ENEMY_DIM,
@@ -96,6 +97,7 @@ class TileAwareObservationBuilder:
         hints: Sequence[Any],
         *,
         max_units: int = 24,
+        level_json: dict[str, Any] | None = None,
     ) -> None:
         if max_units <= 0:
             raise ValueError("max_units must be positive")
@@ -111,7 +113,12 @@ class TileAwareObservationBuilder:
         if len(self.hints) > self.max_units:
             raise ValueError(f"{len(self.hints)} operator hints exceed max_units={self.max_units}")
 
-        self.map_ctx = extract_stage_map_context(stage)
+        danger_map = compute_stage_danger_map(stage, level_json) if level_json is not None else None
+        self.map_ctx = (
+            extract_stage_map_context(stage, danger_map=danger_map)
+            if danger_map is not None
+            else extract_stage_map_context(stage)
+        )
         self.n_hints = len(self.hints)
         self.tiles_static = torch.zeros((MAX_TILE_TOKENS, TILE_DIM), dtype=torch.float32)
         self.tile_valid = torch.zeros((MAX_TILE_TOKENS,), dtype=torch.bool)

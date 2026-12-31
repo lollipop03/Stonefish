@@ -651,6 +651,9 @@ def train_v2(
     )
 
     stage_cache = {code: repo.load_stage(code) for code in stages}
+    level_json_cache = {
+        code: repo.load_level_json_for_stage(stage_cache[code].stage_id) for code in stages
+    }
     started = time.perf_counter()
     history: list[dict[str, Any]] = []
 
@@ -660,6 +663,7 @@ def train_v2(
         for env_id in range(cfg.envs):
             code = stages[(global_update * cfg.envs + env_id) % len(stages)]
             stage = stage_cache[code]
+            level_json = level_json_cache[code]
             hints = _hints(stage, eng, cfg.squad_size, seed=cfg.seed + 1000 * global_update + env_id)
             if not hints:
                 continue
@@ -667,6 +671,8 @@ def train_v2(
                 env = NativeTacticalEnv(
                     stage,
                     hints,
+                    level_json=level_json,
+                    stage_repo=repo,
                     dt=cfg.dt,
                     ticks_per_step=cfg.ticks_per_step,
                 )
@@ -674,11 +680,14 @@ def train_v2(
                     stage,
                     hints,
                     max_units=cfg.max_units,
+                    level_json=level_json,
                 )
             else:
                 env = make_native_rl_env(
                     stage,
                     hints,
+                    level_json=level_json,
+                    stage_repo=repo,
                     dt=cfg.dt,
                     ticks_per_step=cfg.ticks_per_step,
                 )
