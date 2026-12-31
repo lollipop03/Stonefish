@@ -14,6 +14,7 @@ from typing import Sequence
 import torch
 
 from src.ml.rcsp.bc_rest_em import (
+    SquadDiversifier,
     load_clean_records,
     replay_record_to_bc_samples,
     run_kl_ppo,
@@ -212,6 +213,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="run paired BC->PPO (no ReST-EM) vs BC->ReST-EM->PPO from identical BC weights",
     )
+    parser.add_argument(
+        "--skip-rest-em",
+        action="store_true",
+        help="skip Stage 2 ReST-EM and run BC -> Critic Warmup -> KL-PPO directly",
+    )
+    parser.add_argument("--ppo-diversify-prob", type=float, default=0.0)
+    parser.add_argument("--ppo-overused-threshold", type=float, default=0.12)
+    parser.add_argument("--ppo-max-swaps", type=int, default=2)
     # Outputs
     parser.add_argument("--out-random", default="/tmp/rcsp_random.pt")
     parser.add_argument("--out-bc", default="/tmp/rcsp_bc.pt")
@@ -308,6 +317,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"[REPLAY] Done in {time.perf_counter() - t_rep:.1f}s | verified={len(verified_records)}/{len(records)}", flush=True)
     if len(verified_records) < 15:
         raise RuntimeError(f"Too few verified 3★ BC trajectories ({len(verified_records)} < 15); statuses={status_counts}")
+
+    squad_diversifier: SquadDiversifier | None = None
+    overused_ops_list: list[str] = []
+    if args.ppo_diversify_prob > 0.0:
+        squad_diversifier = SquadDiversifier(
+            verified_records,
+            eng,
+            overused_threshold=args.ppo_overused_threshold,
+            max_swaps=args.ppo_max_swaps,
+        )
+        overused_ops_list = sorted(squad_diversifier.overused_ops)
+        top_preview = ", ".join(
+            f"{cid}:{squad_diversifier.op_frequencies[cid]:.1%}"
+            for cid in list(squad_diversifier.op_frequencies)[:10]
+        )
+        print(
+            f"[DIVERSIFY] prob={args.ppo_diversify_prob:.2f} | overused>={args.ppo_overused_threshold:.0%}: "
+            f"{len(overused_ops_list)} banned ops | top10=[{top_preview}]",
+            flush=True,
+        )
 
     eval_specs: list[tuple[str, str, str, list[str], int, int]] = []
     if args.eval_a_records and args.eval_a_ledger:
@@ -475,6 +504,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 anchor_refresh_every=args.ppo_anchor_refresh_every,
                 eval_every=args.ppo_eval_every,
                 eval_callback=arm1_cb,
+                squad_diversifier=squad_diversifier,
+                diversify_prob=args.ppo_diversify_prob,
                 log_prefix="BC->PPO",
                 device=device,
             )
@@ -540,6 +571,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 anchor_refresh_every=args.ppo_anchor_refresh_every,
                 eval_every=args.ppo_eval_every,
                 eval_callback=arm2_cb,
+                squad_diversifier=squad_diversifier,
+                diversify_prob=args.ppo_diversify_prob,
                 log_prefix="ReST->PPO",
                 device=device,
             )
@@ -626,6 +659,91 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "rest_em": ev_rest_full[eval_name],
                     "ppo": ev_arm2_final[eval_name],
                 }
+        elif args.skip_rest_em:
+            rest_logs = []
+            rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
+            rand_ckpt = rand_ckpt.to(device).eval()
+            ev_random_full = _eval_model_all_splits(
+                rand_ckpt, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            ev_bc_full = _eval_model_all_splits(
+                model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            ev_bc_pol = {k: v["policy"] for k, v in ev_bc_full.items()}
+            print(_fmt_eval_line("random", {k: v["policy"] for k, v in ev_random_full.items()}, args.eval_c_name), flush=True)
+            print(_fmt_eval_line("bc@0", ev_bc_pol, args.eval_c_name), flush=True)
+
+            t_ppo = time.perf_counter()
+            ppo_curve: list[dict[str, object]] = [{"update": 0, "eval": ev_bc_pol, "is_best": True}]
+            ppo_best: dict[str, object] = {"rank": _eval_rank(ev_bc_pol, args.eval_c_name), "update": 0, "eval": ev_bc_pol}
+            out_ppo_best = _best_ckpt_path(out_ppo)
+            model.save_checkpoint(out_ppo_best, extra={"stage": "ppo_best", "seed": seed, "update": 0})
+            ppo_cb = _make_eval_callback("PPO", ppo_curve, out_ppo_best, ppo_best) if (eval_specs and args.ppo_eval_every > 0) else None
+            ppo_logs = run_kl_ppo(
+                model,
+                bc_anchor,
+                verified_records,
+                repo,
+                eng,
+                stage_cache=stage_cache,
+                env_cache=env_cache,
+                cfg=cfg,
+                kl_coef=args.ppo_kl_coef,
+                critic_warmup_updates=args.ppo_critic_warmup,
+                target_kl=args.ppo_target_kl,
+                adaptive_kl=bool(args.ppo_adaptive_kl),
+                anchor_refresh_every=args.ppo_anchor_refresh_every,
+                eval_every=args.ppo_eval_every,
+                eval_callback=ppo_cb,
+                squad_diversifier=squad_diversifier,
+                diversify_prob=args.ppo_diversify_prob,
+                device=device,
+            )
+            ppo_extra = {
+                "stage": "ppo",
+                "seed": seed,
+                "train_stages": train_stages,
+                "verified_records": len(verified_records),
+                "critic_warmup_updates": args.ppo_critic_warmup,
+                "target_kl": args.ppo_target_kl,
+                "adaptive_kl": bool(args.ppo_adaptive_kl),
+                "anchor_refresh_every": args.ppo_anchor_refresh_every,
+                "diversify_prob": args.ppo_diversify_prob,
+            }
+            model.save_checkpoint(out_ppo, extra=ppo_extra)
+            if multi_seed:
+                model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra=ppo_extra)
+                best_src, _ = TacticalTransformer.load_checkpoint(out_ppo_best)
+                best_src.save_checkpoint(_seeded_ckpt_path(str(out_ppo_best), seed, True), extra={"stage": "ppo_best", "seed": seed, "update": ppo_best["update"]})
+            print(f"[PPO] Saved {out_ppo} & {out_ppo_best} (best_upd={ppo_best['update']}, {time.perf_counter() - t_ppo:.1f}s)", flush=True)
+
+            checkpoints = {
+                "random": str(out_random),
+                "bc": str(out_bc),
+                "ppo": str(out_ppo),
+                "ppo_best": str(out_ppo_best),
+            }
+            eval_results = {}
+            ev_ppo_final = _eval_model_all_splits(
+                model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            best_m, _ = TacticalTransformer.load_checkpoint(out_ppo_best)
+            best_m = best_m.to(device).eval()
+            ev_ppo_best = _eval_model_all_splits(
+                best_m, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+            )
+            for eval_name, *_rest in eval_specs:
+                eval_results[eval_name] = {
+                    "random": ev_random_full[eval_name],
+                    "bc": ev_bc_full[eval_name],
+                    "ppo": ev_ppo_final[eval_name],
+                    "ppo_best": ev_ppo_best[eval_name],
+                }
+            ab_long_ppo = {"curve": ppo_curve, "best_update": ppo_best["update"], "best_eval": ppo_best["eval"]}
         else:
             # Stage 2: ReST-EM (all verified human BC samples seed elite_buffer)
             t_rest = time.perf_counter()
@@ -677,6 +795,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 anchor_refresh_every=args.ppo_anchor_refresh_every,
                 eval_every=args.ppo_eval_every,
                 eval_callback=ppo_cb,
+                squad_diversifier=squad_diversifier,
+                diversify_prob=args.ppo_diversify_prob,
                 device=device,
             )
             ppo_extra = {
@@ -761,9 +881,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     aggregate: dict[str, dict[str, dict[str, object]]] = {}
     for eval_name, *_rest in eval_specs:
         aggregate[eval_name] = {}
+        stage_order = [
+            s for s in ("random", "bc", "rest_em", "ppo", "ppo_best")
+            if all(s in e["evaluations"].get(eval_name, {}) for e in per_seed_entries)
+        ]
         print(f"\n=== AGGREGATE {eval_name} (seeds={seeds}) ===", flush=True)
         print(f"{'stage':<10} {'n':>4} {'clear (mean±std)':>19} {'3* (mean±std)':>19} {'leaks (mean±std)':>19} {'inv':>5}", flush=True)
-        for stage_name in ("random", "bc", "rest_em", "ppo"):
+        for stage_name in stage_order:
             pols = [e["evaluations"][eval_name][stage_name]["policy"] for e in per_seed_entries]
             clear_ms = _mean_std([float(p["clear_recall"]) for p in pols])
             s3_ms = _mean_std([float(p["star3_recall"]) for p in pols])
@@ -819,8 +943,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "ppo_adaptive_kl": bool(args.ppo_adaptive_kl),
             "ppo_anchor_refresh_every": args.ppo_anchor_refresh_every,
             "ppo_eval_every": args.ppo_eval_every,
+            "ppo_steps_per_env": args.ppo_steps_per_env,
+            "ppo_diversify_prob": args.ppo_diversify_prob,
+            "ppo_overused_threshold": args.ppo_overused_threshold,
+            "ppo_max_swaps": args.ppo_max_swaps,
+            "skip_rest_em": bool(args.skip_rest_em),
             "ab_compare_no_rest": bool(args.ab_compare_no_rest),
         },
+        "overused_ops": overused_ops_list,
         "bc_history": last["bc_history"],
         "rest_em_rounds": last["rest_em_rounds"],
         "ppo_history": last["ppo_history"],

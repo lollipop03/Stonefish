@@ -1033,6 +1033,137 @@ def run_rest_em(
     return round_logs
 
 
+class SquadDiversifier:
+    """Mildly diversify PPO squads with role-matched substitutes while banning overused staples."""
+
+    def __init__(
+        self,
+        records: Sequence[dict[str, Any]],
+        eng: LoadoutSimilarityEngine,
+        *,
+        overused_threshold: float = 0.12,
+        min_similarity: float = 0.72,
+        max_swaps: int = 2,
+    ) -> None:
+        from collections import Counter
+
+        self.eng = eng
+        self.overused_threshold = float(overused_threshold)
+        self.min_similarity = float(min_similarity)
+        self.max_swaps = max(1, int(max_swaps))
+
+        counts: Counter[str] = Counter()
+        n_rec = max(1, len(records))
+        for rec in records:
+            seen_in_rec: set[str] = set()
+            for member in rec.get("squad") or []:
+                cid = str(member.get("char_id") or "")
+                if cid and cid not in seen_in_rec:
+                    seen_in_rec.add(cid)
+                    counts[cid] += 1
+        self.op_frequencies: dict[str, float] = {cid: cnt / n_rec for cid, cnt in counts.most_common()}
+        self.overused_ops: frozenset[str] = frozenset(
+            cid for cid, freq in self.op_frequencies.items() if freq >= self.overused_threshold
+        )
+        self._sub_cache: dict[tuple[str, int], list[Any]] = {}
+
+    def substitutes_for(self, char_id: str, skill_slot: int) -> list[Any]:
+        key = (str(char_id), int(skill_slot))
+        if key in self._sub_cache:
+            return self._sub_cache[key]
+        src_lo = _get_loadout(self.eng, key[0], key[1])
+        if src_lo is None:
+            self._sub_cache[key] = []
+            return []
+        try:
+            _resolved, matches = self.eng.find_similar(
+                key[0],
+                skill_slot=int(src_lo.skill_slot),
+                top_k=15,
+                same_profession=True,
+                exclude_same_operator=True,
+            )
+        except Exception:
+            self._sub_cache[key] = []
+            return []
+        src_ranged = float(src_lo.features.get("is_ranged", 0.0)) >= 0.5
+        src_heal = float(src_lo.features.get("active_is_heal", 0.0)) >= 0.5
+        src_dp = float(src_lo.features.get("cap_dp_gen", 0.0)) >= 0.5
+        src_rarity = int(src_lo.operator.rarity)
+        src_cost = float(src_lo.features.get("cost", 0.0))
+
+        subs: list[Any] = []
+        seen_cids: set[str] = set()
+        for m in matches:
+            if float(m.cosine_similarity) < self.min_similarity:
+                continue
+            cand = m.loadout
+            cand_cid = str(cand.operator.char_id)
+            if cand_cid in self.overused_ops or cand_cid in seen_cids:
+                continue
+            if (float(cand.features.get("is_ranged", 0.0)) >= 0.5) != src_ranged:
+                continue
+            if (float(cand.features.get("active_is_heal", 0.0)) >= 0.5) != src_heal:
+                continue
+            if (float(cand.features.get("cap_dp_gen", 0.0)) >= 0.5) != src_dp:
+                continue
+            if abs(int(cand.operator.rarity) - src_rarity) > 1:
+                continue
+            if float(cand.features.get("cost", 0.0)) > src_cost + 4.0:
+                continue
+            seen_cids.add(cand_cid)
+            subs.append(cand)
+        self._sub_cache[key] = subs
+        return subs
+
+    def sample_record(self, record: dict[str, Any], rng: random.Random, prob: float) -> tuple[dict[str, Any], int]:
+        squad = record.get("squad") or []
+        if prob <= 0.0 or len(squad) < 2 or rng.random() >= prob:
+            return record, 0
+
+        k_swaps = rng.randint(1, min(self.max_swaps, max(1, len(squad) // 3)))
+        candidate_indices = list(range(len(squad)))
+        chosen_indices: list[int] = []
+        for _ in range(k_swaps):
+            if not candidate_indices:
+                break
+            weights = [
+                2.5 if str(squad[idx].get("char_id") or "") in self.overused_ops else 1.0
+                for idx in candidate_indices
+            ]
+            pick = rng.choices(candidate_indices, weights=weights, k=1)[0]
+            chosen_indices.append(pick)
+            candidate_indices.remove(pick)
+
+        new_squad = [dict(m) for m in squad]
+        present_cids = {str(m.get("char_id") or "") for m in new_squad if m.get("char_id")}
+        actual_swaps = 0
+        for idx in chosen_indices:
+            member = new_squad[idx]
+            cid = str(member.get("char_id") or "")
+            if not cid:
+                continue
+            slot = int(member.get("skill_slot", 1))
+            subs = [s for s in self.substitutes_for(cid, slot) if str(s.operator.char_id) not in present_cids]
+            if not subs:
+                continue
+            sub = rng.choice(subs)
+            sub_cid = str(sub.operator.char_id)
+            present_cids.discard(cid)
+            present_cids.add(sub_cid)
+            member["char_id"] = sub_cid
+            member["skill_slot"] = int(sub.skill_slot)
+            member["phase"] = max(0, min(int(sub.operator.max_phase), int(member.get("phase", sub.operator.max_phase))))
+            member["level"] = max(1, min(90, int(member.get("level", 60))))
+            actual_swaps += 1
+
+        if actual_swaps == 0:
+            return record, 0
+        mutated = dict(record)
+        mutated["squad"] = new_squad
+        return mutated, actual_swaps
+
+
 def run_kl_ppo(
     model: TacticalTransformer,
     ref_model: TacticalTransformer,
@@ -1051,6 +1182,8 @@ def run_kl_ppo(
     anchor_refresh_every: int = 0,
     eval_every: int = 0,
     eval_callback: Callable[[int, TacticalTransformer], dict[str, Any]] | None = None,
+    squad_diversifier: SquadDiversifier | None = None,
+    diversify_prob: float = 0.0,
     log_prefix: str = "PPO",
     device: torch.device = torch.device("cpu"),
 ) -> list[dict[str, Any]]:
@@ -1064,10 +1197,11 @@ def run_kl_ppo(
     rng.shuffle(pool)
     cursor = 0
 
-    def _sample_envs() -> list[NativeTacticalEnv]:
+    def _sample_envs() -> tuple[list[NativeTacticalEnv], int]:
         nonlocal cursor
         envs: list[NativeTacticalEnv] = []
         used_rids: set[str] = set()
+        swapped_count = 0
         for _ in range(cfg.envs):
             for _try in range(len(pool)):
                 rec = pool[cursor % len(pool)]
@@ -1076,12 +1210,16 @@ def run_kl_ppo(
                 # Never share one mutable cached NativeTacticalEnv instance twice in one batch.
                 if env_cache is not None and rid and rid in used_rids:
                     continue
+                target_rec = rec
+                n_sw = 0
+                if squad_diversifier is not None and diversify_prob > 0.0:
+                    target_rec, n_sw = squad_diversifier.sample_record(rec, rng, diversify_prob)
                 built = build_record_env(
-                    rec,
+                    target_rec,
                     repo,
                     eng,
                     stage_cache=stage_cache,
-                    env_cache=env_cache,
+                    env_cache=None if n_sw > 0 else env_cache,
                     dt=cfg.dt,
                     ticks_per_step=cfg.ticks_per_step,
                     max_units=cfg.max_units,
@@ -1089,18 +1227,20 @@ def run_kl_ppo(
                 if built is not None:
                     if rid:
                         used_rids.add(rid)
+                    if n_sw > 0:
+                        swapped_count += 1
                     envs.append(built[0])
                     break
         if not envs:
             raise RuntimeError("no valid training record envs could be built for PPO")
-        return envs
+        return envs, swapped_count
 
     # Phase 1: Critic-only warmup (policy and encoder stay frozen while calibrating on failures).
     if critic_warmup_updates > 0:
         critic_params = _critic_parameters(model)
         critic_opt = torch.optim.AdamW(critic_params, lr=critic_warmup_lr, weight_decay=1e-4)
         for wu in range(1, critic_warmup_updates + 1):
-            envs = _sample_envs()
+            envs, _sw = _sample_envs()
             model.eval()
             transitions = collect_rollout(model, envs, cfg, update_index=wu)
             arrays = transitions_to_arrays(transitions)
@@ -1153,7 +1293,7 @@ def run_kl_ppo(
     history: list[dict[str, Any]] = []
 
     for upd in range(1, cfg.updates + 1):
-        envs = _sample_envs()
+        envs, swapped_count = _sample_envs()
         model.eval()
         transitions = collect_rollout(model, envs, cfg, update_index=upd)
         arrays = transitions_to_arrays(transitions)
@@ -1276,6 +1416,7 @@ def run_kl_ppo(
             "transitions": n,
             "episodes_3star": clears,
             "num_envs": len(envs),
+            "swapped_envs": swapped_count,
             "invalid_deploys": arrays.get("invalid_deploys", 0),
             **stats,
         }

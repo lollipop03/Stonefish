@@ -172,3 +172,27 @@ def test_native_tactical_env_loads_real_level_json_schedule():
     env_explicit.reset()
     assert int(env_default.result().total_enemies) == expected_spawns
     assert int(env_default.result().total_enemies) == int(env_explicit.result().total_enemies)
+
+
+def test_tile_observation_populates_wave_forecast_channels():
+    """Phase B: level_json populates early-arrival (24), 30s rush (25), and 15s upcoming (15)."""
+    pytest.importorskip("stonefish_sim")
+    repo = StageRepository()
+    stage = repo.load_stage("main_00-01")
+    level_json = repo.load_level_json_for_stage("main_00-01")
+    assert level_json is not None
+
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    hints = episode_hints(stage, eng, 2, seed=31)
+    env = NativeTacticalEnv(stage, hints, level_json=level_json, stage_repo=repo, dt=0.20, ticks_per_step=1)
+    builder = TileAwareObservationBuilder(stage, hints, max_units=8, level_json=level_json)
+    obs, mask = env.reset()
+
+    ch24 = builder.tiles_static[:, 24]
+    ch25 = builder.tiles_static[:, 25]
+    assert float(ch24.max().item()) > 0.0 and float(ch24.min().item()) >= 0.0 and float(ch24.max().item()) <= 1.0
+    assert float(ch25.max().item()) > 0.0 and float(ch25.min().item()) >= 0.0 and float(ch25.max().item()) <= 1.0
+
+    tokens = builder.build(obs, mask, current_time=0.0)
+    ch15 = tokens.tiles[:, 15]
+    assert float(ch15.max().item()) > 0.0 and float(ch15.min().item()) >= 0.0 and float(ch15.max().item()) <= 1.0

@@ -180,6 +180,33 @@ def test_long_ppo_and_benchmark_caching_signatures():
     from tools.benchmark_tile_policy import run as run_benchmark
 
     ppo_params = set(inspect.signature(run_kl_ppo).parameters)
-    assert {"anchor_refresh_every", "eval_every", "eval_callback", "log_prefix"} <= ppo_params
+    assert {"anchor_refresh_every", "eval_every", "eval_callback", "squad_diversifier", "diversify_prob", "log_prefix"} <= ppo_params
     bench_params = set(inspect.signature(run_benchmark).parameters)
     assert {"model", "repo", "eng", "stage_cache", "level_json_cache", "env_cache", "quiet"} <= bench_params
+
+
+def test_squad_diversifier_bans_overused_and_preserves_roles():
+    from src.ml.rcsp.bc_rest_em import SquadDiversifier, _get_loadout
+
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    records = [
+        {"record_id": f"r{i}", "stage_id": "main_00-01", "squad": [{"char_id": "char_017_huang", "skill_slot": 2, "phase": 2, "level": 60}, {"char_id": "char_151_myrtle", "skill_slot": 1, "phase": 2, "level": 60}]}
+        for i in range(5)
+    ]
+    div = SquadDiversifier(records, eng, overused_threshold=0.5, min_similarity=0.60, max_swaps=1)
+    assert "char_017_huang" in div.overused_ops
+    assert "char_151_myrtle" in div.overused_ops
+
+    src_lo = _get_loadout(eng, "char_017_huang", 2)
+    assert src_lo is not None
+    subs = div.substitutes_for("char_017_huang", 2)
+    if subs:
+        for sub in subs:
+            assert sub.operator.char_id not in div.overused_ops
+            assert sub.operator.profession == src_lo.operator.profession
+            assert (float(sub.features.get("is_ranged", 0.0)) >= 0.5) == (float(src_lo.features.get("is_ranged", 0.0)) >= 0.5)
+            assert (float(sub.features.get("active_is_heal", 0.0)) >= 0.5) == (float(src_lo.features.get("active_is_heal", 0.0)) >= 0.5)
+            assert (float(sub.features.get("cap_dp_gen", 0.0)) >= 0.5) == (float(src_lo.features.get("cap_dp_gen", 0.0)) >= 0.5)
+        mut, n_sw = div.sample_record(records[0], __import__("random").Random(7), prob=1.0)
+        assert n_sw >= 1
+        assert mut["squad"] != records[0]["squad"]

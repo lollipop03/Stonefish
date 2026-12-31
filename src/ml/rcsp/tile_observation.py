@@ -17,7 +17,9 @@ Python mask is a conservative pre-mask, not a substitute for native legality.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
+import math
 from typing import Any, Sequence
 
 import numpy as np
@@ -29,6 +31,7 @@ from src.ml.placement_transformer import (
     enumerate_operator_candidates,
     extract_stage_map_context,
 )
+from src.sim.battle_sim import extract_battle_schedule
 from src.sim.danger_zone import compute_stage_danger_map
 from src.ml.rl_model import (
     DIR_FEAT_DIM,
@@ -46,6 +49,87 @@ from src.ml.rl_model import (
 from src.ml.rl_train import ENEMY_FLAT_DIM, GLOBAL_FLAT_DIM, NUM_ENEMY_SPECS, ALLY_FLAT_DIM
 
 MAX_TILE_TOKENS = GRID_H * GRID_W
+
+_WAVE_FORECAST_CACHE: dict[
+    tuple[str, int],
+    tuple[dict[int, float], dict[int, float], list[float], list[tuple[float, float, tuple[int, ...]]]],
+] = {}
+
+
+def _build_wave_forecast(
+    stage: Any,
+    level_json: dict[str, Any],
+) -> tuple[dict[int, float], dict[int, float], list[float], list[tuple[float, float, tuple[int, ...]]]]:
+    """Compute cached arrival-time, 30s rush urgency, and sorted upcoming-spawn tables."""
+    cache_key = (str(getattr(stage, "stage_id", "")), id(level_json))
+    cached = _WAVE_FORECAST_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    rows = len(stage.tile_grid)
+    cols = len(stage.tile_grid[0]) if rows else 0
+    sched = extract_battle_schedule(stage, level_json)
+    first_arrival: dict[int, float] = {}
+    rush_30s: dict[int, float] = {}
+    upcoming: list[tuple[float, float, tuple[int, ...]]] = []
+
+    for ev in sched.spawns:
+        rt = sched.routes.get(ev.route_index)
+        if rt is None or not rt.steps:
+            continue
+        speed = max(0.25, float(getattr(ev.enemy, "move_speed", 0.8) or 0.8))
+        level_type = str(getattr(ev.enemy, "level_type", "NORMAL")).upper()
+        weight = 2.0 if level_type in ("ELITE", "BOSS") else 1.0
+        t_cur = float(ev.spawn_time)
+        seen_spawn_cells: set[int] = set()
+        seen_rush_cells: set[int] = set()
+        opening: list[int] = []
+
+        def _visit(rr_f: float, cc_f: float, t_val: float) -> None:
+            ri = int(math.floor(rr_f + 0.5))
+            ci = int(math.floor(cc_f + 0.5))
+            if not (0 <= ri < rows and 0 <= ci < cols):
+                return
+            flat = ri * GRID_W + ci
+            prev = first_arrival.get(flat)
+            if prev is None or t_val < prev:
+                first_arrival[flat] = t_val
+            if t_val <= 30.0 and flat not in seen_rush_cells:
+                seen_rush_cells.add(flat)
+                rush_30s[flat] = rush_30s.get(flat, 0.0) + weight
+            if flat not in seen_spawn_cells:
+                seen_spawn_cells.add(flat)
+                if len(opening) < 8:
+                    opening.append(flat)
+
+        prev_step = rt.steps[0]
+        _visit(prev_step.row, prev_step.col, t_cur)
+        t_cur += max(0.0, float(prev_step.wait_sec))
+        for step in rt.steps[1:]:
+            if getattr(step, "teleport_jump", False):
+                prev_step = step
+                _visit(step.row, step.col, t_cur)
+                t_cur += max(0.0, float(step.wait_sec))
+                continue
+            dr = float(step.row) - float(prev_step.row)
+            dc = float(step.col) - float(prev_step.col)
+            dist = math.hypot(dr, dc)
+            seg_dt = dist / speed
+            n_sub = max(1, int(math.ceil(dist * 2.0)))
+            for s_i in range(1, n_sub + 1):
+                frac = s_i / n_sub
+                _visit(float(prev_step.row) + dr * frac, float(prev_step.col) + dc * frac, t_cur + seg_dt * frac)
+            t_cur += seg_dt + max(0.0, float(step.wait_sec))
+            prev_step = step
+
+        if opening:
+            upcoming.append((float(ev.spawn_time), weight, tuple(opening)))
+
+    upcoming.sort(key=lambda x: x[0])
+    spawn_times = [x[0] for x in upcoming]
+    result = (first_arrival, rush_30s, spawn_times, upcoming)
+    _WAVE_FORECAST_CACHE[cache_key] = result
+    return result
 
 
 @dataclass
@@ -138,10 +222,22 @@ class TileAwareObservationBuilder:
         self._best_base_cells: dict[tuple[int, int], tuple[tuple[int, int], ...]] = {}
         self._is_heal: list[bool] = [False for _ in range(self.n_hints)]
         self._is_ranged: list[bool] = [False for _ in range(self.n_hints)]
+        self._spawn_times: list[float] = []
+        self._upcoming_spawns: list[tuple[float, float, tuple[int, ...]]] = []
         self.deploy_counts = [0 for _ in range(self.max_units)]
         self.last_deploy_time = [0.0 for _ in range(self.max_units)]
         self.current_time = 0.0
         self._build_map_tokens()
+        if level_json is not None:
+            first_arrival, rush_30s, spawn_times, upcoming = _build_wave_forecast(stage, level_json)
+            self._spawn_times = spawn_times
+            self._upcoming_spawns = upcoming
+            for flat, t_arr in first_arrival.items():
+                if 0 <= flat < MAX_TILE_TOKENS:
+                    self.tiles_static[flat, 24] = float(math.exp(-max(0.0, t_arr) / 45.0))
+            for flat, rush_w in rush_30s.items():
+                if 0 <= flat < MAX_TILE_TOKENS:
+                    self.tiles_static[flat, 25] = min(1.0, float(rush_w) / 4.0)
         self._build_operator_tokens_and_candidates()
 
     def reset(self) -> None:
@@ -358,6 +454,14 @@ class TileAwareObservationBuilder:
         meta[META_COL_ACTIVE_FRAC] = native_obs_t[5] if len(native_obs_t) > 5 else 0.0
 
         tiles = self.tiles_static.clone()
+        if self._spawn_times:
+            lo = bisect_right(self._spawn_times, self.current_time)
+            hi = bisect_right(self._spawn_times, self.current_time + 15.0)
+            for st, w, cells in self._upcoming_spawns[lo:hi]:
+                decay = max(0.0, 1.0 - (st - self.current_time) / 15.0)
+                inc = 0.25 * w * decay
+                for flat in cells:
+                    tiles[flat, 15] = min(1.0, float(tiles[flat, 15]) + inc)
         tile_action_mask = self.base_tile_legal.clone()
         direction_action_mask = self.base_dir_legal
         units = torch.zeros((self.max_units, UNIT_DIM), dtype=torch.float32)
