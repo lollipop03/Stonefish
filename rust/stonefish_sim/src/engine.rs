@@ -536,7 +536,9 @@ pub struct EnemyState {
 impl EnemyState {
     #[inline]
     pub fn remaining_steps(&self, routes: &[RouteSpec]) -> f64 {
-        let rt = &routes[self.route_idx];
+        let Some(rt) = routes.get(self.route_idx) else {
+            return 0.0;
+        };
         let n = rt.steps.len();
         if self.step_idx + 1 >= n {
             return 0.0;
@@ -2079,7 +2081,7 @@ impl SimWorld {
     }
 
     #[inline]
-    fn routes(&self) -> &[RouteSpec] {
+    pub fn routes(&self) -> &[RouteSpec] {
         self.live_routes.as_deref().unwrap_or(&self.stage.routes)
     }
 

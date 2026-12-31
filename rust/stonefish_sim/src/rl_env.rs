@@ -78,7 +78,7 @@ pub fn extract_obs(world: &SimWorld) -> Vec<f32> {
         .enemies
         .iter()
         .filter(|e| e.alive && !e.invisible)
-        .map(|e| (e.eid, e.remaining_steps(&world.stage.routes)))
+        .map(|e| (e.eid, e.remaining_steps(world.routes())))
         .collect();
     live_sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
 
