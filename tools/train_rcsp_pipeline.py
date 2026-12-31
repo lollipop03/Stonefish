@@ -82,14 +82,22 @@ def _best_ckpt_path(path: Path) -> Path:
     return path.with_name(f"{path.stem}_best{path.suffix}")
 
 
-def _eval_rank(ev_policies: dict[str, dict[str, object]], eval_c_name: str) -> tuple[float, float, float, float]:
+def _eval_rank(ev_policies: dict[str, dict[str, object]], eval_c_name: str) -> float:
     a = ev_policies.get("eval_a_main00_01_07") or {}
-    c = ev_policies.get(eval_c_name) or a
+    b = ev_policies.get("eval_b_unseen_prologue") or {}
+    c = ev_policies.get(eval_c_name)
+    if c is None:
+        return (
+            float(a.get("star3_recall", 0.0))
+            + 0.5 * float(a.get("clear_recall", 0.0))
+            - 0.05 * float(a.get("avg_leaks", 0.0))
+        )
     return (
-        float(c.get("star3_recall", 0.0)),
-        float(c.get("clear_recall", 0.0)),
-        float(a.get("star3_recall", 0.0)),
-        -float(c.get("avg_leaks", 999.0)),
+        0.50 * float(c.get("star3_recall", 0.0))
+        + 0.30 * float(c.get("clear_recall", 0.0))
+        + 0.12 * float(b.get("star3_recall", 0.0))
+        + 0.08 * float(a.get("star3_recall", 0.0))
+        - 0.02 * float(c.get("avg_leaks", 0.0))
     )
 
 
@@ -186,8 +194,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # BC
     parser.add_argument("--bc-epochs", type=int, default=12)
     parser.add_argument("--bc-lr", type=float, default=2e-3)
+    parser.add_argument("--bc-weight-decay", type=float, default=1e-4)
     parser.add_argument("--bc-val-frac", type=float, default=0.10)
     parser.add_argument("--bc-patience", type=int, default=4)
+    parser.add_argument("--bc-only", action="store_true")
+    parser.add_argument("--verified-ids-file", default="")
+    parser.add_argument("--init-bc-checkpoint", default="")
+    parser.add_argument("--resume-ppo-checkpoint", default="")
     # ReST-EM
     parser.add_argument("--rest-rounds", type=int, default=3)
     parser.add_argument("--rest-episodes-per-round", type=int, default=40)
@@ -221,6 +234,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ppo-diversify-prob", type=float, default=0.0)
     parser.add_argument("--ppo-overused-threshold", type=float, default=0.12)
     parser.add_argument("--ppo-max-swaps", type=int, default=2)
+    parser.add_argument("--ppo-star3-bonus", type=float, default=0.0)
+    parser.add_argument("--ppo-leak-penalty", type=float, default=0.0)
+    parser.add_argument("--ppo-lr-end-ratio", type=float, default=1.0)
+    parser.add_argument("--ppo-entropy-end-coef", type=float, default=-1.0)
+    parser.add_argument("--ppo-total-updates", type=int, default=0)
+    parser.add_argument("--ppo-save-every", type=int, default=0)
     # Outputs
     parser.add_argument("--out-random", default="/tmp/rcsp_random.pt")
     parser.add_argument("--out-bc", default="/tmp/rcsp_bc.pt")
@@ -288,33 +307,51 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     # 1) Replay human records ONCE and keep ONLY verified 3★ trajectories (invalid_deploys == 0)
-    t_rep = time.perf_counter()
+    #    When resuming from an existing BC/PPO checkpoint with a saved verified-ID list, skip replay.
     bc_samples: list[object] = []
     bc_samples_by_rec: dict[str, list[object]] = {}
     verified_records: list[dict[str, object]] = []
     status_counts: dict[str, int] = {}
-    fail_diags: list[dict[str, object]] = []
-    for i, rec in enumerate(records, 1):
-        samples, info = replay_record_to_bc_samples(
-            rec, repo, eng, stage_cache=stage_cache, env_cache=env_cache, cfg=base_cfg
-        )
-        st = info["status"]
-        status_counts[st] = status_counts.get(st, 0) + 1
-        if samples:
-            rid = str(rec["record_id"])
-            bc_samples_by_rec[rid] = samples
-            bc_samples.extend(samples)
-            verified_records.append(rec)
-        elif len(fail_diags) < 10:
-            fail_diags.append(info)
-        if i % 25 == 0 or i == len(records):
-            print(
-                f"[REPLAY] {i}/{len(records)} | verified_3star={len(verified_records)} | samples={len(bc_samples)} | statuses={status_counts}",
-                flush=True,
+    skip_replay = bool(
+        (not args.bc_only)
+        and (args.init_bc_checkpoint or args.resume_ppo_checkpoint)
+        and args.verified_ids_file
+        and Path(args.verified_ids_file).exists()
+    )
+    if skip_replay:
+        wanted_ids = set(json.loads(Path(args.verified_ids_file).read_text(encoding="utf-8")))
+        verified_records = [r for r in records if str(r.get("record_id") or "") in wanted_ids]
+        status_counts = {"loaded_cached_ids": len(verified_records)}
+        print(f"[REPLAY] Skipped (loaded {len(verified_records)} verified IDs from {args.verified_ids_file})", flush=True)
+    else:
+        t_rep = time.perf_counter()
+        fail_diags: list[dict[str, object]] = []
+        for i, rec in enumerate(records, 1):
+            samples, info = replay_record_to_bc_samples(
+                rec, repo, eng, stage_cache=stage_cache, env_cache=env_cache, cfg=base_cfg
             )
-    if fail_diags:
-        print(f"[REPLAY] sample non-3star diagnostics: {json.dumps(fail_diags, ensure_ascii=False)}", flush=True)
-    print(f"[REPLAY] Done in {time.perf_counter() - t_rep:.1f}s | verified={len(verified_records)}/{len(records)}", flush=True)
+            st = info["status"]
+            status_counts[st] = status_counts.get(st, 0) + 1
+            if samples:
+                rid = str(rec["record_id"])
+                bc_samples_by_rec[rid] = samples
+                bc_samples.extend(samples)
+                verified_records.append(rec)
+            elif len(fail_diags) < 10:
+                fail_diags.append(info)
+            if i % 25 == 0 or i == len(records):
+                print(
+                    f"[REPLAY] {i}/{len(records)} | verified_3star={len(verified_records)} | samples={len(bc_samples)} | statuses={status_counts}",
+                    flush=True,
+                )
+        if fail_diags:
+            print(f"[REPLAY] sample non-3star diagnostics: {json.dumps(fail_diags, ensure_ascii=False)}", flush=True)
+        print(f"[REPLAY] Done in {time.perf_counter() - t_rep:.1f}s | verified={len(verified_records)}/{len(records)}", flush=True)
+        if args.verified_ids_file:
+            Path(args.verified_ids_file).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.verified_ids_file).write_text(
+                json.dumps([str(r["record_id"]) for r in verified_records]), encoding="utf-8"
+            )
     if len(verified_records) < 15:
         raise RuntimeError(f"Too few verified 3★ BC trajectories ({len(verified_records)} < 15); statuses={status_counts}")
 
@@ -365,6 +402,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             lam=0.95,
             clip=args.ppo_clip,
             entropy_coef=args.ppo_entropy_coef,
+            star3_bonus=args.ppo_star3_bonus,
+            leak_terminal_penalty=args.ppo_leak_penalty,
             squad_size=args.max_squad_size,
             max_units=args.max_units,
             dt=args.dt,
@@ -377,54 +416,110 @@ def main(argv: Sequence[str] | None = None) -> int:
             tile_aware=True,
         )
 
-        # Save seeded random init first for paired evaluation
         out_random = Path(args.out_random)
         out_bc = Path(args.out_bc)
         out_rest = Path(args.out_rest)
         out_ppo = Path(args.out_ppo)
-        model = TacticalTransformer(TransformerConfig.from_preset(args.preset)).to(device)
-        model.save_checkpoint(out_random, extra={"stage": "random_init", "train_stages": [], "seed": seed})
-        if multi_seed:
-            model.save_checkpoint(
-                _seeded_ckpt_path(args.out_random, seed, True),
-                extra={"stage": "random_init", "train_stages": [], "seed": seed},
-            )
 
-        # Stage 1: BC with stage-level val split & early stopping
-        t_bc = time.perf_counter()
-        bc_train, bc_val, bc_val_stages = _split_bc_samples(
-            verified_records, bc_samples_by_rec, val_frac=args.bc_val_frac, seed=seed
-        )
-        print(
-            f"[BC] seed={seed} train_samples={len(bc_train)} val_samples={len(bc_val)} val_stages={bc_val_stages}",
-            flush=True,
-        )
-        bc_hist = train_supervised(
-            model,
-            bc_train,
-            epochs=args.bc_epochs,
-            lr=args.bc_lr,
-            minibatch=cfg.minibatch,
-            val_samples=bc_val,
-            early_stop_patience=args.bc_patience,
-            device=device,
-            seed=seed,
-            log_prefix=f"BC-s{seed}",
-        )
-        bc_best_epoch = int(bc_hist[-1].get("best_epoch", len(bc_hist))) if bc_hist else 0
-        bc_extra = {
-            "stage": "bc",
-            "seed": seed,
-            "train_stages": train_stages,
-            "verified_records": len(verified_records),
-            "bc_best_epoch": bc_best_epoch,
-            "bc_val_stages": bc_val_stages,
-        }
-        model.save_checkpoint(out_bc, extra=bc_extra)
-        if multi_seed:
-            model.save_checkpoint(_seeded_ckpt_path(args.out_bc, seed, True), extra=bc_extra)
-        bc_anchor = copy.deepcopy(model).eval()
-        print(f"[BC] Saved {out_bc} best_ep={bc_best_epoch}/{len(bc_hist)} ({time.perf_counter() - t_bc:.1f}s)", flush=True)
+        resume_mode = bool((not args.bc_only) and (args.init_bc_checkpoint or args.resume_ppo_checkpoint))
+        bc_val_stages: list[str] = []
+        bc_best_epoch = 0
+        bc_hist: list[dict[str, float]] = []
+        if resume_mode:
+            bc_src = Path(args.init_bc_checkpoint) if args.init_bc_checkpoint else out_bc
+            bc_loaded, bc_meta = TacticalTransformer.load_checkpoint(bc_src)
+            bc_anchor = bc_loaded.to(device).eval()
+            bc_best_epoch = int(bc_meta.get("bc_best_epoch", 0))
+            bc_val_stages = list(bc_meta.get("bc_val_stages") or [])
+            model = copy.deepcopy(bc_anchor).to(device)
+            if not out_random.exists():
+                TacticalTransformer(TransformerConfig.from_preset(args.preset)).to(device).save_checkpoint(
+                    out_random, extra={"stage": "random_init", "train_stages": [], "seed": seed}
+                )
+            print(f"[BC] Loaded anchor from {bc_src} (best_ep={bc_best_epoch})", flush=True)
+        else:
+            # Save seeded random init first for paired evaluation
+            model = TacticalTransformer(TransformerConfig.from_preset(args.preset)).to(device)
+            model.save_checkpoint(out_random, extra={"stage": "random_init", "train_stages": [], "seed": seed})
+            if multi_seed:
+                model.save_checkpoint(
+                    _seeded_ckpt_path(args.out_random, seed, True),
+                    extra={"stage": "random_init", "train_stages": [], "seed": seed},
+                )
+
+            # Stage 1: BC with stage-level val split & early stopping
+            t_bc = time.perf_counter()
+            bc_train, bc_val, bc_val_stages = _split_bc_samples(
+                verified_records, bc_samples_by_rec, val_frac=args.bc_val_frac, seed=seed
+            )
+            print(
+                f"[BC] seed={seed} train_samples={len(bc_train)} val_samples={len(bc_val)} val_stages={bc_val_stages}",
+                flush=True,
+            )
+            bc_hist = train_supervised(
+                model,
+                bc_train,
+                epochs=args.bc_epochs,
+                lr=args.bc_lr,
+                minibatch=cfg.minibatch,
+                weight_decay=args.bc_weight_decay,
+                val_samples=bc_val,
+                early_stop_patience=args.bc_patience,
+                device=device,
+                seed=seed,
+                log_prefix=f"BC-s{seed}",
+            )
+            bc_best_epoch = int(bc_hist[-1].get("best_epoch", len(bc_hist))) if bc_hist else 0
+            bc_extra = {
+                "stage": "bc",
+                "seed": seed,
+                "train_stages": train_stages,
+                "verified_records": len(verified_records),
+                "bc_best_epoch": bc_best_epoch,
+                "bc_val_stages": bc_val_stages,
+            }
+            model.save_checkpoint(out_bc, extra=bc_extra)
+            if multi_seed:
+                model.save_checkpoint(_seeded_ckpt_path(args.out_bc, seed, True), extra=bc_extra)
+            bc_anchor = copy.deepcopy(model).eval()
+            print(f"[BC] Saved {out_bc} best_ep={bc_best_epoch}/{len(bc_hist)} ({time.perf_counter() - t_bc:.1f}s)", flush=True)
+
+        if args.bc_only:
+            ev_bc_only: dict[str, dict[str, object]] = {}
+            if eval_specs:
+                rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
+                rand_ckpt = rand_ckpt.to(device).eval()
+                ev_r = _eval_model_all_splits(
+                    rand_ckpt, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
+                ev_b = _eval_model_all_splits(
+                    model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
+                print(_fmt_eval_line("random", {k: v["policy"] for k, v in ev_r.items()}, args.eval_c_name), flush=True)
+                print(_fmt_eval_line("bc@0", {k: v["policy"] for k, v in ev_b.items()}, args.eval_c_name), flush=True)
+                for ename, *_ in eval_specs:
+                    ev_bc_only[ename] = {"random": ev_r[ename], "bc": ev_b[ename]}
+            report_bc = {
+                "preset": args.preset,
+                "device": str(device),
+                "seed": seed,
+                "train_stages": train_stages,
+                "exclude_stages": exclude,
+                "candidate_records": len(records),
+                "verified_bc_records": len(verified_records),
+                "bc_samples": len(bc_samples),
+                "replay_status_counts": status_counts,
+                "bc_val_stages": bc_val_stages,
+                "bc_best_epoch": bc_best_epoch,
+                "bc_history": bc_hist,
+                "evaluations": ev_bc_only,
+                "elapsed_sec": round(time.perf_counter() - t_start, 1),
+            }
+            Path(args.report).write_text(json.dumps(report_bc, indent=2, ensure_ascii=False), encoding="utf-8")
+            print(f"[BC-ONLY DONE] {report_bc['elapsed_sec']}s -> {args.report}", flush=True)
+            return 0
 
         def _make_eval_callback(
             arm_label: str,
@@ -661,27 +756,76 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
         elif args.skip_rest_em:
             rest_logs = []
-            rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
-            rand_ckpt = rand_ckpt.to(device).eval()
-            ev_random_full = _eval_model_all_splits(
-                rand_ckpt, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
-                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
-            )
-            ev_bc_full = _eval_model_all_splits(
-                model, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
-                level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
-            )
-            ev_bc_pol = {k: v["policy"] for k, v in ev_bc_full.items()}
-            print(_fmt_eval_line("random", {k: v["policy"] for k, v in ev_random_full.items()}, args.eval_c_name), flush=True)
-            print(_fmt_eval_line("bc@0", ev_bc_pol, args.eval_c_name), flush=True)
+            start_upd = 0
+            prior_ppo_logs: list[dict[str, object]] = []
+            prior_curve: list[dict[str, object]] = []
+            ev_random_full: dict[str, dict[str, object]] = {}
+            ev_bc_full: dict[str, dict[str, object]] = {}
+            ev_bc_pol: dict[str, dict[str, object]] = {}
+            out_ppo_best = _best_ckpt_path(out_ppo)
+            ppo_best: dict[str, object] = {"rank": -999.0, "update": 0, "eval": {}}
+
+            if args.resume_ppo_checkpoint and Path(args.resume_ppo_checkpoint).exists():
+                res_m, res_meta = TacticalTransformer.load_checkpoint(Path(args.resume_ppo_checkpoint))
+                model = res_m.to(device)
+                start_upd = int(res_meta.get("last_update", 0))
+                prior_curve = list(res_meta.get("curve") or [])
+                prior_ppo_logs = list(res_meta.get("ppo_history") or [])
+                ppo_best = {
+                    "rank": float(res_meta.get("best_rank", -999.0)),
+                    "update": int(res_meta.get("best_update", 0)),
+                    "eval": dict(res_meta.get("best_eval") or {}),
+                }
+                ev_bc_pol = dict(res_meta.get("bc_eval") or {})
+                print(
+                    f"[PPO] Resuming from {args.resume_ppo_checkpoint} at upd {start_upd} -> {args.ppo_updates} "
+                    f"(best_upd={ppo_best['update']}, rank={ppo_best['rank']:.4f})",
+                    flush=True,
+                )
+            else:
+                rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
+                rand_ckpt = rand_ckpt.to(device).eval()
+                ev_random_full = _eval_model_all_splits(
+                    rand_ckpt, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
+                ev_bc_full = _eval_model_all_splits(
+                    bc_anchor, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
+                ev_bc_pol = {k: v["policy"] for k, v in ev_bc_full.items()}
+                print(_fmt_eval_line("random", {k: v["policy"] for k, v in ev_random_full.items()}, args.eval_c_name), flush=True)
+                print(_fmt_eval_line("bc@0", ev_bc_pol, args.eval_c_name), flush=True)
+                prior_curve = [{"update": 0, "eval": ev_bc_pol, "is_best": True}]
+                ppo_best = {"rank": _eval_rank(ev_bc_pol, args.eval_c_name), "update": 0, "eval": ev_bc_pol}
+                model.save_checkpoint(out_ppo_best, extra={"stage": "ppo_best", "seed": seed, "update": 0, "eval": ev_bc_pol})
 
             t_ppo = time.perf_counter()
-            ppo_curve: list[dict[str, object]] = [{"update": 0, "eval": ev_bc_pol, "is_best": True}]
-            ppo_best: dict[str, object] = {"rank": _eval_rank(ev_bc_pol, args.eval_c_name), "update": 0, "eval": ev_bc_pol}
-            out_ppo_best = _best_ckpt_path(out_ppo)
-            model.save_checkpoint(out_ppo_best, extra={"stage": "ppo_best", "seed": seed, "update": 0})
+            ppo_curve: list[dict[str, object]] = list(prior_curve)
+            total_upds = int(args.ppo_total_updates or args.ppo_updates)
+            ent_end = None if args.ppo_entropy_end_coef < 0.0 else float(args.ppo_entropy_end_coef)
+
+            def _save_ppo_state(upd_now: int, cur_m: TacticalTransformer, cur_hist: list[dict[str, object]]) -> None:
+                cur_m.save_checkpoint(
+                    out_ppo,
+                    extra={
+                        "stage": "ppo",
+                        "seed": seed,
+                        "train_stages": train_stages,
+                        "verified_records": len(verified_records),
+                        "last_update": int(upd_now),
+                        "total_updates": total_upds,
+                        "best_rank": float(ppo_best["rank"]),
+                        "best_update": int(ppo_best["update"]),
+                        "best_eval": ppo_best["eval"],
+                        "curve": ppo_curve,
+                        "ppo_history": prior_ppo_logs + list(cur_hist),
+                        "bc_eval": ev_bc_pol,
+                    },
+                )
+
             ppo_cb = _make_eval_callback("PPO", ppo_curve, out_ppo_best, ppo_best) if (eval_specs and args.ppo_eval_every > 0) else None
-            ppo_logs = run_kl_ppo(
+            new_ppo_logs = run_kl_ppo(
                 model,
                 bc_anchor,
                 verified_records,
@@ -699,22 +843,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eval_callback=ppo_cb,
                 squad_diversifier=squad_diversifier,
                 diversify_prob=args.ppo_diversify_prob,
+                lr_end_ratio=args.ppo_lr_end_ratio,
+                entropy_end_coef=ent_end,
+                start_update=start_upd,
+                total_updates=total_upds,
+                save_every=args.ppo_save_every,
+                save_callback=_save_ppo_state,
                 device=device,
             )
-            ppo_extra = {
-                "stage": "ppo",
-                "seed": seed,
-                "train_stages": train_stages,
-                "verified_records": len(verified_records),
-                "critic_warmup_updates": args.ppo_critic_warmup,
-                "target_kl": args.ppo_target_kl,
-                "adaptive_kl": bool(args.ppo_adaptive_kl),
-                "anchor_refresh_every": args.ppo_anchor_refresh_every,
-                "diversify_prob": args.ppo_diversify_prob,
-            }
-            model.save_checkpoint(out_ppo, extra=ppo_extra)
+            ppo_logs = prior_ppo_logs + new_ppo_logs
+            _save_ppo_state(args.ppo_updates, model, new_ppo_logs)
             if multi_seed:
-                model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra=ppo_extra)
+                model.save_checkpoint(_seeded_ckpt_path(args.out_ppo, seed, True), extra={"stage": "ppo", "seed": seed, "last_update": args.ppo_updates})
                 best_src, _ = TacticalTransformer.load_checkpoint(out_ppo_best)
                 best_src.save_checkpoint(_seeded_ckpt_path(str(out_ppo_best), seed, True), extra={"stage": "ppo_best", "seed": seed, "update": ppo_best["update"]})
             print(f"[PPO] Saved {out_ppo} & {out_ppo_best} (best_upd={ppo_best['update']}, {time.perf_counter() - t_ppo:.1f}s)", flush=True)
@@ -736,6 +876,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 best_m, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
                 level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
             )
+            if not ev_random_full and out_random.exists():
+                rand_ckpt, _ = TacticalTransformer.load_checkpoint(out_random)
+                ev_random_full = _eval_model_all_splits(
+                    rand_ckpt.to(device).eval(), eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
+            if not ev_bc_full:
+                ev_bc_full = _eval_model_all_splits(
+                    bc_anchor, eval_specs, repo=repo, eng=eng, stage_cache=stage_cache,
+                    level_json_cache=level_json_cache, eval_env_cache=eval_env_cache, args=args,
+                )
             for eval_name, *_rest in eval_specs:
                 eval_results[eval_name] = {
                     "random": ev_random_full[eval_name],
@@ -776,7 +927,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Stage 3: Critic warmup + KL-stabilized PPO
             t_ppo = time.perf_counter()
             ppo_curve: list[dict[str, object]] = []
-            ppo_best: dict[str, object] = {"rank": (-1.0, -1.0, -1.0, -999.0), "update": 0, "eval": {}}
+            ppo_best: dict[str, object] = {"rank": -999.0, "update": 0, "eval": {}}
             out_ppo_best = _best_ckpt_path(out_ppo)
             ppo_cb = _make_eval_callback("PPO", ppo_curve, out_ppo_best, ppo_best) if (eval_specs and args.ppo_eval_every > 0) else None
             ppo_logs = run_kl_ppo(

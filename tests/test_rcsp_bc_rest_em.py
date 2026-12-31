@@ -180,9 +180,24 @@ def test_long_ppo_and_benchmark_caching_signatures():
     from tools.benchmark_tile_policy import run as run_benchmark
 
     ppo_params = set(inspect.signature(run_kl_ppo).parameters)
-    assert {"anchor_refresh_every", "eval_every", "eval_callback", "squad_diversifier", "diversify_prob", "log_prefix"} <= ppo_params
+    assert {
+        "anchor_refresh_every",
+        "eval_every",
+        "eval_callback",
+        "squad_diversifier",
+        "diversify_prob",
+        "lr_end_ratio",
+        "entropy_end_coef",
+        "start_update",
+        "total_updates",
+        "save_every",
+        "save_callback",
+        "log_prefix",
+    } <= ppo_params
     bench_params = set(inspect.signature(run_benchmark).parameters)
     assert {"model", "repo", "eng", "stage_cache", "level_json_cache", "env_cache", "quiet"} <= bench_params
+    default_cfg = V2Config()
+    assert default_cfg.star3_bonus == 0.0 and default_cfg.leak_terminal_penalty == 0.0
 
 
 def test_squad_diversifier_bans_overused_and_preserves_roles():

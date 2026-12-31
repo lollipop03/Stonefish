@@ -91,6 +91,8 @@ class V2Config:
     aux_s3_coef: float = 0.25
     max_grad_norm: float = 0.5
     reward_scale: float = 0.1
+    star3_bonus: float = 0.0
+    leak_terminal_penalty: float = 0.0
     squad_size: int = 6
     dt: float = 0.25
     ticks_per_step: int = 4
@@ -323,6 +325,12 @@ def collect_rollout(
                 boss_seen_prev=boss_seen_prev,
                 boss_seen_next=boss_seen_next,
             )
+            if done and (cfg.star3_bonus != 0.0 or cfg.leak_terminal_penalty != 0.0):
+                res_t = raw_env.result()
+                if res_t.cleared and int(res_t.stars) >= 3:
+                    shaped += float(cfg.star3_bonus)
+                elif res_t.cleared and int(res_t.stars) < 3:
+                    shaped -= float(cfg.leak_terminal_penalty) * min(3, int(res_t.leaked_count))
             boss_seen = boss_seen_next
             transitions.append(
                 Transition(

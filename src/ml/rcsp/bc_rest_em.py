@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import random
 import time
 from dataclasses import dataclass
@@ -1184,6 +1185,12 @@ def run_kl_ppo(
     eval_callback: Callable[[int, TacticalTransformer], dict[str, Any]] | None = None,
     squad_diversifier: SquadDiversifier | None = None,
     diversify_prob: float = 0.0,
+    lr_end_ratio: float = 1.0,
+    entropy_end_coef: float | None = None,
+    start_update: int = 0,
+    total_updates: int | None = None,
+    save_every: int = 0,
+    save_callback: Callable[[int, TacticalTransformer, list[dict[str, Any]]], None] | None = None,
     log_prefix: str = "PPO",
     device: torch.device = torch.device("cpu"),
 ) -> list[dict[str, Any]]:
@@ -1195,7 +1202,7 @@ def run_kl_ppo(
     rng = random.Random(cfg.seed)
     pool = list(records)
     rng.shuffle(pool)
-    cursor = 0
+    cursor = (int(start_update) * int(cfg.envs)) % max(1, len(pool))
 
     def _sample_envs() -> tuple[list[NativeTacticalEnv], int]:
         nonlocal cursor
@@ -1236,7 +1243,7 @@ def run_kl_ppo(
         return envs, swapped_count
 
     # Phase 1: Critic-only warmup (policy and encoder stay frozen while calibrating on failures).
-    if critic_warmup_updates > 0:
+    if start_update == 0 and critic_warmup_updates > 0:
         critic_params = _critic_parameters(model)
         critic_opt = torch.optim.AdamW(critic_params, lr=critic_warmup_lr, weight_decay=1e-4)
         for wu in range(1, critic_warmup_updates + 1):
@@ -1290,9 +1297,24 @@ def run_kl_ppo(
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=1e-4)
     cur_kl_coef = float(kl_coef)
+    tot_u = max(1, int(total_updates or cfg.updates))
     history: list[dict[str, Any]] = []
 
-    for upd in range(1, cfg.updates + 1):
+    for upd in range(int(start_update) + 1, cfg.updates + 1):
+        prog = min(1.0, max(0.0, (upd - 1) / max(1, tot_u - 1)))
+        if lr_end_ratio != 1.0:
+            cur_lr = float(cfg.lr) * (
+                float(lr_end_ratio) + 0.5 * (1.0 - float(lr_end_ratio)) * (1.0 + math.cos(math.pi * prog))
+            )
+        else:
+            cur_lr = float(cfg.lr)
+        for pg_opt in optimizer.param_groups:
+            pg_opt["lr"] = cur_lr
+        if entropy_end_coef is not None:
+            cur_ent_coef = float(cfg.entropy_coef) + (float(entropy_end_coef) - float(cfg.entropy_coef)) * prog
+        else:
+            cur_ent_coef = float(cfg.entropy_coef)
+
         envs, swapped_count = _sample_envs()
         model.eval()
         transitions = collect_rollout(model, envs, cfg, update_index=upd)
@@ -1359,7 +1381,7 @@ def run_kl_ppo(
                 loss = (
                     pg
                     + cfg.value_coef * v_loss
-                    - cfg.entropy_coef * ent_mean
+                    - cur_ent_coef * ent_mean
                     + cfg.aux_s3_coef * s3_loss
                     + cur_kl_coef * kl_ref
                 )
@@ -1407,6 +1429,8 @@ def run_kl_ppo(
             "kl_coef": round(used_kl_coef, 4),
             "kl_stopped": kl_stopped,
             "ent": round(tot_ent / d, 4),
+            "lr": round(cur_lr, 7),
+            "ent_coef": round(cur_ent_coef, 5),
             "mean_dt": round(sum(arrays["dts"]) / n, 3),
             "critic_warmup_updates": int(critic_warmup_updates),
         }
@@ -1442,4 +1466,6 @@ def run_kl_ppo(
                 f"[{log_prefix}] anchor refreshed at upd {upd}/{cfg.updates} (β reset -> {cur_kl_coef:.3f})",
                 flush=True,
             )
+        if save_callback is not None and save_every > 0 and (upd % save_every == 0 or upd == cfg.updates):
+            save_callback(upd, model, history)
     return history
