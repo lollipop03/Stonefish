@@ -54,6 +54,18 @@ from src.sim.sim_to_real_audit import _build_roster_from_squad
 from src.sim.stage import StageRepository
 
 
+def _get_loadout(eng: LoadoutSimilarityEngine, cid: str, skill_slot: int) -> Any | None:
+    """Resolve loadout matching `compile_full_action_episode_json` (handles 1★/2★ S0 ops)."""
+    items = eng._char_to_loadouts.get(cid)
+    if not items:
+        return None
+    los = [it[1] if isinstance(it, tuple) else it for it in items]
+    for lo in los:
+        if int(lo.skill_slot) == int(skill_slot):
+            return lo
+    return los[0]
+
+
 def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimilarityEngine, roster: Any) -> list[Any]:
     """Collision-free legal template placements matching `tools/benchmark_tile_policy.py`."""
     ctx = extract_stage_map_context(stage)
@@ -70,9 +82,8 @@ def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimi
         if not cid or cid in seen_chars:
             continue
         slot = int(member.get("skill_slot", 1))
-        try:
-            _idx, lo = eng.resolve_loadout(cid, skill_slot=slot)
-        except Exception:
+        lo = _get_loadout(eng, cid, slot)
+        if lo is None:
             continue
         role = _classify_unit_role(lo)
         phase = max(0, min(2, int(member.get("phase", lo.operator.max_phase))))
@@ -87,6 +98,19 @@ def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimi
             melee_engage_tiles=engage,
             all_placed=all_placed,
         )
+        if not candidates and used:
+            # Crowded squad: allow overlapping template tile (policy selects actual tile at runtime).
+            candidates, _rid, _skill = enumerate_operator_candidates(
+                ctx,
+                lo,
+                role,
+                phase,
+                used_tiles=set(),
+                melee_placed=melee,
+                ranged_placed=ranged,
+                melee_engage_tiles=engage,
+                all_placed=all_placed,
+            )
         if not candidates:
             continue
         cand = max(candidates, key=lambda a: (a.physics_score, -a.row, -a.col, -a.direction))
@@ -345,7 +369,7 @@ def replay_record_to_bc_samples(
     env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
     cfg: V2Config,
     wait_weight: float = 0.35,
-    max_steps: int = 200,
+    max_steps: int = 400,
 ) -> tuple[list[SupervisedSample], dict[str, Any]]:
     """Replay one human full-action record inside `NativeTacticalEnv` (event mode).
 
@@ -366,6 +390,15 @@ def replay_record_to_bc_samples(
         return [], {"status": "build_failed"}
     env, builder, hints = built
     uid_by_cid = {h.loadout.operator.char_id: i for i, h in enumerate(hints)}
+    squad_by_cid = {str(m.get("char_id") or ""): m for m in (record.get("squad") or [])}
+    skill_usage_by_uid = {
+        uid: int((squad_by_cid.get(cid) or {}).get("skill_usage", -1))
+        for cid, uid in uid_by_cid.items()
+    }
+    skill_times_left = {
+        uid: max(1, int((squad_by_cid.get(cid) or {}).get("skill_times", 1)))
+        for cid, uid in uid_by_cid.items()
+    }
 
     # Build ordered action queue from human record (ignore daemon/token/trap entries).
     queue: list[dict[str, Any]] = []
@@ -379,14 +412,16 @@ def replay_record_to_bc_samples(
         cid = str(act.get("unit_id") or "")
         uid = uid_by_cid.get(cid)
         if uid is None:
-            return [], {"status": "unmapped_unit", "char_id": cid}
+            return [], {"status": "unmapped_unit", "char_id": cid, "stage_id": record["stage_id"]}
         item = {
             "kind": kind,
             "uid": uid,
+            "char_id": cid,
             "row": act.get("row"),
             "col": act.get("col"),
             "direction": int(act.get("direction", 0)) % NUM_DIRS,
             "kills": act.get("kills"),
+            "costs": act.get("costs"),
             "pre_delay": float(act.get("pre_delay_sec") or 0.0),
         }
         if kind == "skill":
@@ -401,6 +436,7 @@ def replay_record_to_bc_samples(
     raw_steps: list[tuple[TileAwareTokens, int, int, int, float, float, bool]] = []
     invalid_deploys = 0
     action_ready_since: float | None = None
+    last_stall_diag: dict[str, Any] = {}
     q_idx = 0
     done = False
     steps = 0
@@ -428,14 +464,14 @@ def replay_record_to_bc_samples(
         if q_idx < len(queue):
             nxt = queue[q_idx]
             req_kills = nxt["kills"]
-            # Estimate integer kills from ratio? Native obs exposes killed/total ratio only.
-            # If the record does not specify kills (most records), execute immediately when legal.
             kills_ok = req_kills is None or int(req_kills) <= 0
             if not kills_ok:
-                # Approximate using total enemies in stage if available; allow firing once progress passes threshold.
                 total_e = max(1, int(getattr(env.raw.result(), "total_enemies", 1)))
                 est_kills = int(round(float(obs[3]) * total_e)) if len(obs) > 3 else 0
                 kills_ok = est_kills >= int(req_kills)
+            req_dp = nxt["costs"]
+            dp_now = float(obs[1]) * 99.0 if len(obs) > 1 else 0.0
+            dp_ok = req_dp is None or float(req_dp) <= 0.0 or (dp_now + 1e-3 >= float(req_dp))
             delay_ok = True
             if nxt["pre_delay"] > 0.0:
                 if action_ready_since is None:
@@ -443,32 +479,59 @@ def replay_record_to_bc_samples(
                 delay_ok = (now - action_ready_since) >= nxt["pre_delay"]
 
             uid = int(nxt["uid"])
-            if kills_ok and delay_ok:
+            if kills_ok and dp_ok and delay_ok:
                 if nxt["kind"] == "deploy":
                     rr, cc, dd = nxt["row"], nxt["col"], int(nxt["direction"]) % NUM_DIRS
                     if rr is not None and cc is not None and 0 <= int(rr) < builder.rows and 0 <= int(cc) < builder.cols:
                         flat = int(rr) * GRID_W + int(cc)
-                        if (
-                            bool(tokens.action_mask[uid])
-                            and bool(tokens.tile_action_mask[uid, flat])
-                            and bool(tokens.direction_action_mask[uid, flat, dd])
-                        ):
+                        a_ok = bool(tokens.action_mask[uid])
+                        t_ok = bool(tokens.tile_action_mask[uid, flat])
+                        d_ok = bool(tokens.direction_action_mask[uid, flat, dd])
+                        if a_ok and t_ok and d_ok:
                             act_id, t_act, d_act = uid, flat, dd
                             popped = True
+                        else:
+                            last_stall_diag = {
+                                "kind": "deploy",
+                                "cid": nxt["char_id"],
+                                "rcd": [int(rr), int(cc), dd],
+                                "a_ok": a_ok,
+                                "t_ok": t_ok,
+                                "d_ok": d_ok,
+                                "dp": round(dp_now, 1),
+                            }
                 elif nxt["kind"] == "skill":
                     if bool(tokens.action_mask[cfg.max_units + uid]):
                         act_id = cfg.max_units + uid
                         popped = True
+                    else:
+                        last_stall_diag = {"kind": "skill", "cid": nxt["char_id"], "s_ok": False}
                 elif nxt["kind"] == "retreat":
                     if bool(tokens.action_mask[2 * cfg.max_units + uid]):
                         act_id = 2 * cfg.max_units + uid
                         popped = True
+                    else:
+                        last_stall_diag = {"kind": "retreat", "cid": nxt["char_id"], "r_ok": False}
 
-        # Auto-cast ready skills for units that do NOT have explicit manual skill actions scripted.
-        # Necessary because `manual_control=true` disables simulator auto-skill firing.
+        # Cast ready skills for units without explicit pending manual skill actions:
+        # AutoReady/AutoTimes follow their MAA mode; Heuristic/ManualOnly fire only when
+        # tactically useful (DP skill, enemies in range, or injured ally in range).
         if act_id == 3 * cfg.max_units:
             for u in range(min(k, builder.n_hints)):
-                if u not in pending_skill_uids and bool(tokens.action_mask[cfg.max_units + u]):
+                if u in pending_skill_uids or not bool(tokens.action_mask[cfg.max_units + u]):
+                    continue
+                su = skill_usage_by_uid.get(u, -1)
+                if su == 2 and skill_times_left.get(u, 0) <= 0:
+                    continue
+                if su in (1, 2):
+                    act_id = cfg.max_units + u
+                    if su == 2:
+                        skill_times_left[u] -= 1
+                    break
+                is_dp_gen = float(tokens.units[u, 15]) >= 0.5
+                enemies_in_rng = float(tokens.units[u, 24 + 12]) > 0.0
+                injured_in_rng = float(tokens.units[u, 24 + 14]) > 0.0
+                if is_dp_gen or enemies_in_rng or injured_in_rng:
                     act_id = cfg.max_units + u
                     break
 
@@ -530,7 +593,9 @@ def replay_record_to_bc_samples(
         "steps": steps,
         "invalid_deploys": invalid_deploys,
         "queue_done": q_idx == len(queue),
+        "q_idx": q_idx,
         "queue_len": len(queue),
+        "stall": last_stall_diag if q_idx < len(queue) else None,
     }
     if not verified_3star or not raw_steps:
         return [], info

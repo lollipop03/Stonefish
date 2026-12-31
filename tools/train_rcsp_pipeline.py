@@ -135,6 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     bc_samples = []
     verified_records = []
     status_counts: dict[str, int] = {}
+    fail_diags: list[dict[str, object]] = []
     for i, rec in enumerate(records, 1):
         samples, info = replay_record_to_bc_samples(
             rec, repo, eng, stage_cache=stage_cache, env_cache=env_cache, cfg=cfg
@@ -144,11 +145,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if samples:
             bc_samples.extend(samples)
             verified_records.append(rec)
+        elif len(fail_diags) < 10:
+            fail_diags.append(info)
         if i % 25 == 0 or i == len(records):
             print(
                 f"[REPLAY] {i}/{len(records)} | verified_3star={len(verified_records)} | samples={len(bc_samples)} | statuses={status_counts}",
                 flush=True,
             )
+    if fail_diags:
+        print(f"[REPLAY] sample non-3star diagnostics: {json.dumps(fail_diags, ensure_ascii=False)}", flush=True)
     print(f"[REPLAY] Done in {time.perf_counter() - t_rep:.1f}s | verified={len(verified_records)}/{len(records)}", flush=True)
     if len(verified_records) < 15:
         raise RuntimeError(f"Too few verified 3★ BC trajectories ({len(verified_records)} < 15); statuses={status_counts}")
