@@ -139,22 +139,29 @@ class V2Config:
         }
 
 
-def state_from_obs(obs: Sequence[float]) -> OutcomeState:
+def state_from_obs(obs: Sequence[float], *, boss_seen: bool = False) -> OutcomeState:
     """`OutcomeState` from the dense RL observation (`rl_env.rs:8-12`).
 
     The observation exposes ratios, not absolute counts, so the potential is built at a fixed
     100-enemy / 3-LP scale. Ally deaths are not in the observation; the corresponding term is
     therefore a constant and contributes no shaping gradient (documented, not accidental).
+
+    `boss_seen` distinguishes "boss has not spawned yet" (`obs[7] == 0`, progress 0.0) from
+    "boss spawned and was defeated" (`obs[7] == 0`, progress 1.0).
     """
     lp_ratio = float(obs[2]) if len(obs) > 2 else 1.0
     kill_ratio = float(obs[3]) if len(obs) > 3 else 0.0
-    boss_hp = float(obs[7]) if len(obs) > 7 else 0.0
+    boss_hp = max(0.0, min(1.0, float(obs[7]) if len(obs) > 7 else 0.0))
+    if boss_hp > 0.0:
+        boss_progress = 1.0 - boss_hp
+    else:
+        boss_progress = 1.0 if boss_seen else 0.0
     return OutcomeState(
         killed=int(round(max(0.0, min(1.0, kill_ratio)) * 100)),
         total=100,
         lp=int(round(max(0.0, min(1.0, lp_ratio)) * 3)),
         max_lp=3,
-        boss_progress=max(0.0, min(1.0, 1.0 - max(0.0, min(1.0, boss_hp)))),
+        boss_progress=max(0.0, min(1.0, boss_progress)),
         deaths=0,
         death_limit=8,
     )
@@ -168,14 +175,16 @@ def shaped_step_reward(
     dt_sec: float,
     cfg: V2Config,
     done: bool = False,
+    boss_seen_prev: bool = False,
+    boss_seen_next: bool = False,
 ) -> float:
     """Env reward (scaled) plus potential shaping; terminal next-state potential is zero."""
     base = float(reward) * cfg.reward_scale
     if not cfg.shaping:
         return base
     gamma_step = sec_discount(cfg.gamma_sec, dt_sec)
-    phi_prev = potential(state_from_obs(prev_obs), cfg.shaping_weights)
-    phi_next = 0.0 if done else potential(state_from_obs(next_obs), cfg.shaping_weights)
+    phi_prev = potential(state_from_obs(prev_obs, boss_seen=boss_seen_prev), cfg.shaping_weights)
+    phi_next = 0.0 if done else potential(state_from_obs(next_obs, boss_seen=boss_seen_next), cfg.shaping_weights)
     return base + float(gamma_step * phi_next - phi_prev)
 
 
@@ -219,6 +228,7 @@ def collect_rollout(
         obs, mask = env.reset()
         steps = 0
         done = False
+        boss_seen = bool(len(obs) > 7 and float(obs[7]) > 0.0)
         builder: TileAwareObservationBuilder | None = getattr(env, "tile_observation_builder", None)
         while steps < max_steps and not done:
             k = infer_num_allies(obs)
@@ -301,9 +311,19 @@ def collect_rollout(
                 row, col = divmod(int(tile_idx), GRID_W)
                 builder.record_deploy(int(action), row, col, int(direction), float(raw_env.current_time()))
 
+            boss_seen_prev = boss_seen
+            boss_seen_next = boss_seen_prev or bool(len(obs2) > 7 and float(obs2[7]) > 0.0)
             shaped = shaped_step_reward(
-                obs, obs2, float(reward), dt_sec=dt_sec, cfg=cfg, done=bool(done)
+                obs,
+                obs2,
+                float(reward),
+                dt_sec=dt_sec,
+                cfg=cfg,
+                done=bool(done),
+                boss_seen_prev=boss_seen_prev,
+                boss_seen_next=boss_seen_next,
             )
+            boss_seen = boss_seen_next
             transitions.append(
                 Transition(
                     obs=list(obs),
@@ -319,10 +339,8 @@ def collect_rollout(
                     env_id=env_id,
                     dt_sec=float(dt_sec),
                     model_tokens=tokens if builder is not None else None,
-                    # In tile-aware mode the cached pair/dir tables live on model_tokens; don't
-                    # allocate two more per-transition copies.
-                    tile_pair_feats=None if builder is not None else pair_feats.detach().cpu(),
-                    dir_feats=None if builder is not None else dir_feats.detach().cpu(),
+                    tile_pair_feats=pair_feats.detach().cpu(),
+                    dir_feats=dir_feats.detach().cpu(),
                     deploy_valid=deploy_ok if builder is not None and int(action) < cfg.max_units else True,
                 )
             )
@@ -430,7 +448,9 @@ def _collate_tile_aware_batch(arrays: dict[str, Any]) -> dict[str, torch.Tensor]
     selected_dir_masks: list[torch.Tensor] = []
     pair_features: list[torch.Tensor] = []
     dir_features: list[torch.Tensor] = []
-    for token, action, tile in zip(rows, arrays["actions"], arrays["tiles"]):
+    saved_pf = arrays.get("tile_pair_feats") or [None] * len(rows)
+    saved_df = arrays.get("dir_feats") or [None] * len(rows)
+    for token, action, tile, pf_item, df_item in zip(rows, arrays["actions"], arrays["tiles"], saved_pf, saved_df):
         if 0 <= int(action) < token.tile_action_mask.shape[0]:
             mask = token.tile_action_mask[int(action)].clone()
             if not bool(mask.any()):
@@ -445,14 +465,18 @@ def _collate_tile_aware_batch(arrays: dict[str, Any]) -> dict[str, torch.Tensor]
             if not bool(dm.any()):
                 dm[0] = True
             selected_dir_masks.append(dm)
-            pair_features.append(token.pair_feats[int(action)].float())
-            dir_features.append(token.dir_feats[int(action), int(tile)].float())
+            pair_features.append(pf_item.float() if pf_item is not None else token.pair_feats[int(action)].float())
+            dir_features.append(df_item.float() if df_item is not None else token.dir_feats[int(action), int(tile)].float())
         else:
             dm = torch.zeros(NUM_DIRS, dtype=torch.bool)
             dm[0] = True
             selected_dir_masks.append(dm)
-            pair_features.append(torch.zeros_like(token.pair_feats[0]).float())
-            dir_features.append(torch.zeros_like(token.dir_feats[0, 0]).float())
+            pair_features.append(
+                pf_item.float() if pf_item is not None else torch.zeros((token.tile_action_mask.shape[1], 12), dtype=torch.float32)
+            )
+            dir_features.append(
+                df_item.float() if df_item is not None else torch.zeros((NUM_DIRS, 9), dtype=torch.float32)
+            )
     batch["tile_action_mask"] = torch.stack(selected_masks)
     batch["tile_mask_all"] = torch.stack([t.tile_action_mask for t in rows])
     batch["direction_action_mask"] = torch.stack(selected_dir_masks)

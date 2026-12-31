@@ -1,0 +1,1005 @@
+"""Verified human BC + ReST-EM + KL-anchored PPO trainer for tile-aware RCSP policy.
+
+Uses real Clean Static Core records from `records/zoot_full_actions.jsonl` (strictly
+stage-disjoint from held-out evaluation benchmarks) with all 6 fixed environment invariants:
+  1. tile-aware event mask & readiness (`step_until_tile_aware`, `deploy_ready_mask`)
+  2. dynamic, `pair_gate`-aligned `pair_feats`
+  3. aligned `(row/(R-1), col/(C-1))` ALiBi coordinates
+  4. per-decision GAE `lam` with per-second `gamma_sec`
+  5. monotonic `boss_progress` (0.0 before spawn, 1.0 after defeat)
+  6. real human squads (and deduplicated `char_id` in synthetic helper)
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import random
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+import torch.nn.functional as F
+
+from src.ml.active_learner import _classify_unit_role, create_manual_placement_hint
+from src.ml.placement_transformer import enumerate_operator_candidates, extract_stage_map_context
+from src.ml.rcsp.rl_v2 import (
+    RL_EVENT_ALL,
+    V2Config,
+    collect_rollout,
+    gae_per_env,
+    shaped_step_reward,
+    transitions_to_arrays,
+)
+from src.ml.rcsp.semi_mdp import SemiMdpConfig, discounted_gae
+from src.ml.rcsp.tile_observation import (
+    GRID_W,
+    TileAwareObservationBuilder,
+    TileAwareTokens,
+    dispatch_tile_aware_action,
+)
+from src.ml.rl_model import (
+    DIR_FEAT_DIM,
+    NUM_DIRS,
+    PAIR_TILE_FEAT_DIM,
+    TacticalTransformer,
+    TransformerConfig,
+)
+from src.ml.rl_train import infer_num_allies
+from src.operators.loadout import LoadoutSimilarityEngine
+from src.sim.native_rl_env import NativeTacticalEnv
+from src.sim.sim_to_real_audit import _build_roster_from_squad
+from src.sim.stage import StageRepository
+
+
+def _initial_hints(stage: Any, squad: Sequence[dict[str, Any]], eng: LoadoutSimilarityEngine, roster: Any) -> list[Any]:
+    """Collision-free legal template placements matching `tools/benchmark_tile_policy.py`."""
+    ctx = extract_stage_map_context(stage)
+    used: set[tuple[int, int]] = set()
+    melee: set[tuple[int, int]] = set()
+    ranged: set[tuple[int, int]] = set()
+    all_placed: set[tuple[int, int]] = set()
+    engage: set[tuple[int, int]] = set()
+    hints = []
+    seen_chars: set[str] = set()
+
+    for member in squad:
+        cid = str(member.get("char_id") or "")
+        if not cid or cid in seen_chars:
+            continue
+        slot = int(member.get("skill_slot", 1))
+        try:
+            _idx, lo = eng.resolve_loadout(cid, skill_slot=slot)
+        except Exception:
+            continue
+        role = _classify_unit_role(lo)
+        phase = max(0, min(2, int(member.get("phase", lo.operator.max_phase))))
+        candidates, _rid, _skill = enumerate_operator_candidates(
+            ctx,
+            lo,
+            role,
+            phase,
+            used_tiles=used,
+            melee_placed=melee,
+            ranged_placed=ranged,
+            melee_engage_tiles=engage,
+            all_placed=all_placed,
+        )
+        if not candidates:
+            continue
+        cand = max(candidates, key=lambda a: (a.physics_score, -a.row, -a.col, -a.direction))
+        hint = create_manual_placement_hint(
+            stage,
+            lo,
+            cand.row,
+            cand.col,
+            cand.direction,
+            roster=roster,
+            reason="rcsp template (policy controls actual tile)",
+        )
+        hints.append(hint)
+        seen_chars.add(cid)
+        rc = (cand.row, cand.col)
+        used.add(rc)
+        all_placed.add(rc)
+        if float(lo.features.get("is_ranged", 0.0)) >= 0.5:
+            ranged.add(rc)
+        else:
+            melee.add(rc)
+            for r, c in ctx.tactical_tiles:
+                if ctx.ground_hits[r, c] > 0.0 and abs(r - cand.row) + abs(c - cand.col) <= 2:
+                    engage.add((r, c))
+    return hints
+
+
+def load_clean_records(
+    records_path: Path,
+    ledger_path: Path,
+    *,
+    exclude_stages: Sequence[str] = (),
+    max_squad_size: int = 12,
+    max_records: int = 0,
+    max_per_stage: int = 0,
+    require_star3: bool = False,
+) -> list[dict[str, Any]]:
+    """Load eligible Clean Static Core records matching a ledger (stage-disjoint filter)."""
+    excluded = {s.strip() for s in exclude_stages if s.strip()}
+    eligible: list[dict[str, Any]] = []
+    with ledger_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if not (
+                row.get("is_clean_stage")
+                and not row.get("is_annihilation")
+                and not row.get("has_redeploy_dup")
+                and not row.get("has_invalid_tile")
+                and row.get("engine") == "rust"
+            ):
+                continue
+            if str(row.get("stage_id", "")) in excluded:
+                continue
+            if require_star3 and not (bool(row.get("cleared")) and int(row.get("stars", 0)) >= 3):
+                continue
+            eligible.append(row)
+
+    wanted = {str(r.get("record_id") or "") for r in eligible}
+    raw_by_id: dict[str, dict[str, Any]] = {}
+    with records_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            rec = json.loads(line)
+            rid = str(rec.get("record_id") or "")
+            if rid not in wanted:
+                continue
+            if rec.get("has_traps") or rec.get("has_tokens") or rec.get("challenge_mode"):
+                continue
+            squad = rec.get("squad") or []
+            if not (1 <= len(squad) <= max_squad_size):
+                continue
+            raw_by_id[rid] = rec
+            if len(raw_by_id) == len(wanted):
+                break
+
+    per_stage: dict[str, int] = {}
+    selected: list[dict[str, Any]] = []
+    eligible.sort(key=lambda r: (str(r.get("stage_id", "")), str(r.get("record_id", ""))))
+    for row in eligible:
+        rid = str(row.get("record_id") or "")
+        rec = raw_by_id.get(rid)
+        if rec is None:
+            continue
+        sid = str(rec.get("stage_id", ""))
+        if max_per_stage > 0 and per_stage.get(sid, 0) >= max_per_stage:
+            continue
+        selected.append(rec)
+        per_stage[sid] = per_stage.get(sid, 0) + 1
+        if max_records > 0 and len(selected) >= max_records:
+            break
+    return selected
+
+
+def build_record_env(
+    record: dict[str, Any],
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    *,
+    stage_cache: dict[str, Any] | None = None,
+    env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
+    dt: float = 0.20,
+    ticks_per_step: int = 1,
+    max_units: int = 24,
+) -> tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]] | None:
+    """Build or reuse a cached tile-aware native env + builder for one full-action record."""
+    rid = str(record.get("record_id") or "")
+    if env_cache is not None and rid and rid in env_cache:
+        env, builder, hints = env_cache[rid]
+        builder.reset()
+        return env, builder, hints
+    sid = str(record["stage_id"])
+    if stage_cache is not None and sid in stage_cache:
+        stage = stage_cache[sid]
+    else:
+        stage = repo.load_stage(sid)
+        if stage_cache is not None:
+            stage_cache[sid] = stage
+    squad = record.get("squad") or []
+    roster = _build_roster_from_squad(squad, eng=eng)
+    hints = _initial_hints(stage, squad, eng, roster)
+    if not hints or len(hints) > max_units:
+        return None
+    env = NativeTacticalEnv(
+        stage,
+        hints,
+        roster=roster,
+        challenge_mode=bool(record.get("challenge_mode", False)),
+        dt=dt,
+        ticks_per_step=ticks_per_step,
+    )
+    env.tile_observation_builder = TileAwareObservationBuilder(stage, hints, max_units=max_units)
+    entry = (env, env.tile_observation_builder, hints)
+    if env_cache is not None and rid:
+        env_cache[rid] = entry
+    return entry
+
+
+@dataclass
+class SupervisedSample:
+    """Compact CPU transition for BC / ReST-EM (stores only the selected unit's pair/dir features)."""
+
+    meta: torch.Tensor                  # (32,)
+    tiles: torch.Tensor                 # (192, 26)
+    tile_valid: torch.Tensor            # (192,)
+    units: torch.Tensor                 # (max_units, 44)
+    unit_valid: torch.Tensor            # (max_units,)
+    enemies: torch.Tensor               # (12, 22)
+    enemy_valid: torch.Tensor           # (12,)
+    action_mask: torch.Tensor           # (3*max_units+2,)
+    tile_action_mask: torch.Tensor      # (192,) selected unit
+    direction_action_mask: torch.Tensor # (4,) selected unit+tile
+    tile_pair_feats: torch.Tensor       # (192, 12) selected unit
+    dir_feats: torch.Tensor             # (4, 9) selected unit+tile
+    act_id: int
+    t_act: int
+    d_act: int
+    return_target: float
+    star3: float
+    weight: float
+    source: str = "human_bc"
+
+
+def _tokens_to_sample(
+    tokens: TileAwareTokens,
+    *,
+    act_id: int,
+    t_act: int,
+    d_act: int,
+    max_units: int,
+    return_target: float = 0.0,
+    star3: float = 1.0,
+    wait_weight: float = 0.35,
+    source: str = "human_bc",
+    saved_pf: torch.Tensor | None = None,
+    saved_df: torch.Tensor | None = None,
+) -> SupervisedSample:
+    n_tiles = tokens.tile_action_mask.shape[1]
+    if 0 <= act_id < max_units:
+        t_mask = tokens.tile_action_mask[act_id].clone()
+        if not bool(t_mask.any()):
+            t_mask[0] = True
+        dm = tokens.direction_action_mask[act_id, t_act].clone()
+        if not bool(dm.any()):
+            dm[0] = True
+        pf = (saved_pf if saved_pf is not None else tokens.pair_feats[act_id]).detach().float().cpu().clone()
+        df = (saved_df if saved_df is not None else tokens.dir_feats[act_id, t_act]).detach().float().cpu().clone()
+    else:
+        t_mask = torch.zeros((n_tiles,), dtype=torch.bool)
+        t_mask[0] = True
+        dm = torch.zeros((NUM_DIRS,), dtype=torch.bool)
+        dm[0] = True
+        pf = torch.zeros((n_tiles, PAIR_TILE_FEAT_DIM), dtype=torch.float32)
+        df = torch.zeros((NUM_DIRS, DIR_FEAT_DIM), dtype=torch.float32)
+    weight = wait_weight if act_id == 3 * max_units else 1.0
+    return SupervisedSample(
+        meta=tokens.meta.detach().cpu().clone(),
+        tiles=tokens.tiles.detach().cpu().clone(),
+        tile_valid=tokens.tile_valid.detach().cpu().clone(),
+        units=tokens.units.detach().cpu().clone(),
+        unit_valid=tokens.unit_valid.detach().cpu().clone(),
+        enemies=tokens.enemies.detach().cpu().clone(),
+        enemy_valid=tokens.enemy_valid.detach().cpu().clone(),
+        action_mask=tokens.action_mask.detach().cpu().clone(),
+        tile_action_mask=t_mask.cpu(),
+        direction_action_mask=dm.cpu(),
+        tile_pair_feats=pf,
+        dir_feats=df,
+        act_id=int(act_id),
+        t_act=int(t_act),
+        d_act=int(d_act),
+        return_target=float(return_target),
+        star3=float(star3),
+        weight=float(weight),
+        source=source,
+    )
+
+
+def _collate_samples(samples: Sequence[SupervisedSample], device: torch.device) -> dict[str, torch.Tensor]:
+    keys = (
+        "meta",
+        "tiles",
+        "tile_valid",
+        "units",
+        "unit_valid",
+        "enemies",
+        "enemy_valid",
+        "action_mask",
+        "tile_action_mask",
+        "direction_action_mask",
+        "tile_pair_feats",
+        "dir_feats",
+    )
+    batch = {k: torch.stack([getattr(s, k) for s in samples]).to(device) for k in keys}
+    batch["act_id"] = torch.tensor([s.act_id for s in samples], dtype=torch.long, device=device)
+    batch["t_act"] = torch.tensor([s.t_act for s in samples], dtype=torch.long, device=device)
+    batch["d_act"] = torch.tensor([s.d_act for s in samples], dtype=torch.long, device=device)
+    batch["returns"] = torch.tensor([s.return_target for s in samples], dtype=torch.float32, device=device)
+    batch["star3"] = torch.tensor([s.star3 for s in samples], dtype=torch.float32, device=device)
+    batch["weights"] = torch.tensor([s.weight for s in samples], dtype=torch.float32, device=device)
+    return batch
+
+
+def _action_signature(samples: Sequence[SupervisedSample], max_units: int) -> tuple[tuple[int, int, int], ...]:
+    """Deduplication signature over non-WAIT actions."""
+    return tuple((s.act_id, s.t_act, s.d_act) for s in samples if s.act_id != 3 * max_units)
+
+
+def replay_record_to_bc_samples(
+    record: dict[str, Any],
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    *,
+    stage_cache: dict[str, Any] | None = None,
+    env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
+    cfg: V2Config,
+    wait_weight: float = 0.35,
+    max_steps: int = 200,
+) -> tuple[list[SupervisedSample], dict[str, Any]]:
+    """Replay one human full-action record inside `NativeTacticalEnv` (event mode).
+
+    Returns `(samples, info)`. Only trajectories with `cleared and stars >= 3` and
+    `invalid_deploys == 0` yield non-empty `samples` (verified human BC).
+    """
+    built = build_record_env(
+        record,
+        repo,
+        eng,
+        stage_cache=stage_cache,
+        env_cache=env_cache,
+        dt=cfg.dt,
+        ticks_per_step=cfg.ticks_per_step,
+        max_units=cfg.max_units,
+    )
+    if built is None:
+        return [], {"status": "build_failed"}
+    env, builder, hints = built
+    uid_by_cid = {h.loadout.operator.char_id: i for i, h in enumerate(hints)}
+
+    # Build ordered action queue from human record (ignore daemon/token/trap entries).
+    queue: list[dict[str, Any]] = []
+    pending_skill_uids: set[int] = set()
+    for act in record.get("actions") or []:
+        kind = str(act.get("kind") or "")
+        if kind not in ("deploy", "skill", "retreat"):
+            continue
+        if act.get("is_token") or act.get("is_trap"):
+            continue
+        cid = str(act.get("unit_id") or "")
+        uid = uid_by_cid.get(cid)
+        if uid is None:
+            return [], {"status": "unmapped_unit", "char_id": cid}
+        item = {
+            "kind": kind,
+            "uid": uid,
+            "row": act.get("row"),
+            "col": act.get("col"),
+            "direction": int(act.get("direction", 0)) % NUM_DIRS,
+            "kills": act.get("kills"),
+            "pre_delay": float(act.get("pre_delay_sec") or 0.0),
+        }
+        if kind == "skill":
+            pending_skill_uids.add(uid)
+        queue.append(item)
+
+    if not any(q["kind"] == "deploy" for q in queue):
+        return [], {"status": "no_deploy_actions"}
+
+    obs, mask = env.reset()
+    boss_seen = bool(len(obs) > 7 and float(obs[7]) > 0.0)
+    raw_steps: list[tuple[TileAwareTokens, int, int, int, float, float, bool]] = []
+    invalid_deploys = 0
+    action_ready_since: float | None = None
+    q_idx = 0
+    done = False
+    steps = 0
+
+    while not done and steps < max_steps:
+        k = infer_num_allies(obs)
+        now = float(env.current_time())
+        ready_mask = env.deploy_ready_mask()
+        tile_legal = [env.legal_deploy_tile_mask(u) for u in range(min(k, builder.n_hints))]
+        tokens = builder.build(
+            obs,
+            mask,
+            deploy_ready_mask=ready_mask,
+            legal_deploy_tile_masks=tile_legal,
+            current_time=now,
+        )
+        if steps == 0 and tokens.native_units != len(hints):
+            return [], {"status": "slot_mismatch"}
+
+        act_id = 3 * cfg.max_units
+        t_act = 0
+        d_act = 0
+        popped = False
+
+        if q_idx < len(queue):
+            nxt = queue[q_idx]
+            req_kills = nxt["kills"]
+            # Estimate integer kills from ratio? Native obs exposes killed/total ratio only.
+            # If the record does not specify kills (most records), execute immediately when legal.
+            kills_ok = req_kills is None or int(req_kills) <= 0
+            if not kills_ok:
+                # Approximate using total enemies in stage if available; allow firing once progress passes threshold.
+                total_e = max(1, int(getattr(env.raw.result(), "total_enemies", 1)))
+                est_kills = int(round(float(obs[3]) * total_e)) if len(obs) > 3 else 0
+                kills_ok = est_kills >= int(req_kills)
+            delay_ok = True
+            if nxt["pre_delay"] > 0.0:
+                if action_ready_since is None:
+                    action_ready_since = now
+                delay_ok = (now - action_ready_since) >= nxt["pre_delay"]
+
+            uid = int(nxt["uid"])
+            if kills_ok and delay_ok:
+                if nxt["kind"] == "deploy":
+                    rr, cc, dd = nxt["row"], nxt["col"], int(nxt["direction"]) % NUM_DIRS
+                    if rr is not None and cc is not None and 0 <= int(rr) < builder.rows and 0 <= int(cc) < builder.cols:
+                        flat = int(rr) * GRID_W + int(cc)
+                        if (
+                            bool(tokens.action_mask[uid])
+                            and bool(tokens.tile_action_mask[uid, flat])
+                            and bool(tokens.direction_action_mask[uid, flat, dd])
+                        ):
+                            act_id, t_act, d_act = uid, flat, dd
+                            popped = True
+                elif nxt["kind"] == "skill":
+                    if bool(tokens.action_mask[cfg.max_units + uid]):
+                        act_id = cfg.max_units + uid
+                        popped = True
+                elif nxt["kind"] == "retreat":
+                    if bool(tokens.action_mask[2 * cfg.max_units + uid]):
+                        act_id = 2 * cfg.max_units + uid
+                        popped = True
+
+        # Auto-cast ready skills for units that do NOT have explicit manual skill actions scripted.
+        # Necessary because `manual_control=true` disables simulator auto-skill firing.
+        if act_id == 3 * cfg.max_units:
+            for u in range(min(k, builder.n_hints)):
+                if u not in pending_skill_uids and bool(tokens.action_mask[cfg.max_units + u]):
+                    act_id = cfg.max_units + u
+                    break
+
+        obs2, reward, done, mask2, dt_sec, ok = dispatch_tile_aware_action(
+            env,
+            act_id,
+            t_act,
+            d_act,
+            policy_units=cfg.max_units,
+            native_units=tokens.native_units,
+            event_mode=True,
+            max_ticks=cfg.max_ticks,
+            event_mask=cfg.event_mask,
+            dt=cfg.dt,
+        )
+        if act_id < cfg.max_units:
+            if ok:
+                row, col = divmod(t_act, GRID_W)
+                builder.record_deploy(act_id, row, col, d_act, float(env.current_time()))
+            else:
+                invalid_deploys += 1
+
+        if popped:
+            if queue[q_idx]["kind"] == "skill":
+                u_sk = int(queue[q_idx]["uid"])
+                # Remove from pending_skill_uids if no later skill action exists for this unit.
+                if not any(q["kind"] == "skill" and int(q["uid"]) == u_sk for q in queue[q_idx + 1 :]):
+                    pending_skill_uids.discard(u_sk)
+            q_idx += 1
+            action_ready_since = None
+
+        boss_seen_prev = boss_seen
+        boss_seen_next = boss_seen_prev or bool(len(obs2) > 7 and float(obs2[7]) > 0.0)
+        r_shaped = shaped_step_reward(
+            obs,
+            obs2,
+            float(reward),
+            dt_sec=max(1e-3, dt_sec),
+            cfg=cfg,
+            done=bool(done),
+            boss_seen_prev=boss_seen_prev,
+            boss_seen_next=boss_seen_next,
+        )
+        boss_seen = boss_seen_next
+        raw_steps.append((tokens, act_id, t_act, d_act, r_shaped, max(1e-3, dt_sec), bool(done)))
+        obs, mask = obs2, mask2
+        steps += 1
+
+    res = env.result()
+    terminal = bool(done or env.is_done())
+    verified_3star = bool(terminal and res.cleared and int(res.stars) >= 3 and invalid_deploys == 0)
+    info = {
+        "status": "ok_3star" if verified_3star else ("clear_non3" if (terminal and res.cleared) else "failed"),
+        "stage_id": record["stage_id"],
+        "terminal": terminal,
+        "cleared": bool(res.cleared),
+        "stars": int(res.stars),
+        "leaks": int(res.leaked_count),
+        "steps": steps,
+        "invalid_deploys": invalid_deploys,
+        "queue_done": q_idx == len(queue),
+        "queue_len": len(queue),
+    }
+    if not verified_3star or not raw_steps:
+        return [], info
+
+    # Compute exact discounted Monte-Carlo returns for critic warm-start.
+    rewards = [s[4] for s in raw_steps]
+    dts = [s[5] for s in raw_steps]
+    dones = [s[6] for s in raw_steps]
+    zeros = [0.0] * len(raw_steps)
+    gae = discounted_gae(rewards, zeros, dts, config=cfg.semi(), dones=dones, last_value=0.0)
+    samples = [
+        _tokens_to_sample(
+            tok,
+            act_id=a,
+            t_act=t,
+            d_act=d,
+            max_units=cfg.max_units,
+            return_target=float(gae.returns[i]),
+            star3=1.0,
+            wait_weight=wait_weight,
+            source="human_bc",
+        )
+        for i, (tok, a, t, d, _r, _dt, _dn) in enumerate(raw_steps)
+    ]
+    return samples, info
+
+
+def _k3_kl(ref_logprob: torch.Tensor, logprob: torch.Tensor) -> torch.Tensor:
+    """Non-negative Schulman k3 KL estimator clamped safely for numerical stability."""
+    delta = (ref_logprob.detach() - logprob).clamp(-10.0, 5.0)
+    return (torch.exp(delta) - delta - 1.0).mean()
+
+
+def train_supervised(
+    model: TacticalTransformer,
+    samples: Sequence[SupervisedSample],
+    *,
+    epochs: int,
+    lr: float,
+    minibatch: int = 64,
+    weight_decay: float = 1e-4,
+    ref_model: TacticalTransformer | None = None,
+    kl_coef: float = 0.0,
+    device: torch.device = torch.device("cpu"),
+    seed: int = 42,
+    log_prefix: str = "BC",
+) -> list[dict[str, float]]:
+    """Train policy + critic + aux star3 head on compact `SupervisedSample`s."""
+    if not samples:
+        raise ValueError("no supervised samples provided")
+    torch.manual_seed(seed)
+    model.to(device).train()
+    if ref_model is not None:
+        ref_model.to(device).eval()
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    n = len(samples)
+    history: list[dict[str, float]] = []
+
+    for ep in range(1, epochs + 1):
+        idxs = list(range(n))
+        random.Random(seed + ep).shuffle(idxs)
+        ep_nll = 0.0
+        ep_val = 0.0
+        ep_s3 = 0.0
+        ep_kl = 0.0
+        ep_mb = 0
+        for start in range(0, n, minibatch):
+            mb_idx = idxs[start : start + minibatch]
+            mb_samples = [samples[i] for i in mb_idx]
+            batch = _collate_samples(mb_samples, device)
+            logprob, _ent, value, star3_logit = model.evaluate_actions(batch, return_star3_logit=True)
+            w = batch["weights"]
+            nll = -(logprob * w).sum() / w.sum().clamp_min(1.0)
+            v_loss = F.smooth_l1_loss(value, batch["returns"], beta=2.0)
+            s3_loss = F.binary_cross_entropy_with_logits(star3_logit, batch["star3"])
+            loss = nll + 0.25 * v_loss + 0.25 * s3_loss
+            kl_val = 0.0
+            if ref_model is not None and kl_coef > 0.0:
+                with torch.no_grad():
+                    ref_lp, _, _ = ref_model.evaluate_actions(batch)
+                kl_t = _k3_kl(ref_lp, logprob)
+                loss = loss + kl_coef * kl_t
+                kl_val = float(kl_t.item())
+            if not torch.isfinite(loss):
+                continue
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 0.5)
+            opt.step()
+            ep_nll += float(nll.item())
+            ep_val += float(v_loss.item())
+            ep_s3 += float(s3_loss.item())
+            ep_kl += kl_val
+            ep_mb += 1
+        d = max(1, ep_mb)
+        row = {
+            "epoch": ep,
+            "nll": round(ep_nll / d, 4),
+            "v_loss": round(ep_val / d, 4),
+            "s3_loss": round(ep_s3 / d, 4),
+            "kl": round(ep_kl / d, 4),
+        }
+        history.append(row)
+        if ep == 1 or ep == epochs or ep % max(1, epochs // 4) == 0:
+            print(f"[{log_prefix}] ep {ep:2d}/{epochs} | nll {row['nll']:.4f} | v {row['v_loss']:.4f} | s3 {row['s3_loss']:.4f} | kl {row['kl']:.4f}", flush=True)
+    return history
+
+
+def _rollout_episode_samples(
+    model: TacticalTransformer,
+    record: dict[str, Any],
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    *,
+    stage_cache: dict[str, Any],
+    env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
+    cfg: V2Config,
+    deterministic: bool,
+    temperature: float,
+    wait_weight: float,
+    max_steps: int = 200,
+    source: str = "rest_em",
+) -> tuple[list[SupervisedSample], bool, int]:
+    """Run one policy rollout on a training record; return `(samples, is_verified_3star, invalid_deploys)`."""
+    built = build_record_env(
+        record,
+        repo,
+        eng,
+        stage_cache=stage_cache,
+        env_cache=env_cache,
+        dt=cfg.dt,
+        ticks_per_step=cfg.ticks_per_step,
+        max_units=cfg.max_units,
+    )
+    if built is None:
+        return [], False, 0
+    env, builder, hints = built
+    device = next(model.parameters()).device
+    obs, mask = env.reset()
+    boss_seen = bool(len(obs) > 7 and float(obs[7]) > 0.0)
+    raw_steps: list[tuple[TileAwareTokens, int, int, int, float, float, bool, torch.Tensor, torch.Tensor]] = []
+    invalid_deploys = 0
+    done = False
+    steps = 0
+
+    while not done and steps < max_steps:
+        k = infer_num_allies(obs)
+        ready = env.deploy_ready_mask()
+        tile_legal = [env.legal_deploy_tile_mask(u) for u in range(min(k, builder.n_hints))]
+        tokens = builder.build(
+            obs, mask, deploy_ready_mask=ready, legal_deploy_tile_masks=tile_legal, current_time=float(env.current_time())
+        )
+        if steps == 0 and tokens.native_units != len(hints):
+            return [], False, 0
+        model_obs = {name: v.to(device) for name, v in tokens.obs_dict().items()}
+        with torch.inference_mode():
+            act_id, tile_idx, direction, _lp, _val, pf, df = model.act(
+                model_obs,
+                lambda u, t=tokens, d=device: t.pair_features_for(u).to(d),
+                lambda u, ti, t=tokens, d=device: t.direction_features_for(u, ti).to(d),
+                deterministic=deterministic,
+                temperature=temperature,
+            )
+        obs2, reward, done, mask2, dt_sec, ok = dispatch_tile_aware_action(
+            env,
+            int(act_id),
+            int(tile_idx),
+            int(direction),
+            policy_units=cfg.max_units,
+            native_units=tokens.native_units,
+            event_mode=True,
+            max_ticks=cfg.max_ticks,
+            event_mask=cfg.event_mask,
+            dt=cfg.dt,
+        )
+        if int(act_id) < cfg.max_units:
+            if ok:
+                row, col = divmod(int(tile_idx), GRID_W)
+                builder.record_deploy(int(act_id), row, col, int(direction), float(env.current_time()))
+            else:
+                invalid_deploys += 1
+        boss_seen_prev = boss_seen
+        boss_seen_next = boss_seen_prev or bool(len(obs2) > 7 and float(obs2[7]) > 0.0)
+        r_shaped = shaped_step_reward(
+            obs,
+            obs2,
+            float(reward),
+            dt_sec=max(1e-3, dt_sec),
+            cfg=cfg,
+            done=bool(done),
+            boss_seen_prev=boss_seen_prev,
+            boss_seen_next=boss_seen_next,
+        )
+        boss_seen = boss_seen_next
+        raw_steps.append((tokens, int(act_id), int(tile_idx), int(direction), r_shaped, max(1e-3, dt_sec), bool(done), pf, df))
+        obs, mask = obs2, mask2
+        steps += 1
+
+    res = env.result()
+    terminal = bool(done or env.is_done())
+    is_3star = bool(terminal and res.cleared and int(res.stars) >= 3 and invalid_deploys == 0)
+    if not is_3star or not raw_steps:
+        return [], False, invalid_deploys
+
+    rewards = [s[4] for s in raw_steps]
+    dts = [s[5] for s in raw_steps]
+    dones = [s[6] for s in raw_steps]
+    gae = discounted_gae(rewards, [0.0] * len(raw_steps), dts, config=cfg.semi(), dones=dones, last_value=0.0)
+    samples = [
+        _tokens_to_sample(
+            tok,
+            act_id=a,
+            t_act=t,
+            d_act=d,
+            max_units=cfg.max_units,
+            return_target=float(gae.returns[i]),
+            star3=1.0,
+            wait_weight=wait_weight,
+            source=source,
+            saved_pf=pf,
+            saved_df=df,
+        )
+        for i, (tok, a, t, d, _r, _dt, _dn, pf, df) in enumerate(raw_steps)
+    ]
+    return samples, True, invalid_deploys
+
+
+def run_rest_em(
+    model: TacticalTransformer,
+    bc_anchor: TacticalTransformer,
+    records: Sequence[dict[str, Any]],
+    human_bc_samples: Sequence[SupervisedSample],
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    *,
+    stage_cache: dict[str, Any],
+    env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
+    cfg: V2Config,
+    rounds: int = 3,
+    episodes_per_round: int = 40,
+    rollouts_per_ep: int = 4,
+    m_epochs: int = 4,
+    lr: float = 7e-4,
+    kl_coef: float = 0.05,
+    wait_weight: float = 0.35,
+    device: torch.device = torch.device("cpu"),
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Run ReST-EM (Grow verified 3★ trajectories -> Improve with KL anchor to BC)."""
+    rng = random.Random(seed)
+    elite_buffer: list[SupervisedSample] = list(human_bc_samples)
+    seen_sigs: set[tuple[str, tuple[tuple[int, int, int], ...]]] = set()
+    temps = (0.6, 0.9, 1.2)
+    round_logs: list[dict[str, Any]] = []
+
+    for r_idx in range(1, rounds + 1):
+        t0 = time.perf_counter()
+        pool = list(records)
+        rng.shuffle(pool)
+        picked = pool[: min(len(pool), episodes_per_round)]
+
+        model.eval()
+        attempts = 0
+        hits_3star = 0
+        added_trajs = 0
+        added_samples = 0
+        for rec in picked:
+            rid = str(rec.get("record_id") or rec["stage_id"])
+            for k_roll in range(rollouts_per_ep):
+                det = k_roll == 0
+                temp = 1.0 if det else temps[(k_roll - 1) % len(temps)]
+                attempts += 1
+                traj, ok3, _inv = _rollout_episode_samples(
+                    model,
+                    rec,
+                    repo,
+                    eng,
+                    stage_cache=stage_cache,
+                    env_cache=env_cache,
+                    cfg=cfg,
+                    deterministic=det,
+                    temperature=temp,
+                    wait_weight=wait_weight,
+                    source=f"rest_em_r{r_idx}",
+                )
+                if not ok3 or not traj:
+                    continue
+                hits_3star += 1
+                sig = (rid, _action_signature(traj, cfg.max_units))
+                if sig in seen_sigs:
+                    continue
+                seen_sigs.add(sig)
+                elite_buffer.extend(traj)
+                added_trajs += 1
+                added_samples += len(traj)
+
+        m_hist = train_supervised(
+            model,
+            elite_buffer,
+            epochs=m_epochs,
+            lr=lr,
+            minibatch=cfg.minibatch,
+            ref_model=bc_anchor,
+            kl_coef=kl_coef,
+            device=device,
+            seed=seed + 100 * r_idx,
+            log_prefix=f"ReST-R{r_idx}",
+        )
+        info = {
+            "round": r_idx,
+            "attempts": attempts,
+            "hits_3star": hits_3star,
+            "hit_rate": round(hits_3star / max(1, attempts), 4),
+            "added_trajs": added_trajs,
+            "added_samples": added_samples,
+            "buffer_size": len(elite_buffer),
+            "elapsed_sec": round(time.perf_counter() - t0, 1),
+            "m_step": m_hist[-1],
+        }
+        round_logs.append(info)
+        print(
+            f"[ReST-EM R{r_idx}] 3★ {hits_3star}/{attempts} ({info['hit_rate']:.1%}) | "
+            f"+{added_trajs} unique trajs ({added_samples} steps) | buf={len(elite_buffer)} | {info['elapsed_sec']}s",
+            flush=True,
+        )
+    return round_logs
+
+
+def run_kl_ppo(
+    model: TacticalTransformer,
+    ref_model: TacticalTransformer,
+    records: Sequence[dict[str, Any]],
+    repo: StageRepository,
+    eng: LoadoutSimilarityEngine,
+    *,
+    stage_cache: dict[str, Any],
+    env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
+    cfg: V2Config,
+    kl_coef: float = 0.10,
+    device: torch.device = torch.device("cpu"),
+) -> list[dict[str, Any]]:
+    """Fine-tune a BC/ReST-EM initialized policy with KL-anchored PPO on real Clean Static Core records."""
+    from src.ml.rcsp.rl_v2 import _collate_tile_aware_batch
+
+    model.to(device)
+    ref_model.to(device).eval()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=1e-4)
+    rng = random.Random(cfg.seed)
+    pool = list(records)
+    rng.shuffle(pool)
+    cursor = 0
+    history: list[dict[str, Any]] = []
+
+    for upd in range(1, cfg.updates + 1):
+        envs = []
+        used_rids: set[str] = set()
+        for _ in range(cfg.envs):
+            for _try in range(len(pool)):
+                rec = pool[cursor % len(pool)]
+                cursor += 1
+                rid = str(rec.get("record_id") or "")
+                # Never share one mutable cached NativeTacticalEnv instance twice in one batch.
+                if env_cache is not None and rid and rid in used_rids:
+                    continue
+                built = build_record_env(
+                    rec,
+                    repo,
+                    eng,
+                    stage_cache=stage_cache,
+                    env_cache=env_cache,
+                    dt=cfg.dt,
+                    ticks_per_step=cfg.ticks_per_step,
+                    max_units=cfg.max_units,
+                )
+                if built is not None:
+                    if rid:
+                        used_rids.add(rid)
+                    envs.append(built[0])
+                    break
+        if not envs:
+            raise RuntimeError("no valid training record envs could be built for PPO")
+
+        model.eval()
+        transitions = collect_rollout(model, envs, cfg, update_index=upd)
+        arrays = transitions_to_arrays(transitions)
+        live = arrays["live"]
+        n = len(live)
+        adv, returns = gae_per_env(arrays, cfg)
+        if n > 1:
+            adv = (adv - adv.mean()) / (adv.std() + 1e-6)
+
+        batch = _collate_tile_aware_batch(arrays)
+        batch = {k: v.to(device) for k, v in batch.items()}
+        adv = adv.to(device)
+        returns = returns.to(device)
+        star3_target = arrays["star3"].to(device)
+        star3_valid = arrays["star3_valid"].to(device)
+        policy_valid = arrays["policy_valid"].to(device)
+        old_logprobs = arrays["logprobs"].to(device)
+        old_values = arrays["values"].to(device)
+
+        with torch.no_grad():
+            ref_logprobs_all, _, _ = ref_model.evaluate_actions(batch)
+
+        model.train()
+        stats: dict[str, float] = {}
+        for _ep in range(cfg.epochs):
+            perm = torch.randperm(n)
+            for start in range(0, n, cfg.minibatch):
+                mb = perm[start : start + cfg.minibatch]
+                mb_batch = {k: v[mb] for k, v in batch.items()}
+                logprob, entropy, value, star3_logit = model.evaluate_actions(mb_batch, return_star3_logit=True)
+                vp = policy_valid[mb].float()
+                vc = vp.sum().clamp_min(1.0)
+                ratio = torch.exp(torch.clamp(logprob - old_logprobs[mb], -20.0, 20.0))
+                pg_items = -torch.minimum(
+                    ratio * adv[mb],
+                    torch.clamp(ratio, 1.0 - cfg.clip, 1.0 + cfg.clip) * adv[mb],
+                )
+                pg = (pg_items * vp).sum() / vc
+                ent_mean = (entropy * vp).sum() / vc
+                kl_t = _k3_kl(ref_logprobs_all[mb], logprob)
+                v_clipped = old_values[mb] + (value - old_values[mb]).clamp(-cfg.clip, cfg.clip)
+                v_loss = 0.5 * torch.max((value - returns[mb]).pow(2), (v_clipped - returns[mb]).pow(2)).mean()
+                s3_mask = star3_valid[mb].float()
+                s3_cnt = s3_mask.sum()
+                if bool(s3_cnt.item() > 0):
+                    s3_loss = (
+                        F.binary_cross_entropy_with_logits(star3_logit, star3_target[mb], reduction="none") * s3_mask
+                    ).sum() / s3_cnt
+                else:
+                    s3_loss = torch.zeros((), dtype=star3_logit.dtype, device=device)
+
+                loss = (
+                    pg
+                    + cfg.value_coef * v_loss
+                    - cfg.entropy_coef * ent_mean
+                    + cfg.aux_s3_coef * s3_loss
+                    + kl_coef * kl_t
+                )
+                if not torch.isfinite(loss):
+                    continue
+                optimizer.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                optimizer.step()
+                stats = {
+                    "pg": round(float(pg.item()), 4),
+                    "v_loss": round(float(v_loss.item()), 4),
+                    "kl": round(float(kl_t.item()), 4),
+                    "ent": round(float(ent_mean.item()), 4),
+                    "mean_dt": round(sum(arrays["dts"]) / n, 3),
+                }
+
+        clears = sum(1 for t in transitions if t.action < 0 and t.star3 > 0)
+        entry = {
+            "update": upd,
+            "transitions": n,
+            "episodes_3star": clears,
+            "num_envs": len(envs),
+            "invalid_deploys": arrays.get("invalid_deploys", 0),
+            **stats,
+        }
+        history.append(entry)
+        if upd == 1 or upd % 5 == 0 or upd == cfg.updates:
+            print(
+                f"[PPO] upd {upd:2d}/{cfg.updates} | 3★ {clears}/{len(envs)} | "
+                f"n={n} | v={stats.get('v_loss', 0):.3f} | kl={stats.get('kl', 0):.4f} | "
+                f"ent={stats.get('ent', 0):.3f} | inv={entry['invalid_deploys']}",
+                flush=True,
+            )
+    return history

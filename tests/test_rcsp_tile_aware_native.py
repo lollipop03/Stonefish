@@ -107,3 +107,45 @@ def test_native_tile_mask_soundness_and_rejection_smoke():
     good = env.step_deploy_until(uid, row, col, direction, max_ticks=1, event_mask=0)
     assert good.ok
     assert env.raw.result() is not None
+
+
+def test_tile_aware_event_mask_fires_even_when_template_tile_is_occupied():
+    """Bug 1 regression: unit B becoming DP-ready must wake RL_EVENT_MASK_CHANGE even if A sits on B's template tile."""
+    pytest.importorskip("stonefish_sim")
+    from src.ml.active_learner import create_manual_placement_hint
+
+    stage = StageRepository().load_stage("main_00-01")
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    low_ops = []
+    seen = set()
+    for lo in eng.bundle.loadouts:
+        if lo.operator.rarity <= 3 and float(lo.features.get("is_ranged", 0.0)) < 0.5 and lo.operator.char_id not in seen:
+            seen.add(lo.operator.char_id)
+            low_ops.append(lo)
+            if len(low_ops) == 2:
+                break
+    assert len(low_ops) == 2
+    # Compile BOTH units on the SAME melee tile! Unit 0 occupies unit 1's template tile.
+    builder_tmp = TileAwareObservationBuilder(
+        stage, [create_manual_placement_hint(stage, low_ops[0], 0, 0, 0)], max_units=4
+    )
+    legal_rc = [divmod(int(t), GRID_W) for t in builder_tmp.base_tile_legal[0].nonzero().flatten().tolist()]
+    r0, c0 = legal_rc[0]
+    hints = [
+        create_manual_placement_hint(stage, low_ops[0], r0, c0, 0),
+        create_manual_placement_hint(stage, low_ops[1], r0, c0, 0),
+    ]
+    env = NativeTacticalEnv(stage, hints, dt=0.20, ticks_per_step=1)
+    env.reset()
+    for _ in range(150):
+        if env.deploy_ready_mask()[0]:
+            break
+        env.wait(ticks=1)
+    assert env.deploy_ready_mask()[0]
+    call = env.step_deploy_until(0, r0, c0, 0, max_ticks=1, event_mask=1)
+    assert call.ok
+    # Advance with tile-aware event mask (bit 0 = RL_EVENT_MASK_CHANGE). Even though (r0, c0)
+    # is occupied, unit 1 becoming DP-ready must set mask[1 + 1] = True in the tile-aware mask!
+    _obs, _r, done, ta_mask, _elapsed = env.step_until_tile_aware(0, max_ticks=300, event_mask=1)
+    assert not done
+    assert bool(ta_mask[2]), f"expected unit 1 ready bit in tile-aware mask, got {ta_mask}"

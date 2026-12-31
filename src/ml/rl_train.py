@@ -367,7 +367,11 @@ def episode_placements(stage, loadout_engine, squad_size: int, seed: int):
     rng.shuffle(loadouts)
     hints = []
     used: set[tuple[int, int]] = set()
+    seen_chars: set[str] = set()
     for loadout in loadouts:
+        cid = loadout.operator.char_id
+        if cid in seen_chars:
+            continue
         cells = [
             (row, col)
             for row, cells_row in enumerate(stage.tile_grid)
@@ -376,6 +380,7 @@ def episode_placements(stage, loadout_engine, squad_size: int, seed: int):
         ]
         if not cells:
             continue
+        seen_chars.add(cid)
         row, col = cells[rng.randrange(len(cells))]
         used.add((row, col))
         hints.append(create_manual_placement_hint(stage, loadout, row, col, rng.randrange(4)))

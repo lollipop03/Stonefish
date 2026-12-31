@@ -28,13 +28,20 @@ def _obs(*, lp=1.0, kill=0.0, boss_hp=0.0) -> list[float]:
 
 
 def test_state_from_obs_matches_the_documented_layout():
-    state = state_from_obs(_obs(lp=2 / 3, kill=0.5, boss_hp=0.25))
+    state = state_from_obs(_obs(lp=2 / 3, kill=0.5, boss_hp=0.25), boss_seen=True)
     assert state.max_lp == 3
     assert state.lp == 2
     assert state.killed == 50 and state.total == 100
     assert state.boss_progress == pytest.approx(0.75)
     # deaths are not in the observation: they stay 0 and contribute a constant to Φ
     assert state.deaths == 0
+
+
+def test_boss_progress_does_not_invert_before_spawn():
+    """Bug 5 regression: obs[7]=0 before spawn must be progress 0.0, and after defeat 1.0."""
+    seq = [(0.0, False), (1.0, True), (0.5, True), (0.0, True)]
+    got = [state_from_obs(_obs(boss_hp=hp), boss_seen=seen).boss_progress for hp, seen in seq]
+    assert got == [pytest.approx(x) for x in (0.0, 0.0, 0.5, 1.0)]
 
 
 def test_shaping_off_returns_the_scaled_env_reward():
@@ -55,8 +62,24 @@ def test_shaping_on_adds_the_potential_difference():
 
 def test_leaking_life_points_is_penalised_by_the_potential():
     cfg = V2Config(shaping=True, reward_scale=0.0)
-    gain = shaped_step_reward(_obs(kill=1.0, lp=1.0), _obs(kill=1.0, lp=1.0), 0.0, dt_sec=1.0, cfg=cfg)
-    leak = shaped_step_reward(_obs(kill=1.0, lp=1.0), _obs(kill=1.0, lp=2 / 3), 0.0, dt_sec=1.0, cfg=cfg)
+    gain = shaped_step_reward(
+        _obs(kill=1.0, lp=1.0),
+        _obs(kill=1.0, lp=1.0),
+        0.0,
+        dt_sec=1.0,
+        cfg=cfg,
+        boss_seen_prev=True,
+        boss_seen_next=True,
+    )
+    leak = shaped_step_reward(
+        _obs(kill=1.0, lp=1.0),
+        _obs(kill=1.0, lp=2 / 3),
+        0.0,
+        dt_sec=1.0,
+        cfg=cfg,
+        boss_seen_prev=True,
+        boss_seen_next=True,
+    )
     # Holding a perfect state loses only the gamma^dt shrinkage of Phi (=1.0 here).
     assert gain == pytest.approx(1.0 * (0.999 - 1.0), abs=1e-9)
     assert leak < gain
@@ -158,6 +181,17 @@ def test_gae_matches_the_per_environment_reference():
     assert float(adv[4]) == pytest.approx(float(env0.advantages[2]), rel=1e-6)
     assert float(adv[1]) == pytest.approx(float(env1.advantages[0]), rel=1e-6)
     assert float(adv[5]) == pytest.approx(float(env1.advantages[2]), rel=1e-6)
+
+
+def test_gae_per_decision_lam_preserves_credit_across_30s_event_gap():
+    """Bug 4 regression: a 30s event gap must retain >0.90 of terminal advantage with gamma_sec=0.999, lam=0.95."""
+    arrays = transitions_to_arrays(
+        [_transition(0, 0.0, 0.0, False, 30.0), _transition(0, 1.0, 0.0, True, 1.0)]
+    )
+    cfg = V2Config(gamma_sec=0.999, lam=0.95)
+    adv, _ = gae_per_env(arrays, cfg)
+    assert float(adv[0]) == pytest.approx((0.999 ** 30) * 0.95, rel=1e-5)
+    assert float(adv[0]) > 0.90
 
 
 def test_truncated_episode_bootstraps_gae_and_does_not_fake_star3_label():

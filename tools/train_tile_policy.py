@@ -30,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-units", type=int, default=24)
     parser.add_argument("--preset", choices=("nano", "micro", "tiny", "small"), default="tiny")
     parser.add_argument("--lr", type=float, default=2e-3)
-    parser.add_argument("--gamma-sec", type=float, default=0.99)
+    parser.add_argument("--gamma-sec", type=float, default=0.999)
     parser.add_argument("--dt", type=float, default=0.25)
     parser.add_argument("--ticks-per-step", type=int, default=4)
     parser.add_argument("--max-ticks", type=int, default=300)

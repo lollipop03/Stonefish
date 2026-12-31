@@ -146,6 +146,15 @@ class NativeTacticalEnv:
         """Advance to the next native tactical event (upstream issue #14 implementation)."""
         return self._env.step_until(action, max_ticks=max_ticks, event_mask=event_mask)
 
+    def step_until_tile_aware(
+        self, action: int, max_ticks: int = 300, event_mask: int = 63
+    ) -> tuple[list[float], float, bool, list[bool], int]:
+        """Event-driven step watching tile-independent deploy readiness."""
+        fn = getattr(self._env, "step_until_tile_aware", None)
+        if fn is not None:
+            return fn(action, max_ticks=max_ticks, event_mask=event_mask)
+        return self._env.step_until(action, max_ticks=max_ticks, event_mask=event_mask)
+
     def wait(self, ticks: int | None = None) -> tuple[list[float], float, bool, list[bool]]:
         return self._env.wait(ticks)
 

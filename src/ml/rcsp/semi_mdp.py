@@ -58,6 +58,7 @@ class SemiMdpConfig:
 
     gamma_sec: float = 0.999
     lam: float = 0.95
+    per_decision_lam: bool = True
 
     def __post_init__(self) -> None:
         if not 0.0 < self.gamma_sec <= 1.0:
@@ -69,7 +70,7 @@ class SemiMdpConfig:
         return sec_discount(self.gamma_sec, dt_sec)
 
     def lam_step(self, dt_sec: float) -> float:
-        return float(self.lam ** dt_sec)
+        return float(self.lam) if self.per_decision_lam else float(self.lam ** dt_sec)
 
     def describe(self, dt_sec: float) -> dict[str, float]:
         """Human-readable summary, used in run logs to catch accidental Δt changes."""
@@ -142,7 +143,7 @@ def discounted_gae(
 
     # γ^{Δt} per transition; broadcast a (T,) dt over (T, N) rewards.
     gamma_dt = cfg.gamma_sec ** dt
-    lam_dt = cfg.lam ** dt
+    lam_dt = np.full_like(gamma_dt, cfg.lam) if cfg.per_decision_lam else (cfg.lam ** dt)
     if gamma_dt.ndim == 1 and r.ndim == 2:
         gamma_dt = gamma_dt[:, None]
         lam_dt = lam_dt[:, None]

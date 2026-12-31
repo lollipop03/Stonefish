@@ -126,12 +126,23 @@ class TileAwareObservationBuilder:
             (self.max_units, MAX_TILE_TOKENS, NUM_DIRS), dtype=torch.bool
         )
         self.unit_static = torch.zeros((self.max_units, UNIT_STATIC_DIM), dtype=torch.float32)
-        self.unit_directions = [int(getattr(h, "direction", 0)) % NUM_DIRS for h in self.hints]
+        self._init_unit_directions = [int(getattr(h, "direction", 0)) % NUM_DIRS for h in self.hints]
+        self.unit_directions = list(self._init_unit_directions)
+        self._best_base_cells: dict[tuple[int, int], tuple[tuple[int, int], ...]] = {}
+        self._is_heal: list[bool] = [False for _ in range(self.n_hints)]
+        self._is_ranged: list[bool] = [False for _ in range(self.n_hints)]
         self.deploy_counts = [0 for _ in range(self.max_units)]
         self.last_deploy_time = [0.0 for _ in range(self.max_units)]
         self.current_time = 0.0
         self._build_map_tokens()
         self._build_operator_tokens_and_candidates()
+
+    def reset(self) -> None:
+        """Reset episode-dynamic tracking state so a builder can be cached across rollouts."""
+        self.unit_directions = list(self._init_unit_directions)
+        self.deploy_counts = [0 for _ in range(self.max_units)]
+        self.last_deploy_time = [0.0 for _ in range(self.max_units)]
+        self.current_time = 0.0
 
     @staticmethod
     def _tile_flat(row: int, col: int) -> int:
@@ -221,10 +232,23 @@ class TileAwareObservationBuilder:
 
     def _build_operator_tokens_and_candidates(self) -> None:
         empty: set[tuple[int, int]] = set()
+        sustain_keys = {
+            "tile_healing",
+            "tile_defup",
+            "tile_gazebo",
+            "tile_grass",
+            "tile_reed",
+            "tile_reedw",
+            "tile_smog",
+        }
         for u, hint in enumerate(self.hints):
             self._encode_unit_static(u, hint)
             phase = int(getattr(hint.loadout.operator, "max_phase", 2))
             role = str(hint.role_tag or _classify_unit_role(hint.loadout))
+            is_heal = role == "힐러" or float(hint.loadout.features.get("active_is_heal", 0.0)) >= 0.5
+            is_ranged = float(hint.loadout.features.get("is_ranged", 0.0)) >= 0.5
+            self._is_heal[u] = is_heal
+            self._is_ranged[u] = is_ranged
             candidates, _base_range_id, _skill_label = enumerate_operator_candidates(
                 self.map_ctx,
                 hint.loadout,
@@ -250,11 +274,25 @@ class TileAwareObservationBuilder:
                 score = float(candidate.physics_score)
                 if score >= best_score[tile_idx]:
                     best_score[tile_idx] = score
-                    self.base_pair_feats[u, tile_idx, :10] = torch.as_tensor(
-                        candidate.action_feats, dtype=torch.float32
-                    )
-                    self.base_pair_feats[u, tile_idx, 10] = float(np.tanh(score / 10.0))
-                    self.base_pair_feats[u, tile_idx, 11] = 1.0
+                    self._best_base_cells[(u, tile_idx)] = tuple(candidate.base_cells)
+                    act = candidate.action_feats
+                    tk = str(getattr(self.stage.tile_grid[candidate.row][candidate.col], "tile_key", ""))
+                    # Align columns with TacticalTransformer.pair_gate.bias[:12]:
+                    # (st_dng, new_st_dng, st_rt, heal_ally, exposure, ground_rt, live_cov,
+                    #  up_cov, dmg_match, anti_air_match, elite_cov, sustain_tile)
+                    pf = self.base_pair_feats[u, tile_idx]
+                    pf[0] = float(act[4])                                       # st_dng
+                    pf[1] = min(2.0, float(act[4]) + float(act[5]))             # new_st_dng
+                    pf[2] = min(2.0, float(act[0]) + float(act[2]))             # st_rt
+                    pf[3] = 0.0                                                 # heal_ally (dynamic)
+                    pf[4] = float(act[6])                                       # exposure
+                    pf[5] = float(act[0])                                       # ground_rt
+                    pf[6] = 0.0                                                 # live_cov (dynamic)
+                    pf[7] = min(2.0, float(act[1]) + float(act[3]))             # up_cov
+                    pf[8] = float(np.tanh(score / 10.0))                        # dmg_match (physics prior)
+                    pf[9] = float(act[2]) if is_ranged else 0.0                 # anti_air_match
+                    pf[10] = 0.0                                                # elite_cov (dynamic)
+                    pf[11] = 1.0 if tk in sustain_keys else 0.5                 # sustain_tile
                 d = int(candidate.direction) % NUM_DIRS
                 dfeat = self.base_dir_feats[u, tile_idx, d]
                 dfeat.zero_()
@@ -331,21 +369,34 @@ class TileAwareObservationBuilder:
             # blocked count, normalized row, normalized col, ready-to-deploy.
             if len(chunk) >= ALLY_FLAT_DIM:
                 dyn = UNIT_STATIC_DIM
-                units[u, dyn + 0] = chunk[9]                    # ready
+                is_dep = float(chunk[0]) > 0.5
+                if deploy_ready_mask is not None and u < len(deploy_ready_mask):
+                    ready_val = float(bool(deploy_ready_mask[u]))
+                else:
+                    ready_val = float(chunk[9])
+                units[u, dyn + 0] = ready_val                   # tile-independent ready
                 units[u, dyn + 1] = chunk[0]                    # deployed
                 units[u, dyn + 2] = chunk[4]                    # redeploy cooldown fraction
                 units[u, dyn + 3] = chunk[3]                    # skill active
                 units[u, dyn + 6] = chunk[1]                    # HP ratio
                 units[u, dyn + 9] = chunk[2]                    # SP fraction / readiness proxy
                 units[u, dyn + 5] = chunk[5]                    # current deploy cost / 40
-                units[u, dyn + 15] = chunk[7]
-                units[u, dyn + 16] = chunk[8]
+                if is_dep:
+                    row_i = int(round(float(chunk[7]) * self.rows))
+                    col_i = int(round(float(chunk[8]) * self.cols))
+                    row_i = max(0, min(self.rows - 1, row_i))
+                    col_i = max(0, min(self.cols - 1, col_i))
+                    units[u, dyn + 15] = row_i / max(1.0, self.rows - 1.0)
+                    units[u, dyn + 16] = col_i / max(1.0, self.cols - 1.0)
+                else:
+                    units[u, dyn + 15] = 0.0
+                    units[u, dyn + 16] = 0.0
                 if u < self.n_hints:
                     units[u, dyn + 17] = self.unit_directions[u] / 3.0
                     units[u, dyn + 18] = min(1.0, self.deploy_counts[u] / 3.0)
                     units[u, dyn + 19] = (
                         min(1.0, max(0.0, self.current_time - self.last_deploy_time[u]) / 180.0)
-                        if chunk[0] > 0.5
+                        if is_dep
                         else 0.0
                     )
 
@@ -451,6 +502,66 @@ class TileAwareObservationBuilder:
         # always-valid HOLD alias let an untrained policy terminate immediately; add it back only
         # after a progress-aware stopping mask is implemented.
 
+        # Dynamic pair features (cols 3=heal_ally, 6=live_cov, 10=elite_cov) for deploy-ready units.
+        pair_feats = self.base_pair_feats.clone()
+        if deployed or enemies_live:
+            ally_by_rc: dict[tuple[int, int], tuple[float, bool]] = {}
+            melee_engage: set[tuple[int, int]] = set()
+            for uid_d, dr, dc, dhp in deployed:
+                is_melee_d = (not self._is_ranged[uid_d]) if uid_d < self.n_hints else False
+                ally_by_rc[(dr, dc)] = (dhp, is_melee_d)
+                if is_melee_d:
+                    up_set = self.map_ctx.upstream_of_tile.get((dr, dc))
+                    if up_set:
+                        melee_engage.update(up_set)
+                    else:
+                        melee_engage.add((dr, dc))
+            enemy_counts: dict[tuple[int, int], int] = {}
+            elite_counts: dict[tuple[int, int], int] = {}
+            for e_i in range(NUM_ENEMY_SPECS):
+                if not enemy_valid[e_i]:
+                    continue
+                er = int(round(float(enemies[e_i, 3]) * self.rows))
+                ec = int(round(float(enemies[e_i, 4]) * self.cols))
+                if 0 <= er < self.rows and 0 <= ec < self.cols:
+                    rc_e = (er, ec)
+                    enemy_counts[rc_e] = enemy_counts.get(rc_e, 0) + 1
+                    is_boss_e = float(enemies[e_i, 5]) > 0.5
+                    hp_e = float(enemies[e_i, 1])
+                    if is_boss_e or hp_e >= 0.7:
+                        elite_counts[rc_e] = elite_counts.get(rc_e, 0) + (2 if is_boss_e else 1)
+
+            for u in range(min(k, self.n_hints)):
+                if not bool(action_mask[u]):
+                    continue
+                is_heal_u = self._is_heal[u]
+                is_ranged_u = self._is_ranged[u]
+                legal_idxs = tile_action_mask[u].nonzero(as_tuple=False).flatten().tolist()
+                for t_idx in legal_idxs:
+                    cells = self._best_base_cells.get((u, int(t_idx)))
+                    if not cells:
+                        continue
+                    if is_heal_u and ally_by_rc:
+                        h_score = 0.0
+                        for rc_c in cells:
+                            info = ally_by_rc.get(rc_c)
+                            if info is not None:
+                                dhp, is_m = info
+                                h_score += max(0.0, 1.6 - dhp) * (1.5 if is_m else 1.0)
+                        pair_feats[u, t_idx, 3] = min(2.0, h_score / 2.5)
+                    if enemy_counts:
+                        n_live = sum(enemy_counts.get(rc_c, 0) for rc_c in cells)
+                        if n_live > 0:
+                            pair_feats[u, t_idx, 6] = min(2.0, n_live / 3.0)
+                    if is_ranged_u and melee_engage:
+                        n_eng = sum(1 for rc_c in cells if rc_c in melee_engage)
+                        if n_eng > 0:
+                            pair_feats[u, t_idx, 10] = min(2.0, n_eng / 2.0)
+                    elif (not is_ranged_u) and elite_counts:
+                        n_el = sum(elite_counts.get(rc_c, 0) for rc_c in cells)
+                        if n_el > 0:
+                            pair_feats[u, t_idx, 10] = min(2.0, n_el / 2.0)
+
         # Discrete state does not expose dynamic enemy-in-range/healer coverage or exact first-arrival
         # forecasts yet; preserve static role/route/threat features and provide explicit zero feature
         # slots rather than misplacing the 10-float obs vector in the static prefix.
@@ -465,9 +576,7 @@ class TileAwareObservationBuilder:
             action_mask=action_mask,
             tile_action_mask=tile_action_mask,
             direction_action_mask=direction_action_mask,
-            # Episode-static candidate features are shared across observations. Do not clone
-            # the ~0.85 MB pair+direction cache for every decision.
-            pair_feats=self.base_pair_feats,
+            pair_feats=pair_feats,
             dir_feats=self.base_dir_feats,
             native_units=k_native,
             controllable_units=min(k, self.n_hints),
@@ -522,7 +631,8 @@ def dispatch_tile_aware_action(
             raise ValueError(f"SKILL selected unmapped slot {uid}")
         native_action = 1 + native_units + uid
         if event_mode:
-            obs, reward, done, mask, _elapsed = raw.step_until(native_action, max_ticks, event_mask)
+            step_fn = getattr(env, "step_until_tile_aware", None) or getattr(raw, "step_until_tile_aware", None) or raw.step_until
+            obs, reward, done, mask, _elapsed = step_fn(native_action, max_ticks, event_mask)
         else:
             obs, reward, done, mask = raw.step(native_action)
     elif action_id < 3 * policy_units:
@@ -531,12 +641,14 @@ def dispatch_tile_aware_action(
             raise ValueError(f"RETREAT selected unmapped slot {uid}")
         native_action = 1 + 2 * native_units + uid
         if event_mode:
-            obs, reward, done, mask, _elapsed = raw.step_until(native_action, max_ticks, event_mask)
+            step_fn = getattr(env, "step_until_tile_aware", None) or getattr(raw, "step_until_tile_aware", None) or raw.step_until
+            obs, reward, done, mask, _elapsed = step_fn(native_action, max_ticks, event_mask)
         else:
             obs, reward, done, mask = raw.step(native_action)
     elif action_id == 3 * policy_units:
         if event_mode:
-            obs, reward, done, mask, _elapsed = raw.step_until(0, max_ticks, event_mask)
+            step_fn = getattr(env, "step_until_tile_aware", None) or getattr(raw, "step_until_tile_aware", None) or raw.step_until
+            obs, reward, done, mask, _elapsed = step_fn(0, max_ticks, event_mask)
         else:
             obs, reward, done, mask = raw.step(0)
     elif action_id == 3 * policy_units + 1:

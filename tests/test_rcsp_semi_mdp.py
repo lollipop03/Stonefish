@@ -48,6 +48,10 @@ def test_config_reports_step_values_from_seconds():
     # Halving the decision interval halves the per-step discount's distance from 1
     half = cfg.describe(0.5)
     assert half["gamma_step"] ** 2 == pytest.approx(cfg.gamma_step(1.0))
+    # With per_decision_lam=False, halving dt halves lam_step's distance from 1 too.
+    cfg_sec = SemiMdpConfig(gamma_sec=0.999, lam=0.95, per_decision_lam=False)
+    half_sec = cfg_sec.describe(0.5)
+    assert half_sec["lam_step"] ** 2 == pytest.approx(cfg_sec.lam_step(1.0))
 
 
 def test_gae_reduces_to_standard_gae_with_unit_dts():

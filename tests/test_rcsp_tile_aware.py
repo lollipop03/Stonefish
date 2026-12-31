@@ -124,7 +124,10 @@ def test_deployed_occupancy_masks_tile_for_every_operator():
 
     assert tokens.tiles[occupied, 13] == pytest.approx(1.0)
     assert not bool(tokens.tile_action_mask[:, occupied].any())
-    assert tokens.pair_feats.data_ptr() == builder.base_pair_feats.data_ptr()
+    # ALiBi unit coordinate normalization must match tile coordinate normalization.
+    assert float(tokens.units[0, UNIT_STATIC_DIM + 15]) == pytest.approx(float(tokens.tiles[occupied, 0]), abs=1e-5)
+    assert float(tokens.units[0, UNIT_STATIC_DIM + 16]) == pytest.approx(float(tokens.tiles[occupied, 1]), abs=1e-5)
+    assert tokens.pair_feats.data_ptr() != builder.base_pair_feats.data_ptr()
     assert tokens.dir_feats.data_ptr() == builder.base_dir_feats.data_ptr()
 
 
@@ -134,12 +137,48 @@ def test_pair_and_direction_features_are_conditioned_on_unit_and_tile():
     # Pick a unit/tile with a legal candidate; every direction is enumerated by the placement
     # candidate generator and should receive a one-hot direction feature.
     u, tile = next((u, int(t)) for u in range(len(hints)) for t in builder.base_tile_legal[u].nonzero()[0])
-    assert builder.base_pair_feats[u, tile, 11] == pytest.approx(1.0)
+    # col 11 is sustain_tile (0.5 normal legal, 1.0 buff/heal/defup/gazebo, 0.0 illegal).
+    assert float(builder.base_pair_feats[u, tile, 11]) in (0.5, 1.0)
     assert builder.base_pair_feats[u, tile, :10].abs().sum() > 0
+    # col 4 is exposure (aligned with TacticalTransformer.pair_gate.bias[4] = -0.10).
+    r, c = divmod(tile, GRID_W)
+    assert float(builder.base_pair_feats[u, tile, 4]) == pytest.approx(float(builder.map_ctx.danger_map.exposure_at(r, c)), abs=1e-5)
     for d in range(4):
         feats = builder.base_dir_feats[u, tile, d]
         assert feats[d] == pytest.approx(1.0)
         assert sum(float(feats[i]) for i in range(4)) == pytest.approx(1.0)
+
+
+def test_dynamic_pair_feats_update_heal_ally_and_ready_bit():
+    from src.ml.active_learner import create_manual_placement_hint
+
+    stage = StageRepository().load_stage("main_00-01")
+    engine = LoadoutSimilarityEngine.from_artifacts()
+    healer_lo = next(lo for lo in engine.bundle.loadouts if float(lo.features.get("active_is_heal", 0.0)) >= 0.5 and lo.operator.rarity <= 4)
+    melee_lo = next(lo for lo in engine.bundle.loadouts if float(lo.features.get("is_ranged", 0.0)) < 0.5 and lo.operator.char_id != healer_lo.operator.char_id and lo.operator.rarity <= 4)
+    hints = [create_manual_placement_hint(stage, melee_lo, 0, 0, 0), create_manual_placement_hint(stage, healer_lo, 0, 0, 0)]
+    builder = TileAwareObservationBuilder(stage, hints, max_units=8)
+    # Place melee on a tile covered by at least one legal healer placement.
+    h_tile = int(builder.base_tile_legal[1].nonzero()[0][0])
+    cells = builder._best_base_cells[(1, h_tile)]
+    covered_rc = next((rc for rc in cells if rc != divmod(h_tile, GRID_W)), cells[0])
+    obs, mask = _flat_obs(builder, deployed={0: covered_rc})
+    # Pass explicit ready mask differing from flat_obs chunk[9] (=0.0).
+    tokens = builder.build(obs, mask, deploy_ready_mask=[False, True])
+    assert float(tokens.units[1, UNIT_STATIC_DIM + 0]) == pytest.approx(1.0)
+    assert float(tokens.units[0, UNIT_STATIC_DIM + 0]) == pytest.approx(0.0)
+    assert float(tokens.pair_feats[1, h_tile, 3]) > 0.0
+
+
+def test_episode_placements_deduplicates_char_id():
+    from src.ml.rl_train import episode_placements
+
+    stage = StageRepository().load_stage("main_00-01")
+    engine = LoadoutSimilarityEngine.from_artifacts()
+    for seed in range(5):
+        hints = episode_placements(stage, engine, 6, seed=seed)
+        cids = [h.loadout.operator.char_id for h in hints]
+        assert len(cids) == len(set(cids))
 
 
 def test_action_mask_only_enables_deploy_when_native_ready_and_legal_tiles_exist():
