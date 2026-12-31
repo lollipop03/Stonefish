@@ -35,6 +35,7 @@ from src.ml.rcsp.rl_v2 import (
 )
 from src.ml.rcsp.semi_mdp import SemiMdpConfig, discounted_gae
 from src.ml.rcsp.tile_observation import (
+    GRID_H,
     GRID_W,
     TileAwareObservationBuilder,
     TileAwareTokens,
@@ -241,6 +242,10 @@ def build_record_env(
         stage = repo.load_stage(sid)
         if stage_cache is not None:
             stage_cache[sid] = stage
+    rows = len(stage.tile_grid)
+    cols = len(stage.tile_grid[0]) if rows else 0
+    if rows > GRID_H or cols > GRID_W:
+        return None
     squad = record.get("squad") or []
     roster = _build_roster_from_squad(squad, eng=eng)
     hints = _initial_hints(stage, squad, eng, roster)
@@ -647,6 +652,43 @@ def _k3_kl(ref_logprob: torch.Tensor, logprob: torch.Tensor) -> torch.Tensor:
     return (torch.exp(delta) - delta - 1.0).mean()
 
 
+def _critic_parameters(model: TacticalTransformer) -> list[torch.nn.Parameter]:
+    """Return trainable parameters belonging solely to the value and star3 auxiliary heads."""
+    params: list[torch.nn.Parameter] = []
+    for mod in (model.val_trunk, model.value_out, model.star3_out):
+        params.extend(p for p in mod.parameters() if p.requires_grad)
+    return params
+
+
+def _eval_supervised(
+    model: TacticalTransformer,
+    samples: Sequence[SupervisedSample],
+    *,
+    minibatch: int,
+    device: torch.device,
+) -> tuple[float, float]:
+    """Compute weighted `(val_nll, val_v_loss)` without updating weights."""
+    was_training = model.training
+    model.eval()
+    nll_num = 0.0
+    w_sum = 0.0
+    v_sum = 0.0
+    cnt = 0
+    with torch.no_grad():
+        for start in range(0, len(samples), minibatch):
+            mb_samples = samples[start : start + minibatch]
+            batch = _collate_samples(mb_samples, device)
+            logprob, _ent, value, _star3_logit = model.evaluate_actions(batch, return_star3_logit=True)
+            w = batch["weights"]
+            nll_num += float(-(logprob * w).sum().item())
+            w_sum += float(w.sum().item())
+            v_sum += float(F.smooth_l1_loss(value, batch["returns"], beta=2.0, reduction="sum").item())
+            cnt += len(mb_samples)
+    if was_training:
+        model.train()
+    return nll_num / max(1.0, w_sum), v_sum / max(1, cnt)
+
+
 def train_supervised(
     model: TacticalTransformer,
     samples: Sequence[SupervisedSample],
@@ -657,6 +699,8 @@ def train_supervised(
     weight_decay: float = 1e-4,
     ref_model: TacticalTransformer | None = None,
     kl_coef: float = 0.0,
+    val_samples: Sequence[SupervisedSample] | None = None,
+    early_stop_patience: int = 0,
     device: torch.device = torch.device("cpu"),
     seed: int = 42,
     log_prefix: str = "BC",
@@ -671,8 +715,14 @@ def train_supervised(
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     n = len(samples)
     history: list[dict[str, float]] = []
+    use_val = bool(val_samples)
+    best_val_nll = float("inf")
+    best_state: dict[str, torch.Tensor] | None = None
+    best_epoch = 0
+    stale = 0
 
     for ep in range(1, epochs + 1):
+        model.train()
         idxs = list(range(n))
         random.Random(seed + ep).shuffle(idxs)
         ep_nll = 0.0
@@ -709,16 +759,52 @@ def train_supervised(
             ep_kl += kl_val
             ep_mb += 1
         d = max(1, ep_mb)
-        row = {
+        row: dict[str, float] = {
             "epoch": ep,
             "nll": round(ep_nll / d, 4),
             "v_loss": round(ep_val / d, 4),
             "s3_loss": round(ep_s3 / d, 4),
             "kl": round(ep_kl / d, 4),
         }
+        stop_early = False
+        is_best = False
+        if use_val:
+            assert val_samples is not None
+            val_nll, val_v = _eval_supervised(model, val_samples, minibatch=minibatch, device=device)
+            row["val_nll"] = round(val_nll, 4)
+            row["val_v_loss"] = round(val_v, 4)
+            if val_nll < best_val_nll - 1e-4:
+                best_val_nll = val_nll
+                best_epoch = ep
+                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                stale = 0
+                is_best = True
+            else:
+                stale += 1
+                if early_stop_patience > 0 and stale >= early_stop_patience:
+                    stop_early = True
+            row["best_epoch"] = best_epoch
         history.append(row)
-        if ep == 1 or ep == epochs or ep % max(1, epochs // 4) == 0:
-            print(f"[{log_prefix}] ep {ep:2d}/{epochs} | nll {row['nll']:.4f} | v {row['v_loss']:.4f} | s3 {row['s3_loss']:.4f} | kl {row['kl']:.4f}", flush=True)
+        if ep == 1 or ep == epochs or stop_early or ep % max(1, epochs // 4) == 0:
+            extra = (
+                f" | val_nll {row['val_nll']:.4f} | val_v {row['val_v_loss']:.4f}{' *' if is_best else ''}"
+                if use_val
+                else ""
+            )
+            print(
+                f"[{log_prefix}] ep {ep:2d}/{epochs} | nll {row['nll']:.4f} | v {row['v_loss']:.4f} "
+                f"| s3 {row['s3_loss']:.4f} | kl {row['kl']:.4f}{extra}",
+                flush=True,
+            )
+        if stop_early:
+            print(
+                f"[{log_prefix}] early stop at ep {ep} (restoring best ep {best_epoch}, val_nll={best_val_nll:.4f})",
+                flush=True,
+            )
+            break
+
+    if best_state is not None:
+        model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
     return history
 
 
@@ -880,7 +966,7 @@ def run_rest_em(
         hits_3star = 0
         added_trajs = 0
         added_samples = 0
-        for rec in picked:
+        for ep_i, rec in enumerate(picked, 1):
             rid = str(rec.get("record_id") or rec["stage_id"])
             for k_roll in range(rollouts_per_ep):
                 det = k_roll == 0
@@ -909,6 +995,11 @@ def run_rest_em(
                 elite_buffer.extend(traj)
                 added_trajs += 1
                 added_samples += len(traj)
+            if ep_i % 20 == 0 or ep_i == len(picked):
+                print(
+                    f"[ReST-R{r_idx}] rollout ep {ep_i}/{len(picked)} | hits={hits_3star}/{attempts}",
+                    flush=True,
+                )
 
         m_hist = train_supervised(
             model,
@@ -953,22 +1044,25 @@ def run_kl_ppo(
     env_cache: dict[str, tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[Any]]] | None = None,
     cfg: V2Config,
     kl_coef: float = 0.10,
+    critic_warmup_updates: int = 0,
+    critic_warmup_lr: float = 5e-4,
+    target_kl: float = 0.15,
+    adaptive_kl: bool = True,
     device: torch.device = torch.device("cpu"),
 ) -> list[dict[str, Any]]:
-    """Fine-tune a BC/ReST-EM initialized policy with KL-anchored PPO on real Clean Static Core records."""
+    """Fine-tune a BC/ReST-EM initialized policy with critic warmup and KL-stabilized PPO."""
     from src.ml.rcsp.rl_v2 import _collate_tile_aware_batch
 
     model.to(device)
     ref_model.to(device).eval()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=1e-4)
     rng = random.Random(cfg.seed)
     pool = list(records)
     rng.shuffle(pool)
     cursor = 0
-    history: list[dict[str, Any]] = []
 
-    for upd in range(1, cfg.updates + 1):
-        envs = []
+    def _sample_envs() -> list[NativeTacticalEnv]:
+        nonlocal cursor
+        envs: list[NativeTacticalEnv] = []
         used_rids: set[str] = set()
         for _ in range(cfg.envs):
             for _try in range(len(pool)):
@@ -995,7 +1089,67 @@ def run_kl_ppo(
                     break
         if not envs:
             raise RuntimeError("no valid training record envs could be built for PPO")
+        return envs
 
+    # Phase 1: Critic-only warmup (policy and encoder stay frozen while calibrating on failures).
+    if critic_warmup_updates > 0:
+        critic_params = _critic_parameters(model)
+        critic_opt = torch.optim.AdamW(critic_params, lr=critic_warmup_lr, weight_decay=1e-4)
+        for wu in range(1, critic_warmup_updates + 1):
+            envs = _sample_envs()
+            model.eval()
+            transitions = collect_rollout(model, envs, cfg, update_index=wu)
+            arrays = transitions_to_arrays(transitions)
+            n = len(arrays["live"])
+            _adv, returns = gae_per_env(arrays, cfg)
+            batch = {k: v.to(device) for k, v in _collate_tile_aware_batch(arrays).items()}
+            returns = returns.to(device)
+            star3_target = arrays["star3"].to(device)
+            star3_valid = arrays["star3_valid"].to(device)
+
+            model.train()
+            v_sum = 0.0
+            s3_sum = 0.0
+            mb_cnt = 0
+            for _ep in range(cfg.epochs):
+                perm = torch.randperm(n)
+                for start in range(0, n, cfg.minibatch):
+                    mb = perm[start : start + cfg.minibatch]
+                    mb_batch = {k: v[mb] for k, v in batch.items()}
+                    _lp, _ent, value, star3_logit = model.evaluate_actions(mb_batch, return_star3_logit=True)
+                    v_loss = 0.5 * (value - returns[mb]).pow(2).mean()
+                    s3_mask = star3_valid[mb].float()
+                    s3_cnt = s3_mask.sum()
+                    if bool(s3_cnt.item() > 0):
+                        s3_loss = (
+                            F.binary_cross_entropy_with_logits(star3_logit, star3_target[mb], reduction="none")
+                            * s3_mask
+                        ).sum() / s3_cnt
+                    else:
+                        s3_loss = torch.zeros((), dtype=star3_logit.dtype, device=device)
+                    loss = v_loss + cfg.aux_s3_coef * s3_loss
+                    if not torch.isfinite(loss):
+                        continue
+                    critic_opt.zero_grad()
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(critic_params, cfg.max_grad_norm)
+                    critic_opt.step()
+                    v_sum += float(v_loss.item())
+                    s3_sum += float(s3_loss.item())
+                    mb_cnt += 1
+            clears = sum(1 for t in transitions if t.action < 0 and t.star3 > 0)
+            print(
+                f"[PPO-CRITIC] warmup {wu}/{critic_warmup_updates} | 3★ {clears}/{len(envs)} | "
+                f"n={n} | v={v_sum / max(1, mb_cnt):.3f} | s3={s3_sum / max(1, mb_cnt):.3f}",
+                flush=True,
+            )
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=1e-4)
+    cur_kl_coef = float(kl_coef)
+    history: list[dict[str, Any]] = []
+
+    for upd in range(1, cfg.updates + 1):
+        envs = _sample_envs()
         model.eval()
         transitions = collect_rollout(model, envs, cfg, update_index=upd)
         arrays = transitions_to_arrays(transitions)
@@ -1019,8 +1173,18 @@ def run_kl_ppo(
             ref_logprobs_all, _, _ = ref_model.evaluate_actions(batch)
 
         model.train()
-        stats: dict[str, float] = {}
+        tot_pg = 0.0
+        tot_v = 0.0
+        tot_kl_ref = 0.0
+        tot_kl_old = 0.0
+        tot_ent = 0.0
+        tot_mb = 0
+        kl_stopped = False
+
         for _ep in range(cfg.epochs):
+            ep_kl_ref = 0.0
+            ep_kl_old = 0.0
+            ep_mb = 0
             perm = torch.randperm(n)
             for start in range(0, n, cfg.minibatch):
                 mb = perm[start : start + cfg.minibatch]
@@ -1035,7 +1199,8 @@ def run_kl_ppo(
                 )
                 pg = (pg_items * vp).sum() / vc
                 ent_mean = (entropy * vp).sum() / vc
-                kl_t = _k3_kl(ref_logprobs_all[mb], logprob)
+                kl_ref = _k3_kl(ref_logprobs_all[mb], logprob)
+                kl_old = _k3_kl(old_logprobs[mb], logprob)
                 v_clipped = old_values[mb] + (value - old_values[mb]).clamp(-cfg.clip, cfg.clip)
                 v_loss = 0.5 * torch.max((value - returns[mb]).pow(2), (v_clipped - returns[mb]).pow(2)).mean()
                 s3_mask = star3_valid[mb].float()
@@ -1052,7 +1217,7 @@ def run_kl_ppo(
                     + cfg.value_coef * v_loss
                     - cfg.entropy_coef * ent_mean
                     + cfg.aux_s3_coef * s3_loss
-                    + kl_coef * kl_t
+                    + cur_kl_coef * kl_ref
                 )
                 if not torch.isfinite(loss):
                     continue
@@ -1060,14 +1225,47 @@ def run_kl_ppo(
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
                 optimizer.step()
-                stats = {
-                    "pg": round(float(pg.item()), 4),
-                    "v_loss": round(float(v_loss.item()), 4),
-                    "kl": round(float(kl_t.item()), 4),
-                    "ent": round(float(ent_mean.item()), 4),
-                    "mean_dt": round(sum(arrays["dts"]) / n, 3),
-                }
 
+                kl_ref_f = float(kl_ref.item())
+                kl_old_f = float(kl_old.item())
+                tot_pg += float(pg.item())
+                tot_v += float(v_loss.item())
+                tot_kl_ref += kl_ref_f
+                tot_kl_old += kl_old_f
+                tot_ent += float(ent_mean.item())
+                tot_mb += 1
+                ep_kl_ref += kl_ref_f
+                ep_kl_old += kl_old_f
+                ep_mb += 1
+
+            if ep_mb > 0 and target_kl > 0.0:
+                mean_ep_old = ep_kl_old / ep_mb
+                mean_ep_ref = ep_kl_ref / ep_mb
+                if mean_ep_old > target_kl or mean_ep_ref > 2.5 * target_kl:
+                    kl_stopped = True
+                    break
+
+        d = max(1, tot_mb)
+        mean_kl_ref = tot_kl_ref / d
+        mean_kl_old = tot_kl_old / d
+        used_kl_coef = cur_kl_coef
+        if adaptive_kl and target_kl > 0.0:
+            if mean_kl_ref > 1.5 * target_kl:
+                cur_kl_coef = min(2.0, cur_kl_coef * 1.25)
+            elif mean_kl_ref < 0.3 * target_kl:
+                cur_kl_coef = max(0.05, cur_kl_coef * 0.90)
+
+        stats = {
+            "pg": round(tot_pg / d, 4),
+            "v_loss": round(tot_v / d, 4),
+            "kl": round(mean_kl_ref, 4),
+            "kl_old": round(mean_kl_old, 4),
+            "kl_coef": round(used_kl_coef, 4),
+            "kl_stopped": kl_stopped,
+            "ent": round(tot_ent / d, 4),
+            "mean_dt": round(sum(arrays["dts"]) / n, 3),
+            "critic_warmup_updates": int(critic_warmup_updates),
+        }
         clears = sum(1 for t in transitions if t.action < 0 and t.star3 > 0)
         entry = {
             "update": upd,
@@ -1078,11 +1276,13 @@ def run_kl_ppo(
             **stats,
         }
         history.append(entry)
-        if upd == 1 or upd % 5 == 0 or upd == cfg.updates:
+        if upd == 1 or upd % 3 == 0 or upd == cfg.updates:
+            stop_tag = " [KL-STOP]" if kl_stopped else ""
             print(
                 f"[PPO] upd {upd:2d}/{cfg.updates} | 3★ {clears}/{len(envs)} | "
-                f"n={n} | v={stats.get('v_loss', 0):.3f} | kl={stats.get('kl', 0):.4f} | "
-                f"ent={stats.get('ent', 0):.3f} | inv={entry['invalid_deploys']}",
+                f"n={n} | v={stats['v_loss']:.3f} | kl={stats['kl']:.4f} | "
+                f"kl_old={stats['kl_old']:.4f} | β={stats['kl_coef']:.3f} | "
+                f"ent={stats['ent']:.3f} | inv={entry['invalid_deploys']}{stop_tag}",
                 flush=True,
             )
     return history

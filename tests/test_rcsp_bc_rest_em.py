@@ -93,3 +93,82 @@ def test_bc_replay_rest_em_and_kl_ppo_smoke():
         model, anchor, [rec], repo, eng,
         stage_cache=stage_cache, cfg=cfg, kl_coef=0.1,
     )
+
+
+def _dummy_sample(max_units: int = 24, n_tiles: int = 192) -> object:
+    from src.ml.rcsp.bc_rest_em import SupervisedSample
+
+    action_mask = torch.zeros((3 * max_units + 2,), dtype=torch.bool)
+    action_mask[3 * max_units] = True
+    action_mask[0] = True
+    tile_valid = torch.zeros((n_tiles,), dtype=torch.bool)
+    tile_valid[:4] = True
+    unit_valid = torch.zeros((max_units,), dtype=torch.bool)
+    unit_valid[0] = True
+    tile_mask = torch.zeros((n_tiles,), dtype=torch.bool)
+    tile_mask[0] = True
+    dir_mask = torch.zeros((4,), dtype=torch.bool)
+    dir_mask[0] = True
+    return SupervisedSample(
+        meta=torch.zeros((32,), dtype=torch.float32),
+        tiles=torch.zeros((n_tiles, 26), dtype=torch.float32),
+        tile_valid=tile_valid,
+        units=torch.zeros((max_units, 44), dtype=torch.float32),
+        unit_valid=unit_valid,
+        enemies=torch.zeros((12, 22), dtype=torch.float32),
+        enemy_valid=torch.zeros((12,), dtype=torch.bool),
+        action_mask=action_mask,
+        tile_action_mask=tile_mask,
+        direction_action_mask=dir_mask,
+        tile_pair_feats=torch.zeros((n_tiles, 12), dtype=torch.float32),
+        dir_feats=torch.zeros((4, 9), dtype=torch.float32),
+        act_id=3 * max_units,
+        t_act=0,
+        d_act=0,
+        return_target=1.0,
+        star3=1.0,
+        weight=1.0,
+        source="unit_test",
+    )
+
+
+def test_train_supervised_val_early_stop_restores_best():
+    from src.ml.rcsp.bc_rest_em import _eval_supervised
+
+    model = TacticalTransformer(TransformerConfig.from_preset("nano"))
+    tr = [_dummy_sample() for _ in range(4)]
+    va = [_dummy_sample() for _ in range(2)]
+    hist = train_supervised(
+        model, tr, epochs=5, lr=1e-2, minibatch=4, val_samples=va, early_stop_patience=2, seed=3
+    )
+    assert hist and all("val_nll" in row and "val_v_loss" in row and "best_epoch" in row for row in hist)
+    best_row = hist[int(hist[-1]["best_epoch"]) - 1]
+    val_nll_after, _ = _eval_supervised(model, va, minibatch=4, device=torch.device("cpu"))
+    assert abs(val_nll_after - best_row["val_nll"]) < 1e-3
+
+
+def test_critic_parameters_excludes_policy_weights():
+    from src.ml.rcsp.bc_rest_em import _critic_parameters
+
+    model = TacticalTransformer(TransformerConfig.from_preset("nano"))
+    critic_params = _critic_parameters(model)
+    critic_ids = {id(p) for p in critic_params}
+    allowed_ids = {
+        id(p)
+        for mod in (model.val_trunk, model.value_out, model.star3_out)
+        for p in mod.parameters()
+    }
+    assert critic_ids and critic_ids == allowed_ids
+
+    before = {name: p.detach().clone() for name, p in model.named_parameters() if id(p) not in critic_ids}
+    opt = torch.optim.AdamW(critic_params, lr=1e-2)
+    batch = _collate_samples([_dummy_sample(), _dummy_sample()], torch.device("cpu"))
+    _lp, _ent, value, s3 = model.evaluate_actions(batch, return_star3_logit=True)
+    loss = (value - 5.0).pow(2).mean() + s3.pow(2).mean()
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+
+    for name, p in model.named_parameters():
+        if name in before:
+            assert torch.equal(p.detach(), before[name]), f"non-critic param mutated: {name}"

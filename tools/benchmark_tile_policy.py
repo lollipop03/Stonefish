@@ -30,7 +30,7 @@ import torch
 from src.ml.rcsp.bc_rest_em import _initial_hints
 from src.ml.rcsp.rl_v2 import V2Config, collect_rollout
 from src.ml.rcsp.stats import paired_binary
-from src.ml.rcsp.tile_observation import TileAwareObservationBuilder
+from src.ml.rcsp.tile_observation import GRID_H, GRID_W, TileAwareObservationBuilder
 from src.ml.rl_model import TacticalTransformer, TransformerConfig
 from src.sim.sim_to_real_audit import _build_roster_from_squad
 from src.operators.loadout import LoadoutSimilarityEngine
@@ -146,6 +146,11 @@ def run(
             level_json_cache[sid] = repo.load_level_json_for_stage(stage_cache[sid].stage_id)
         stage = stage_cache[sid]
         level_json = level_json_cache[sid]
+        rows = len(stage.tile_grid)
+        cols = len(stage.tile_grid[0]) if rows else 0
+        if rows > GRID_H or cols > GRID_W:
+            skipped.append({"stage_id": sid, "reason": "grid exceeds 12x16"})
+            continue
         squad = record.get("squad") or []
         roster = _build_roster_from_squad(squad, eng=eng)
         hints = _initial_hints(stage, squad, eng, roster)
