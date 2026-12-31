@@ -480,12 +480,24 @@ export interface StagePredefinedUnitDto {
   hidden: boolean;
 }
 
+export interface GimmickWarningDto {
+  severity: "solid" | "stub" | "soft";
+  category: "tile" | "device" | "rune" | "enemy" | "wave";
+  code: string;
+  detail: string;
+}
+
 export interface StageGimmickAuditDto {
   is_clean: boolean;
+  is_strictly_clean?: boolean;
   unsupported_tiles: string[];
   unsupported_runes: string[];
   unsupported_enemies: string[];
   unsupported_devices: string[];
+  solid_warnings?: GimmickWarningDto[];
+  stub_warnings?: GimmickWarningDto[];
+  stub_warning_count?: number;
+  soft_warning_count?: number;
 }
 
 export interface StageDetailResponse {

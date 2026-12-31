@@ -133,7 +133,7 @@ impl Ord for PathNode {
     }
 }
 
-/// Shortest ground walkable path `(col, row)` avoiding walls, highlands, holes (+1000), and dynamic Crates.
+/// Shortest ground walkable path `(col, row)` avoiding walls, highlands, holes (+1,000,000), and dynamic Crates.
 pub fn find_ground_path_rs(
     tiles: &[TileCellSpec],
     rows: i32,
@@ -154,98 +154,112 @@ pub fn find_ground_path_rs(
     let idx = |r: i32, c: i32| -> usize { (r * cols + c) as usize };
     let mut walkable = vec![false; n];
     let mut is_hole = vec![false; n];
-    let mut is_endpoint = vec![false; n];
+    let mut is_pw = vec![false; n];
+    let mut is_stairs = vec![false; n];
+    let mut has_pw = false;
     for r in 0..rows {
         for c in 0..cols {
             let i = idx(r, c);
             let cell = &tiles[i];
-            let ok = !cell.is_wall && !cell.is_highland && !cell.is_fly_only && !cell.is_forbidden && !crate_mask.contains(r, c);
+            let ok = cell
+                .is_ground_walkable
+                .unwrap_or(!cell.is_wall && !cell.is_highland && !cell.is_fly_only)
+                && !crate_mask.contains(r, c);
             walkable[i] = ok;
             is_hole[i] = cell.is_hole;
-            is_endpoint[i] = cell.is_endpoint;
+            is_pw[i] = cell.is_passable_wall;
+            is_stairs[i] = cell.is_stairs;
+            if cell.is_passable_wall {
+                has_pw = true;
+            }
         }
     }
     walkable[idx(sr, sc)] = true;
     walkable[idx(gr, gc)] = true;
 
-    let mut dist = vec![f64::INFINITY; n];
-    let mut parent = vec![-1_i32; n];
-    let mut pq = BinaryHeap::new();
+    // Authentic Arknights ground pathfinding (SPFA): 4-directional orthogonal shortest distance
+    // computed backward from `goal_xy`, traced forward with cardinal tie-break (R, D, L, U).
+    let ortho = [(0, 1), (1, 0), (0, -1), (-1, 0)];
     let s_idx = idx(sr, sc);
     let g_idx = idx(gr, gc);
-    dist[s_idx] = 0.0;
-    pq.push(PathNode { cost: 0.0, r: sr, c: sc });
 
-    let ortho = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    let diag = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
-    let diag_cost = std::f64::consts::SQRT_2;
+    let run_spfa_backward = |enforce_elev: bool| -> Option<Vec<(i32, i32)>> {
+        let elev_ok = |i0: usize, i1: usize| -> bool {
+            !enforce_elev || is_pw[i0] == is_pw[i1] || is_stairs[i0] || is_stairs[i1]
+        };
+        let mut dist = vec![f64::INFINITY; n];
+        let mut pq = BinaryHeap::new();
+        dist[g_idx] = 0.0;
+        pq.push(PathNode { cost: 0.0, r: gr, c: gc });
 
-    while let Some(PathNode { cost, r, c }) = pq.pop() {
-        let cur = idx(r, c);
-        if cost > dist[cur] + 1e-9 {
-            continue;
-        }
-        if cur == g_idx {
-            break;
-        }
-        for (dr, dc) in ortho {
-            let nr = r + dr;
-            let nc = c + dc;
-            if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+        while let Some(PathNode { cost, r, c }) = pq.pop() {
+            let cur = idx(r, c);
+            if cost > dist[cur] + 1e-9 {
                 continue;
             }
-            let ni = idx(nr, nc);
-            if !walkable[ni] {
-                continue;
-            }
-            let step_c = 1.0 + if is_hole[ni] { 1000.0 } else { 0.0 };
-            let nd = cost + step_c;
-            if nd + 1e-9 < dist[ni] {
-                dist[ni] = nd;
-                parent[ni] = cur as i32;
-                pq.push(PathNode { cost: nd, r: nr, c: nc });
-            }
-        }
-        for (dr, dc) in diag {
-            let nr = r + dr;
-            let nc = c + dc;
-            if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
-                continue;
-            }
-            let ni = idx(nr, nc);
-            let a1 = idx(r + dr, c);
-            let a2 = idx(r, c + dc);
-            if !walkable[ni]
-                || !walkable[a1]
-                || !walkable[a2]
-                || is_hole[ni]
-                || is_hole[a1]
-                || is_hole[a2]
-                || is_endpoint[a1]
-                || is_endpoint[a2]
-            {
-                continue;
-            }
-            let nd = cost + diag_cost;
-            if nd + 1e-9 < dist[ni] {
-                dist[ni] = nd;
-                parent[ni] = cur as i32;
-                pq.push(PathNode { cost: nd, r: nr, c: nc });
+            let enter_cur_cost = 1.0 + if is_hole[cur] { 1_000_000.0 } else { 0.0 };
+            for (dr, dc) in ortho {
+                let nr = r + dr;
+                let nc = c + dc;
+                if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+                    continue;
+                }
+                let ni = idx(nr, nc);
+                if !walkable[ni] || !elev_ok(ni, cur) {
+                    continue;
+                }
+                let nd = cost + enter_cur_cost;
+                if nd + 1e-9 < dist[ni] {
+                    dist[ni] = nd;
+                    pq.push(PathNode { cost: nd, r: nr, c: nc });
+                }
             }
         }
-    }
 
-    if !dist[g_idx].is_finite() {
-        return None;
+        if !dist[s_idx].is_finite() {
+            return None;
+        }
+        let mut path = Vec::with_capacity(32);
+        path.push((sc, sr));
+        let mut cur_r = sr;
+        let mut cur_c = sc;
+        let max_steps = n + 2;
+        while (cur_r != gr || cur_c != gc) && path.len() < max_steps {
+            let cur_i = idx(cur_r, cur_c);
+            let mut best_rc: Option<(i32, i32)> = None;
+            let mut best_val = f64::INFINITY;
+            for (dr, dc) in ortho {
+                let nr = cur_r + dr;
+                let nc = cur_c + dc;
+                if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+                    continue;
+                }
+                let ni = idx(nr, nc);
+                if !walkable[ni] || !elev_ok(cur_i, ni) || !dist[ni].is_finite() {
+                    continue;
+                }
+                let step_c = 1.0 + if is_hole[ni] { 1_000_000.0 } else { 0.0 };
+                let cand = dist[ni] + step_c;
+                if cand + 1e-9 < best_val {
+                    best_val = cand;
+                    best_rc = Some((nr, nc));
+                }
+            }
+            let (nr, nc) = best_rc?;
+            cur_r = nr;
+            cur_c = nc;
+            path.push((cur_c, cur_r));
+        }
+        if cur_r == gr && cur_c == gc {
+            Some(path)
+        } else {
+            None
+        }
+    };
+
+    if has_pw {
+        run_spfa_backward(true).or_else(|| run_spfa_backward(false))
+    } else {
+        run_spfa_backward(false)
     }
-    let mut rev = Vec::new();
-    let mut cur = g_idx as i32;
-    while cur >= 0 {
-        let r = cur / cols;
-        let c = cur % cols;
-        rev.push((c, r));
-        cur = parent[cur as usize];
-    }
-    rev.reverse();
-    Some(rev)
 }

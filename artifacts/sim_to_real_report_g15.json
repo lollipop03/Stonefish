@@ -1,0 +1,1432 @@
+{
+  "engine": "rust_stonefish_sim",
+  "replay_classes": {
+    "reproduced_clear": 10849,
+    "failed_to_reproduce": 3712,
+    "unsupported_mechanics": 1181,
+    "invalid_input": 1529,
+    "native_incompatible": 0,
+    "execution_failure": 0,
+    "timeout": 35
+  },
+  "dt": 0.2,
+  "elapsed_total_sec": 273.18,
+  "elapsed_sim_sec": 57.69,
+  "sim_eps_per_sec": 273.5,
+  "stages_evaluated": 1855,
+  "skipped": {
+    "no_placements": 0,
+    "uncached_stage": 1107,
+    "missing_char": 422,
+    "prefix_filtered": 2272,
+    "stage_load_errors": 0
+  },
+  "overall": {
+    "count": 15777,
+    "cleared": 10849,
+    "star3": 9005,
+    "clear_recall": 0.6876,
+    "star3_recall": 0.5708,
+    "avg_kill_ratio": 0.8011
+  },
+  "non_annihilation": {
+    "count": 15777,
+    "cleared": 10849,
+    "star3": 9005,
+    "clear_recall": 0.6876,
+    "star3_recall": 0.5708,
+    "avg_kill_ratio": 0.8011
+  },
+  "annihilation_camp": {
+    "count": 0,
+    "clear_recall": 0.0,
+    "star3_recall": 0.0,
+    "avg_kill_ratio": 0.0
+  },
+  "clean_all_non_camp": {
+    "count": 12093,
+    "cleared": 8356,
+    "star3": 6981,
+    "clear_recall": 0.691,
+    "star3_recall": 0.5773,
+    "avg_kill_ratio": 0.8042
+  },
+  "gimmick_all_non_camp": {
+    "count": 3684,
+    "cleared": 2493,
+    "star3": 2024,
+    "clear_recall": 0.6767,
+    "star3_recall": 0.5494,
+    "avg_kill_ratio": 0.7907
+  },
+  "clean_static_core": {
+    "count": 10734,
+    "cleared": 7821,
+    "star3": 6576,
+    "clear_recall": 0.7286,
+    "star3_recall": 0.6126,
+    "avg_kill_ratio": 0.8327
+  },
+  "clean_static_normal": {
+    "count": 8802,
+    "cleared": 6630,
+    "star3": 5444,
+    "clear_recall": 0.7532,
+    "star3_recall": 0.6185,
+    "avg_kill_ratio": 0.8538
+  },
+  "clean_static_challenge": {
+    "count": 1932,
+    "cleared": 1191,
+    "star3": 1132,
+    "clear_recall": 0.6165,
+    "star3_recall": 0.5859,
+    "avg_kill_ratio": 0.7367
+  },
+  "failure_modes_all": {
+    "cleared": 10849,
+    "dps_or_block_leak": 1160,
+    "redeploy_script": 610,
+    "early_dp_or_rush": 812,
+    "frontline_collapse": 1130,
+    "unsupported_gimmick": 1181,
+    "timeout": 35
+  },
+  "failure_modes_non_camp": {
+    "cleared": 10849,
+    "dps_or_block_leak": 1160,
+    "redeploy_script": 610,
+    "early_dp_or_rush": 812,
+    "frontline_collapse": 1130,
+    "unsupported_gimmick": 1181,
+    "timeout": 35
+  },
+  "failure_modes_clean_static": {
+    "cleared": 7821,
+    "early_dp_or_rush": 698,
+    "dps_or_block_leak": 1079,
+    "frontline_collapse": 1117,
+    "timeout": 19
+  },
+  "by_prefix": {
+    "main": {
+      "count": 2155,
+      "cleared": 1529,
+      "star3": 1259,
+      "clear_recall": 0.7095,
+      "star3_recall": 0.5842,
+      "avg_kill_ratio": 0.8113
+    },
+    "tough": {
+      "count": 857,
+      "cleared": 607,
+      "star3": 511,
+      "clear_recall": 0.7083,
+      "star3_recall": 0.5963,
+      "avg_kill_ratio": 0.7948
+    },
+    "hard": {
+      "count": 515,
+      "cleared": 260,
+      "star3": 189,
+      "clear_recall": 0.5049,
+      "star3_recall": 0.367,
+      "avg_kill_ratio": 0.7073
+    },
+    "sub": {
+      "count": 467,
+      "cleared": 349,
+      "star3": 287,
+      "clear_recall": 0.7473,
+      "star3_recall": 0.6146,
+      "avg_kill_ratio": 0.8563
+    },
+    "act27side": {
+      "count": 352,
+      "cleared": 214,
+      "star3": 186,
+      "clear_recall": 0.608,
+      "star3_recall": 0.5284,
+      "avg_kill_ratio": 0.6994
+    },
+    "act21side": {
+      "count": 342,
+      "cleared": 302,
+      "star3": 279,
+      "clear_recall": 0.883,
+      "star3_recall": 0.8158,
+      "avg_kill_ratio": 0.941
+    },
+    "act25side": {
+      "count": 304,
+      "cleared": 198,
+      "star3": 160,
+      "clear_recall": 0.6513,
+      "star3_recall": 0.5263,
+      "avg_kill_ratio": 0.7052
+    },
+    "act1break": {
+      "count": 299,
+      "cleared": 93,
+      "star3": 93,
+      "clear_recall": 0.311,
+      "star3_recall": 0.311,
+      "avg_kill_ratio": 0.5313
+    },
+    "act17side": {
+      "count": 295,
+      "cleared": 212,
+      "star3": 171,
+      "clear_recall": 0.7186,
+      "star3_recall": 0.5797,
+      "avg_kill_ratio": 0.8184
+    },
+    "act42side": {
+      "count": 287,
+      "cleared": 198,
+      "star3": 176,
+      "clear_recall": 0.6899,
+      "star3_recall": 0.6132,
+      "avg_kill_ratio": 0.7996
+    },
+    "act2break": {
+      "count": 271,
+      "cleared": 130,
+      "star3": 130,
+      "clear_recall": 0.4797,
+      "star3_recall": 0.4797,
+      "avg_kill_ratio": 0.6761
+    },
+    "act33side": {
+      "count": 271,
+      "cleared": 206,
+      "star3": 171,
+      "clear_recall": 0.7601,
+      "star3_recall": 0.631,
+      "avg_kill_ratio": 0.8612
+    },
+    "act20side": {
+      "count": 268,
+      "cleared": 177,
+      "star3": 132,
+      "clear_recall": 0.6604,
+      "star3_recall": 0.4925,
+      "avg_kill_ratio": 0.8126
+    },
+    "act31side": {
+      "count": 262,
+      "cleared": 182,
+      "star3": 151,
+      "clear_recall": 0.6947,
+      "star3_recall": 0.5763,
+      "avg_kill_ratio": 0.8095
+    },
+    "act46side": {
+      "count": 260,
+      "cleared": 152,
+      "star3": 129,
+      "clear_recall": 0.5846,
+      "star3_recall": 0.4962,
+      "avg_kill_ratio": 0.7268
+    }
+  },
+  "by_chapter": {
+    "hard_05": {
+      "count": 40,
+      "cleared": 33,
+      "star3": 28,
+      "clear_recall": 0.825,
+      "star3_recall": 0.7,
+      "avg_kill_ratio": 0.8704
+    },
+    "hard_06": {
+      "count": 54,
+      "cleared": 25,
+      "star3": 15,
+      "clear_recall": 0.463,
+      "star3_recall": 0.2778,
+      "avg_kill_ratio": 0.7701
+    },
+    "hard_07": {
+      "count": 36,
+      "cleared": 15,
+      "star3": 13,
+      "clear_recall": 0.4167,
+      "star3_recall": 0.3611,
+      "avg_kill_ratio": 0.6207
+    },
+    "hard_08": {
+      "count": 40,
+      "cleared": 34,
+      "star3": 22,
+      "clear_recall": 0.85,
+      "star3_recall": 0.55,
+      "avg_kill_ratio": 0.9292
+    },
+    "hard_09": {
+      "count": 60,
+      "cleared": 24,
+      "star3": 19,
+      "clear_recall": 0.4,
+      "star3_recall": 0.3167,
+      "avg_kill_ratio": 0.5968
+    },
+    "hard_10": {
+      "count": 30,
+      "cleared": 25,
+      "star3": 22,
+      "clear_recall": 0.8333,
+      "star3_recall": 0.7333,
+      "avg_kill_ratio": 0.9257
+    },
+    "hard_11": {
+      "count": 40,
+      "cleared": 19,
+      "star3": 5,
+      "clear_recall": 0.475,
+      "star3_recall": 0.125,
+      "avg_kill_ratio": 0.669
+    },
+    "hard_12": {
+      "count": 40,
+      "cleared": 13,
+      "star3": 9,
+      "clear_recall": 0.325,
+      "star3_recall": 0.225,
+      "avg_kill_ratio": 0.6112
+    },
+    "hard_13": {
+      "count": 40,
+      "cleared": 29,
+      "star3": 28,
+      "clear_recall": 0.725,
+      "star3_recall": 0.7,
+      "avg_kill_ratio": 0.8498
+    },
+    "hard_14": {
+      "count": 40,
+      "cleared": 20,
+      "star3": 13,
+      "clear_recall": 0.5,
+      "star3_recall": 0.325,
+      "avg_kill_ratio": 0.7977
+    },
+    "hard_15": {
+      "count": 41,
+      "cleared": 11,
+      "star3": 9,
+      "clear_recall": 0.2683,
+      "star3_recall": 0.2195,
+      "avg_kill_ratio": 0.5452
+    },
+    "hard_16": {
+      "count": 39,
+      "cleared": 8,
+      "star3": 3,
+      "clear_recall": 0.2051,
+      "star3_recall": 0.0769,
+      "avg_kill_ratio": 0.4667
+    },
+    "hard_17": {
+      "count": 15,
+      "cleared": 4,
+      "star3": 3,
+      "clear_recall": 0.2667,
+      "star3_recall": 0.2,
+      "avg_kill_ratio": 0.4739
+    },
+    "main_00": {
+      "count": 89,
+      "cleared": 80,
+      "star3": 79,
+      "clear_recall": 0.8989,
+      "star3_recall": 0.8876,
+      "avg_kill_ratio": 0.8882
+    },
+    "main_01": {
+      "count": 118,
+      "cleared": 108,
+      "star3": 94,
+      "clear_recall": 0.9153,
+      "star3_recall": 0.7966,
+      "avg_kill_ratio": 0.9344
+    },
+    "main_02": {
+      "count": 101,
+      "cleared": 93,
+      "star3": 82,
+      "clear_recall": 0.9208,
+      "star3_recall": 0.8119,
+      "avg_kill_ratio": 0.9615
+    },
+    "main_03": {
+      "count": 88,
+      "cleared": 73,
+      "star3": 71,
+      "clear_recall": 0.8295,
+      "star3_recall": 0.8068,
+      "avg_kill_ratio": 0.9048
+    },
+    "main_04": {
+      "count": 106,
+      "cleared": 80,
+      "star3": 70,
+      "clear_recall": 0.7547,
+      "star3_recall": 0.6604,
+      "avg_kill_ratio": 0.8573
+    },
+    "main_05": {
+      "count": 148,
+      "cleared": 100,
+      "star3": 82,
+      "clear_recall": 0.6757,
+      "star3_recall": 0.5541,
+      "avg_kill_ratio": 0.802
+    },
+    "main_06": {
+      "count": 192,
+      "cleared": 98,
+      "star3": 80,
+      "clear_recall": 0.5104,
+      "star3_recall": 0.4167,
+      "avg_kill_ratio": 0.6282
+    },
+    "main_07": {
+      "count": 241,
+      "cleared": 169,
+      "star3": 143,
+      "clear_recall": 0.7012,
+      "star3_recall": 0.5934,
+      "avg_kill_ratio": 0.8
+    },
+    "main_08": {
+      "count": 207,
+      "cleared": 139,
+      "star3": 103,
+      "clear_recall": 0.6715,
+      "star3_recall": 0.4976,
+      "avg_kill_ratio": 0.8176
+    },
+    "main_09": {
+      "count": 210,
+      "cleared": 172,
+      "star3": 158,
+      "clear_recall": 0.819,
+      "star3_recall": 0.7524,
+      "avg_kill_ratio": 0.909
+    },
+    "main_10": {
+      "count": 63,
+      "cleared": 43,
+      "star3": 40,
+      "clear_recall": 0.6825,
+      "star3_recall": 0.6349,
+      "avg_kill_ratio": 0.8347
+    },
+    "main_11": {
+      "count": 80,
+      "cleared": 50,
+      "star3": 36,
+      "clear_recall": 0.625,
+      "star3_recall": 0.45,
+      "avg_kill_ratio": 0.674
+    },
+    "main_12": {
+      "count": 44,
+      "cleared": 30,
+      "star3": 28,
+      "clear_recall": 0.6818,
+      "star3_recall": 0.6364,
+      "avg_kill_ratio": 0.7683
+    },
+    "main_13": {
+      "count": 25,
+      "cleared": 15,
+      "star3": 11,
+      "clear_recall": 0.6,
+      "star3_recall": 0.44,
+      "avg_kill_ratio": 0.8147
+    },
+    "main_14": {
+      "count": 36,
+      "cleared": 25,
+      "star3": 14,
+      "clear_recall": 0.6944,
+      "star3_recall": 0.3889,
+      "avg_kill_ratio": 0.8027
+    },
+    "main_15": {
+      "count": 189,
+      "cleared": 111,
+      "star3": 65,
+      "clear_recall": 0.5873,
+      "star3_recall": 0.3439,
+      "avg_kill_ratio": 0.7611
+    },
+    "main_16": {
+      "count": 169,
+      "cleared": 102,
+      "star3": 67,
+      "clear_recall": 0.6036,
+      "star3_recall": 0.3964,
+      "avg_kill_ratio": 0.7214
+    },
+    "main_17": {
+      "count": 49,
+      "cleared": 41,
+      "star3": 36,
+      "clear_recall": 0.8367,
+      "star3_recall": 0.7347,
+      "avg_kill_ratio": 0.8951
+    },
+    "tough_10": {
+      "count": 155,
+      "cleared": 124,
+      "star3": 111,
+      "clear_recall": 0.8,
+      "star3_recall": 0.7161,
+      "avg_kill_ratio": 0.8745
+    },
+    "tough_11": {
+      "count": 161,
+      "cleared": 102,
+      "star3": 85,
+      "clear_recall": 0.6335,
+      "star3_recall": 0.528,
+      "avg_kill_ratio": 0.6965
+    },
+    "tough_12": {
+      "count": 170,
+      "cleared": 107,
+      "star3": 92,
+      "clear_recall": 0.6294,
+      "star3_recall": 0.5412,
+      "avg_kill_ratio": 0.7296
+    },
+    "tough_13": {
+      "count": 190,
+      "cleared": 160,
+      "star3": 149,
+      "clear_recall": 0.8421,
+      "star3_recall": 0.7842,
+      "avg_kill_ratio": 0.9324
+    },
+    "tough_14": {
+      "count": 181,
+      "cleared": 114,
+      "star3": 74,
+      "clear_recall": 0.6298,
+      "star3_recall": 0.4088,
+      "avg_kill_ratio": 0.7306
+    }
+  },
+  "top_failing_clean_stages": [
+    {
+      "stage": "HS-S-4 (act31side_s04)",
+      "total": 15,
+      "fails": 15,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.151,
+      "top_leaker": [
+        [
+          "폭주한 천주 - 을형",
+          12
+        ],
+        [
+          "추훼이",
+          3
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 15
+      }
+    },
+    {
+      "stage": "CV-EX-6 (act28side_ex06)",
+      "total": 18,
+      "fails": 15,
+      "clear_recall": 0.167,
+      "avg_kill_ratio": 0.119,
+      "top_leaker": [
+        [
+          "복사에너지 원석충 α",
+          15
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 2,
+        "dps_or_block_leak": 12,
+        "early_dp_or_rush": 1
+      }
+    },
+    {
+      "stage": "OS-S-5 (act46side_s05)",
+      "total": 14,
+      "fails": 14,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.291,
+      "top_leaker": [
+        [
+          "빙원 사냥꾼 리더",
+          5
+        ],
+        [
+          "검은 뿔의 루울",
+          4
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 13,
+        "dps_or_block_leak": 1
+      }
+    },
+    {
+      "stage": "H6-4 (hard_06-04)",
+      "total": 14,
+      "fails": 14,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.574,
+      "top_leaker": [
+        [
+          "경기갑병 리더",
+          7
+        ],
+        [
+          "눈의 악마 쇄빙자 리더",
+          3
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 14
+      }
+    },
+    {
+      "stage": "CW-EX-1 (act25side_ex01)",
+      "total": 19,
+      "fails": 14,
+      "clear_recall": 0.263,
+      "avg_kill_ratio": 0.042,
+      "top_leaker": [
+        [
+          "고급 군용 사냥개",
+          14
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 13,
+        "dps_or_block_leak": 1
+      }
+    },
+    {
+      "stage": "MT-S-2 (act42side_s02)",
+      "total": 15,
+      "fails": 13,
+      "clear_recall": 0.133,
+      "avg_kill_ratio": 0.18,
+      "top_leaker": [
+        [
+          "황야의 강도 정예",
+          10
+        ],
+        [
+          "바운티 헌터 훼방꾼 리더",
+          3
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 5,
+        "frontline_collapse": 8
+      }
+    },
+    {
+      "stage": "SL-EX-5 (act27side_ex05)",
+      "total": 17,
+      "fails": 13,
+      "clear_recall": 0.235,
+      "avg_kill_ratio": 0.397,
+      "top_leaker": [
+        [
+          "패션가 '바람개비행사'",
+          12
+        ],
+        [
+          "온천 '노래방랑자'",
+          1
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 13
+      }
+    },
+    {
+      "stage": "AS-EX-1 (act35side_ex01)",
+      "total": 12,
+      "fails": 12,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.015,
+      "top_leaker": [
+        [
+          "파손된 대형 그릇",
+          12
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 12
+      }
+    },
+    {
+      "stage": "6-14 (main_06-12)",
+      "total": 12,
+      "fails": 12,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.283,
+      "top_leaker": [
+        [
+          "눈의 악마 소대",
+          8
+        ],
+        [
+          "프로스트팽",
+          2
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 9,
+        "dps_or_block_leak": 3
+      }
+    },
+    {
+      "stage": "SN-EX-6 (act17side_ex06)",
+      "total": 13,
+      "fails": 12,
+      "clear_recall": 0.077,
+      "avg_kill_ratio": 0.706,
+      "top_leaker": [
+        [
+          "부영양의 분출자",
+          12
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 7,
+        "dps_or_block_leak": 5
+      }
+    },
+    {
+      "stage": "7-18 (main_07-16)",
+      "total": 14,
+      "fails": 12,
+      "clear_recall": 0.143,
+      "avg_kill_ratio": 0.446,
+      "top_leaker": [
+        [
+          "패트리어트",
+          9
+        ],
+        [
+          "유격대 전사",
+          1
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 7,
+        "dps_or_block_leak": 5
+      }
+    },
+    {
+      "stage": "MT-S-3 (act42side_s03)",
+      "total": 15,
+      "fails": 12,
+      "clear_recall": 0.2,
+      "avg_kill_ratio": 0.388,
+      "top_leaker": [
+        [
+          "베테랑 성당 보육사",
+          8
+        ],
+        [
+          "정예 성당 검사",
+          4
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 7,
+        "timeout": 1,
+        "frontline_collapse": 1,
+        "early_dp_or_rush": 3
+      }
+    },
+    {
+      "stage": "6-5 (main_06-05)",
+      "total": 15,
+      "fails": 12,
+      "clear_recall": 0.2,
+      "avg_kill_ratio": 0.167,
+      "top_leaker": [
+        [
+          "폭주한 숙주 투척병",
+          11
+        ],
+        [
+          "숙주 병사",
+          1
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 1,
+        "frontline_collapse": 2,
+        "early_dp_or_rush": 9
+      }
+    },
+    {
+      "stage": "6-11 (main_06-10)",
+      "total": 15,
+      "fails": 12,
+      "clear_recall": 0.2,
+      "avg_kill_ratio": 0.188,
+      "top_leaker": [
+        [
+          "프로스트팽",
+          5
+        ],
+        [
+          "눈의 악마 소대",
+          5
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 8,
+        "dps_or_block_leak": 2,
+        "frontline_collapse": 2
+      }
+    },
+    {
+      "stage": "SL-S-4 (act27side_s04)",
+      "total": 11,
+      "fails": 11,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.1,
+      "top_leaker": [
+        [
+          "도시 '회오리바람돌이'",
+          8
+        ],
+        [
+          "온천 '노래방랑자'",
+          2
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 9,
+        "frontline_collapse": 2
+      }
+    },
+    {
+      "stage": "HS-EX-8 (act31side_ex08)",
+      "total": 11,
+      "fails": 11,
+      "clear_recall": 0.0,
+      "avg_kill_ratio": 0.718,
+      "top_leaker": [
+        [
+          "'수이'",
+          8
+        ],
+        [
+          "우디엔",
+          2
+        ]
+      ],
+      "failure_modes": {
+        "frontline_collapse": 10,
+        "dps_or_block_leak": 1
+      }
+    },
+    {
+      "stage": "HS-S-3 (act31side_s03)",
+      "total": 12,
+      "fails": 11,
+      "clear_recall": 0.083,
+      "avg_kill_ratio": 0.261,
+      "top_leaker": [
+        [
+          "강력한 필드무스",
+          6
+        ],
+        [
+          "추훼이",
+          5
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 5,
+        "frontline_collapse": 6
+      }
+    },
+    {
+      "stage": "16-13 (main_16-12)",
+      "total": 12,
+      "fails": 11,
+      "clear_recall": 0.083,
+      "avg_kill_ratio": 0.087,
+      "top_leaker": [
+        [
+          "'망핵'",
+          11
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 7,
+        "dps_or_block_leak": 4
+      }
+    },
+    {
+      "stage": "DM-EX-5 (act9d0_ex05)",
+      "total": 13,
+      "fails": 11,
+      "clear_recall": 0.154,
+      "avg_kill_ratio": 0.11,
+      "top_leaker": [
+        [
+          "흉폭한 사냥개 Pro",
+          9
+        ],
+        [
+          "살카즈 마검사",
+          2
+        ]
+      ],
+      "failure_modes": {
+        "dps_or_block_leak": 1,
+        "frontline_collapse": 1,
+        "early_dp_or_rush": 9
+      }
+    },
+    {
+      "stage": "CW-EX-7 (act25side_ex07)",
+      "total": 14,
+      "fails": 11,
+      "clear_recall": 0.214,
+      "avg_kill_ratio": 0.0,
+      "top_leaker": [
+        [
+          "고급 군용 사냥개",
+          11
+        ]
+      ],
+      "failure_modes": {
+        "early_dp_or_rush": 11
+      }
+    }
+  ],
+  "top_leaking_enemies_clean": [
+    [
+      "고급 군용 사냥개",
+      38
+    ],
+    [
+      "마법 거대 석상",
+      34
+    ],
+    [
+      "프로스트팽",
+      30
+    ],
+    [
+      "주류 팬클럽 회원",
+      28
+    ],
+    [
+      "강력한 필드무스",
+      27
+    ],
+    [
+      "살카즈 왕정군 전사",
+      27
+    ],
+    [
+      "도시 '회오리바람돌이'",
+      25
+    ],
+    [
+      "살카즈 부패의 전사",
+      24
+    ],
+    [
+      "눈의 악마 소대",
+      24
+    ],
+    [
+      "머드락의 거대 석상",
+      23
+    ],
+    [
+      "흉폭한 사냥개 Pro",
+      22
+    ],
+    [
+      "프로 경연자",
+      21
+    ],
+    [
+      "부영양의 폭주자",
+      20
+    ],
+    [
+      "악성 분진 원석충",
+      19
+    ],
+    [
+      "폭주한 숙주 투척병",
+      19
+    ],
+    [
+      "통제 불능 수리 보조",
+      18
+    ],
+    [
+      "온천 '노래방랑자'",
+      17
+    ],
+    [
+      "디서우",
+      17
+    ],
+    [
+      "패션가 '바람개비행사'",
+      17
+    ],
+    [
+      "아마추어 경연자",
+      17
+    ]
+  ],
+  "top_downed_allies_clean": [
+    [
+      "링 S3",
+      68
+    ],
+    [
+      "머틀 S1",
+      64
+    ],
+    [
+      "엑시아 S3",
+      61
+    ],
+    [
+      "텍사스 S1",
+      46
+    ],
+    [
+      "팽 S1",
+      44
+    ],
+    [
+      "프라마닉스 더 프레리타 S2",
+      44
+    ],
+    [
+      "로고스 S1",
+      42
+    ],
+    [
+      "에이야퍄들라 S2",
+      36
+    ],
+    [
+      "블레이즈 S2",
+      33
+    ],
+    [
+      "나란투야 S1",
+      32
+    ],
+    [
+      "에이야퍄들라 더 크비트 아스카 S1",
+      32
+    ],
+    [
+      "쏜즈 S3",
+      30
+    ],
+    [
+      "실버애쉬 S3",
+      26
+    ],
+    [
+      "울피아누스 S2",
+      25
+    ],
+    [
+      "머드락 S2",
+      24
+    ]
+  ],
+  "lowest_recall_loadouts_clean": [
+    {
+      "loadout": "char_1045_svash2#S2(실버애쉬 더 레인프로스트)",
+      "appearances": 15,
+      "fails": 10,
+      "clear_recall": 0.333
+    },
+    {
+      "loadout": "char_286_cast3#S0(Castle-3)",
+      "appearances": 20,
+      "fails": 13,
+      "clear_recall": 0.35
+    },
+    {
+      "loadout": "char_206_gnosis#S1(노시스)",
+      "appearances": 19,
+      "fails": 12,
+      "clear_recall": 0.368
+    },
+    {
+      "loadout": "char_4193_lemuen#S2(르무엔)",
+      "appearances": 28,
+      "fails": 17,
+      "clear_recall": 0.393
+    },
+    {
+      "loadout": "char_2023_ling#S1(링)",
+      "appearances": 15,
+      "fails": 9,
+      "clear_recall": 0.4
+    },
+    {
+      "loadout": "char_4186_tmoris#S1(야하타 우미리)",
+      "appearances": 70,
+      "fails": 39,
+      "clear_recall": 0.443
+    },
+    {
+      "loadout": "char_4116_blkkgt#S3(데겐블레허)",
+      "appearances": 22,
+      "fails": 12,
+      "clear_recall": 0.455
+    },
+    {
+      "loadout": "char_4064_mlynar#S3(무에나)",
+      "appearances": 246,
+      "fails": 133,
+      "clear_recall": 0.459
+    },
+    {
+      "loadout": "char_4182_oblvns#S1(토가와 사키코)",
+      "appearances": 68,
+      "fails": 36,
+      "clear_recall": 0.471
+    },
+    {
+      "loadout": "char_1044_hsgma2#S2(호시구마 더 브리처)",
+      "appearances": 96,
+      "fails": 50,
+      "clear_recall": 0.479
+    },
+    {
+      "loadout": "char_017_huang#S1(블레이즈)",
+      "appearances": 22,
+      "fails": 11,
+      "clear_recall": 0.5
+    },
+    {
+      "loadout": "char_4179_monstr#S1(Mon3tr)",
+      "appearances": 22,
+      "fails": 11,
+      "clear_recall": 0.5
+    },
+    {
+      "loadout": "char_4182_oblvns#S3(토가와 사키코)",
+      "appearances": 16,
+      "fails": 8,
+      "clear_recall": 0.5
+    },
+    {
+      "loadout": "char_1020_reed2#S3(리드 더 플레임 섀도우)",
+      "appearances": 29,
+      "fails": 14,
+      "clear_recall": 0.517
+    },
+    {
+      "loadout": "char_322_lmlee#S3(리)",
+      "appearances": 46,
+      "fails": 22,
+      "clear_recall": 0.522
+    },
+    {
+      "loadout": "char_1016_agoat2#S3(에이야퍄들라 더 크비트 아스카)",
+      "appearances": 23,
+      "fails": 11,
+      "clear_recall": 0.522
+    },
+    {
+      "loadout": "char_420_flamtl#S2(플레임테일)",
+      "appearances": 15,
+      "fails": 7,
+      "clear_recall": 0.533
+    },
+    {
+      "loadout": "char_479_sleach#S1(사일라흐)",
+      "appearances": 28,
+      "fails": 13,
+      "clear_recall": 0.536
+    },
+    {
+      "loadout": "char_172_svrash#S3(실버애쉬)",
+      "appearances": 228,
+      "fails": 105,
+      "clear_recall": 0.539
+    },
+    {
+      "loadout": "char_2024_chyue#S3(총웨)",
+      "appearances": 74,
+      "fails": 34,
+      "clear_recall": 0.541
+    }
+  ],
+  "highest_recall_loadouts_clean": [
+    {
+      "loadout": "char_1032_excu2#S1(이그제큐터 디 엑스 포에데레)",
+      "appearances": 16,
+      "fails": 0,
+      "clear_recall": 1.0
+    },
+    {
+      "loadout": "char_118_yuki#S2(시라유키)",
+      "appearances": 15,
+      "fails": 0,
+      "clear_recall": 1.0
+    },
+    {
+      "loadout": "char_213_mostma#S2(모스티마)",
+      "appearances": 29,
+      "fails": 1,
+      "clear_recall": 0.966
+    },
+    {
+      "loadout": "char_126_shotst#S1(메테오)",
+      "appearances": 40,
+      "fails": 2,
+      "clear_recall": 0.95
+    },
+    {
+      "loadout": "char_452_bstalk#S2(빈스토크)",
+      "appearances": 16,
+      "fails": 1,
+      "clear_recall": 0.938
+    },
+    {
+      "loadout": "char_1021_kroos2#S1(크루스 더 킨 글린트)",
+      "appearances": 15,
+      "fails": 1,
+      "clear_recall": 0.933
+    },
+    {
+      "loadout": "char_235_jesica#S1(제시카)",
+      "appearances": 127,
+      "fails": 10,
+      "clear_recall": 0.921
+    },
+    {
+      "loadout": "char_204_platnm#S2(플래티넘)",
+      "appearances": 40,
+      "fails": 5,
+      "clear_recall": 0.875
+    },
+    {
+      "loadout": "char_121_lava#S1(라바)",
+      "appearances": 124,
+      "fails": 16,
+      "clear_recall": 0.871
+    },
+    {
+      "loadout": "char_300_phenxi#S3(피아메타)",
+      "appearances": 23,
+      "fails": 3,
+      "clear_recall": 0.87
+    }
+  ],
+  "top_unsupported_gimmick_impact": {
+    "tiles": [
+      [
+        "tile_allygoal",
+        4
+      ],
+      [
+        "tile_enemygoal",
+        4
+      ],
+      [
+        "tile_football",
+        4
+      ]
+    ],
+    "devices": [
+      [
+        "trap_015_tree",
+        31
+      ],
+      [
+        "trap_1507_lhukmi",
+        31
+      ],
+      [
+        "trap_120_rdblock",
+        31
+      ],
+      [
+        "trap_155_aegiret",
+        31
+      ],
+      [
+        "trap_284_ctlzog",
+        31
+      ],
+      [
+        "trap_038_dsbell",
+        27
+      ],
+      [
+        "trap_196_cnnon",
+        27
+      ],
+      [
+        "trap_013_blower",
+        26
+      ],
+      [
+        "trap_124_eradio",
+        25
+      ],
+      [
+        "trap_177_tentcl",
+        23
+      ],
+      [
+        "trap_255_pckzhn",
+        23
+      ],
+      [
+        "trap_288_sunmao",
+        21
+      ],
+      [
+        "trap_293_suishan",
+        21
+      ],
+      [
+        "trap_161_lrcage",
+        20
+      ],
+      [
+        "trap_075_bgarmn",
+        19
+      ]
+    ],
+    "enemies": [
+      [
+        "enemy_3001_upeopl(우르수스 평민)",
+        34
+      ],
+      [
+        "enemy_1530_white(크라이데, '속세의 유체'): p1_resonance, p2_resonance, p1_crazy",
+        26
+      ],
+      [
+        "enemy_1531_bbrain('각성'): attackudlr, attacklr",
+        26
+      ],
+      [
+        "enemy_10025_vtmstr_2('밀스카' 조직 정예 용병): getequip",
+        26
+      ],
+      [
+        "enemy_1513_dekght_2(쇠퇴한 기사): tripleattack",
+        25
+      ],
+      [
+        "enemy_1300_ymmir_2(산해중 주술사): guide",
+        25
+      ],
+      [
+        "enemy_10163_mnctur_2(용맹한 팔라둘리스): rush, rushendnormal",
+        25
+      ],
+      [
+        "enemy_1209_sfden_2(탕황): invisibleshield",
+        24
+      ],
+      [
+        "enemy_10101_crgun(불만의 카메라맨): biu",
+        23
+      ],
+      [
+        "enemy_1570_ymgscm(미후네 코헤이): m0advancesuddenly, m2advancesuddenly",
+        23
+      ],
+      [
+        "enemy_1574_xdagt(빙설을 두른 소녀): p2_lock, doom",
+        23
+      ],
+      [
+        "enemy_1575_xdmon(쉐라간드): p2_sheild",
+        23
+      ],
+      [
+        "enemy_1576_spbell(카란 성녀): big_attack",
+        23
+      ],
+      [
+        "enemy_10016_sggint_2('연속된 분노의 발구르기'): block",
+        22
+      ],
+      [
+        "enemy_2018_csdoll(슬퍼하는 자물쇠): shield, doom",
+        21
+      ]
+    ],
+    "runes": [
+      [
+        "mainline14_enemy_sign_effect",
+        10
+      ],
+      [
+        "enemy_talent_blackb_add",
+        7
+      ],
+      [
+        "cooperate_enemy_side_shared",
+        6
+      ],
+      [
+        "env_system_new(env_v074_football_cup_mgr)",
+        4
+      ],
+      [
+        "game_city_mode_feature",
+        2
+      ],
+      [
+        "env_system_new(env_006_act25side_extra)",
+        2
+      ],
+      [
+        "env_system_new(env_008_lightning_ally_enemy)",
+        2
+      ],
+      [
+        "env_gbuff_new(character_not_withdrawable)",
+        2
+      ],
+      [
+        "level_input_card_delete",
+        2
+      ],
+      [
+        "env_system_new(env_023_act1arcade_car_buff)",
+        1
+      ]
+    ]
+  }
+}

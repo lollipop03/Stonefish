@@ -99,6 +99,18 @@ def load_skill_icon_id_map(
             out[str(sid)] = iid if iid else str(sid)
     except Exception:
         pass
+    if server != "cn":
+        cn_path = data_dir / "cn" / "gamedata" / "excel" / "skill_table.json"
+        if cn_path.exists():
+            try:
+                cn_raw = json.loads(cn_path.read_text(encoding="utf-8"))
+                for sid, entry in cn_raw.items():
+                    if not isinstance(entry, dict) or str(sid) in out:
+                        continue
+                    iid = str(entry.get("iconId") or "").strip()
+                    out.setdefault(str(sid), iid if iid else str(sid))
+            except Exception:
+                pass
     return out
 
 

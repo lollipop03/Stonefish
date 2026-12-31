@@ -5,104 +5,97 @@
 
 # 시뮬레이터 기믹 구현 TODO 체크리스트
 
-> 기준 벤치마크: `records/zoot_full_actions.jsonl` (`n = 15,742`, 1,827개 스테이지, `--dt 0.20 --no-camp --realistic-roster --max-per-stage 10`)
-> - **현재 (`g5`)**: Overall Clear **61.92%** (9,748) · 3★ **50.17%** (7,898) · Clean Static Core **72.2%** (Normal **75.0%** / CM **60.3%**)
+> 기준 벤치마크:
+> - **최신 전체 기준 (`g20`, `records/zoot_full_actions.jsonl`, `n = 15,856`, 1,855개 스테이지, `--dt 0.20 --no-camp --realistic-roster --max-per-stage 10`)**: **`missing_char` 422 → 0 (100% 해소)** · Overall Clear **68.88%** (`10,921/15,856`, `g19` 10,887 → **+34 clears / +79 evaluated**) · 3★ **57.20%** (`9,069`, **+17**) · AvgKill **80.19%** · *(구 2티어 감사기 기준 `zoot_full_actions.jsonl` 범위 미지원 0)* · Clean Static Core **n = 13,904** (**72.90%**, `10,136/13,904`, `g19` 10,111 → **+25 clears / +60 evaluated**, Normal **75.26%** / CM **61.96%**, 3★ **60.95%**) · **CN-only 422건 단독**: **47.6% → 64.5%** (**+16.9pp**, Clean Static **67.3%**, CM **11.5% → 55.8%**) · Failure Modes(Clean Static Core): `dps_or_block_leak` **1,394** · `frontline_collapse` **1,389** · `early_dp_or_rush` **947** · `timeout` **38** · Skipped: `uncached_stage` **1,107** · `missing_char` **0** · `camp_*` 제외 **2,272**
+> - **최신 3티어 기믹 감사 실측 (`solid` / `stub` / `soft`, CM 포함)**:
+>   - **정규 (`--server merged --category regular --cm --strict`, 2,418개)**: `Clean` **2,290** (`Strictly Clean` **1,458**) · `Stub Warn` **869** · `Solid Warn` **128** (`main` 652: solid **14** / stub **170** / strict **478** · `event` 1,731: solid **114** / stub **690** / strict **954** · `camp` 35: solid **0** / stub **9** / strict **26**)
+>   - **전체 KR 캐시 (`--all --cm --strict`, 3,638개)**: `Clean` **2,535** (`Strictly Clean` **1,668**) · `Stub Warn` **1,119** · `Solid Warn` **1,103** (`roguelike` 696: solid **612** / stub **91** · `sss` 227: solid **227** / stub **16** · `multi` 109: solid **109** / stub **105** · `other` 188: solid **27** / stub **38**)
 > - **RL 목표선**: Overall Clear **75~78%** · Clean Static Core **82~85%** + Negative/Precision 테스트 구축
+> - **완료 기믹 및 이전 벤치마크 이력 (`g1`~`g20`)**: [docs/completed-gimmicks.md](docs/completed-gimmicks.md)
 
 ---
 
-## 완료된 기믹 (`g1` ~ `g5`)
+## Phase 2 오차 저감 진행 (`g20` 완료 → `g21` 우선 과제)
 
-- [x] Ch.15 및 비전투 `notCountInTotal + lp=0` 오브젝트(`enemy_10072_mpprhd`, `enemy_10082_mpweak`, `enemy_1420_lrmm`, `enemy_1421_lrchld`, `enemy_1334_ristar`) 및 우호 NPC(`enemy_30xx`, `enemy_1313_wdfmr*`) 타겟팅/저지/종료 제외 (`is_untargetable`)
-- [x] 오염·이벤트 타일(`tile_toxic*`, `tile_creep*`, `tile_deepsea`, `tile_ice*`, `tile_pollution*`, `tile_ftplant*`) 상시 고정 DoT 오판 제거 및 `tile_infection` ATK/ASPD 버프 반영
-- [x] 221종 비폭발 적 `2.2× ATK` 사망 오폭발 버그 제거 및 장진주 `신싱` 무기 소모형 분열(`death_spawn_consume_on_attack`)
-- [x] Ch.09 석주(`trap_043_dupilr`) 미파괴 시 경로 차단 및 붕괴 후 원본 경로 기반 동적 재탐색
-- [x] 론 트레일(`act25side`) 초기 중력(`trap_121_gractrl`), 행성 파편(`enemy_1334_ristar`) 트랙 끝 장애물, 중력 센서(`tile_grvtybtn`), 순/역중력 ±50% 이속 보정
-- [x] 스툴티페라(`act17side`) 명흔 위 저지 불가(`unblockable_on_creep`), 명흔 위 은신(`stealth_on_creep`), 상태이상 시 회피 무효, 성도의 손(`trap_060_bouncy`) 명흔 제거+직선 대미지/기절
-- [x] 도솔레스(`act12side`) 만조(`trap_042_tidectrl`), 심해 침식(`drown_dps`), 비저지 물리 회피, 방수 코팅(`trap_046_oxygen`) 공속 패널티 제거
-- [x] 이상도시(`act20side`) 기간제/체력 조건부 물리 회피, 비저지 피감(`"저지당하고 있지 않을 때"`), 자율차 출발점(`trap_080_garage`) + 회전판(`trap_081_turngear`) 기본 주행
-- [x] 다크나이츠(`act9d0`) 휴면 살카즈(`dormant_duration_sec`) 및 보초 경보 AI(`is_sentinel`)
-- [x] 카르네발레(`act38side`) 광란의 시간(`t >= 20s`) 은신/피감 무효화 및 불꽃 발사기(`trap_186_cnvfwks`) 주변 8칸 `+50% ATK` 오라
-- [x] 르네상스/호르투스(`act26side`) 파손 목교(`tile_woodrd`, `dynamic <= 0`) 경로 차단 및 다리 수리(`trap_119_rdrepair`)
-- [x] 사막/해적(`act39side`) 유사(`tile_quicksand`) 이속 저하 및 비보스 침몰 즉사, 진흙(`tile_mire`) 감속
-- [x] 레인보우 식스(`act32side`) 바리케이드(`trap_141_sheltr`) 경로 차단, EDD(`trap_145_edd`), 마테오 대위 연막탄 영구 은신 오판 제거
-- [x] 아델/극장(`act43side`) 카메라 존(`trap_247_crfilm`) 3칸 폭 투사 및 피감 해제/속박·취약
-- [x] 라테라노(`act42side`) NPC 포탑(`trap_236_hlnpcs`) 주기 공격
-- [x] 조건부 적 플래그 오파싱 수정 (`enemy_10141_xdpeng` 파울비스트, `enemy_10115_ymghol` 토둔 닌자, `enemy_1390_dhsbr` 훼이/추훼이, 방향성 실드 피감 상한)
-- [x] 쉐라그(`act46side`) 눈사태 유발 장치(`trap_267..269_xdmac*`) 3칸 폭 물리 대미지/기절
+> `g14`~`g20` 상세 완료 항목은 [docs/completed-gimmicks.md](docs/completed-gimmicks.md) 참고 (`g20`: **KR 우선 + CN 폴백 통합**으로 CN 전용 오퍼 20종·스킬 134종·사거리 2종·모듈/서브직군(`dispatcher`, `mechanizedrifleman`) 연동, **441 오퍼 / 991 로드아웃**, **`missing_char` 422 → 0**, `makoto`/`oxi`/`clemnt`/`tocka`/`jcinta`/`aigis` 중문 파싱 및 스킬 수정 → CN-only 422건 **47.6% → 64.5%**, Overall **10,921/15,856 (+34 clears)**, `skill_audit` **오류 0 · 경고 0 · 정보 3**, 7개 스위트 **112/112** 통과).
+
+### 1. 우선 오차 저감 대상 (`g21` 후보)
+- [ ] **1★ 로봇 & 저재현 오퍼 잔여 메커니즘 심화**: `Friston-3`(`17.4%`), `위디 S2`(`20.0%`, 물대포 소환수+밀치기), `THRM-EX`(`23.8%`, 3s 지연 자폭), `네크라스 S3`(`26.7%`, 망령 소환/합체), `Castle-3`(`27.8%`), `Mon3tr S1`(`38.5%`), `노시스 S1`(`38.5%`), `실버애쉬 더 레인프로스트 S2`(`38.9%`), `리 S3`(`39.7%`), `링 S1`(`41.2%`), `르무엔 S2`(`41.7%`), `휴머스 S1`(`43.8%`)
+- [x] ~~**CN 전용 오퍼 폴백 연동** (`missing_char` **422건 스킵** 복원 → **0건**)~~ — `g20` 완료 (`char_4217_makoto`, `char_1015_aglna2`, `char_4247_oxi`, `char_4244_tocka`, `char_4231_clemnt`, `char_4235_thumpy`, `char_4237_jcinta`, `char_4246_dminon` 외 12종)
+- [ ] **`timeout` 49건 (Clean Static Core 38건)** 및 `main_09` 미세 변동 (`172→170`) 점검
+- [x] **기믹 검사기 3티어(`solid`/`stub`/`soft`) SSOT 개편 완료** — `native_bridge.py` 스텁 장치/타일 레지스트리(`STUB_DEVICE_IDS`, `STUB_TILE_KEYS`, `CONTROLLER_MARKER_DEVICE_KINDS`), `battle_sim.py` `stub_runes` 추적 및 `ebuff_skill_radius` 별칭(`main_04-10` CM 해소), `stage.py` `stub_skills` 20개 분기 추적, `gimmick_audit.py` 활성 `tokenCards`/웨이브 활성화 hidden 장치/미구현 웨이브 액션/`--server`/`--category`/`--strict` 지원, `placement_transformer.py` 구버전 필터 정리(`tr_22` 정상 제외 복구), 프런트엔드 MapViewer 스텁 배지, `test_rust_engine_device_kind_ssot_self_consistency` 드리프트 방지 테스트 (`18 passed`, `tsc --noEmit` 통과)
+- [ ] **새 감사기로 드러난 활성 `tokenCards` 및 정규 `SOLID` 미구현 기믹 정리** (정규 128개 스테이지): `trap_144_ads`(28), `trap_101_mhshok`/`trap_102_mhwrbg`/`trap_105_mhwrct`(각 26), `trap_154_mugtps`(14), `trap_183_sheltk`(10), `trap_163_foolcrate`(6), `main_15` 카드(`trap_229_mpcata`, `trap_230_mpcatab`, `trap_232_mpgroub`, `trap_234_mpmageb`, `trap_228_mptxs`), `main_14` (`trap_164_lrsiege`, `trap_158_lrsteam`, `level_deck_cards_enable`), `main_15-13` CM(`env_030_random_tile_selector`), `main_17-15`(`enemy_10210_muwiz_2`), `act1/2autochess`(`tile_achand`, `tile_acshop`, `trap_1100..1112_*`), `act1/2/3enemyduel`(`tile_*_dqq`, `env_025_act1enemyduel`)
+- [ ] **스텁(`STUB`) 룬 실구현 검토** (`battle_sim.py` `_record_stub`): `env_system_new` 13종(`env_005_mainline12_sightSystem`, `env_v060_mainline15_prtsCtrl`, `env_035_act1break_boss[hud]`, `env_038_act47side`, `env_044_act51side`, `env_039_act50side`, `env_v073_mainline17*`, `env_v050_mainline14_lrdeadP2Ctrl`, `env_006_act25side_extra`, `env_008_lightning_ally_enemy`, `env_023_act1arcade_car_buff`, `env_v074_football_cup_mgr`), Rust 미참조 env(`forest_env`/`env_026_act41side`, `theater_env`/`env_031_act43side`), 미사용 파싱 필드(`global_squad_num_limit`, `env_gbuff_new(deploy_damage)`), `globalBuffs`(`act27sisde_enemy_global_buff`, `mainline12_sightManager`, `strife_mode_feature`, `mainline14_enemy_sign_effect`, `game_city_mode_feature`), `env_gbuff_new`(`mainline16_enemy_target_free`, `act45side_mujica_special`, `character_not_withdrawable`, `heal_scale`) 등
+- [ ] **Rust `engine.rs` no-op 장치 실구현 검토** (`STUB_DEVICE_KINDS` 12종): `FateBumper`, `MagicCircle`, `WaterCannon`, `MujicaShadow`, `ForestTree`(3종), `StageProp`, `PrintType`(10종, `trap_287..295_*` 각 36~37개 스테이지), `SeaShell`, `VendettaCtrl`(`trap_092_vgctrl`, 47개 스테이지), `TianzhuPillar`, `Peon`, `StageObject`(36종: `trap_329_rift` 31, `trap_274_pyctrn`/`trap_281_ctlrol` 27, `trap_316..318_ub*` 등)
+- [ ] **런타임 미구현 등록 타일(`STUB_TILE_KEYS` 18종) 실구현 검토**: `tile_rarope`(35), `tile_sleep_road`/`tile_sleep_wall`(34), `tile_mpprts_enemy_born`(33), `tile_merope`(32), `tile_balloon`/`tile_balloon_fbd`, `tile_act48side`, `tile_green`, `tile_sandrope`/`tile_sandrope_2`, `tile_football`/`tile_allygoal`/`tile_enemygoal`, `tile_act27side`, `tile_end_cooperate`/`tile_start_cooperate`, `tile_wooden_wall`
+- [ ] **적 순수 no-op 스킬(`stub_skills` 20개 분기) 및 미구현 웨이브 액션(`WITHDRAW_PREDEFINED`, `BATTLE_EVENTS`) 점검**: `enemy_1554_lrtsia`, `enemy_1527_martyr`, `enemy_1568_dirctr`, `enemy_1543_cstlrs`, `enemy_1538_ymmons`, `enemy_1549_windoc`, `enemy_1576_spbell`, `enemy_10171_ssttz`, `enemy_1580_mnchrn`, `enemy_18008_lhbbos` 등
+- [ ] **`test_boom_aura.py` 잔여 2건 정리**: `test_regular_death_boom_still_uses_tag_fallback`
+
+### 2. CM↔Normal 격차 해소 (Normal **75.34%** vs CM **62.37%**, `-13.0pp`) & 상위 실패 Clean 스테이지
+- [ ] `HE-EX-2` (`act26side_ex02`, 0/17, `굶주린 노오비스트` 17)
+- [ ] `HS-S-4` (`act31side_s04`, 0/15, `폭주한 천주 - 을형` 12)
+- [ ] `CV-EX-6` (`act28side_ex06`, 3/18, `복사에너지 원석충 α` 15)
+- [ ] `LE-EX-8` (`act18side_ex08`, 0/14, `'길거리 취객'` 14)
+- [ ] `OS-S-5` (`act46side_s05`, 0/14) / `H6-4` (`hard_06-04`, 0/14) / `6-14` (`main_06-12`, 0/12)
+- [ ] `CW-EX-1` (`act25side_ex01`, 5/19, `고급 군용 사냥개` 14)
+- [ ] `MT-S-2` (`act42side_s02`, 2/15) / `SL-EX-5` (`act27side_ex05`, 4/17)
+- [ ] `AS-EX-1` (`act35side_ex01`, 0/12, `파손된 대형 그릇`) / `SN-EX-6` (`act17side_ex06`, 1/13, `부영양의 분출자`)
+
+### 3. 저재현 핵심 오퍼레이터 (`g20` Clean Static Core, `n >= 15`)
+- [ ] `char_4093_frston#S0` (17.4%, 19/23) / `char_400_weedy#S2` (20.0%, 12/15) / `char_376_therex#S0` (23.8%, 16/21)
+- [ ] `char_450_necras#S3` (26.7%, 11/15) / `char_286_cast3#S0` (27.8%, 26/36)
+- [ ] `char_4179_monstr#S1` (38.5%, 24/39) / `char_206_gnosis#S1` (38.5%, 16/26) / `char_1045_svash2#S2` (38.9%, 11/18)
+- [ ] `char_322_lmlee#S3` (39.7%, 38/63) / `char_2023_ling#S1` (41.2%, 10/17) / `char_4193_lemuen#S2` (41.7%, 28/48) / `char_491_humus#S1` (43.8%, 9/16)
 
 ---
 
 ## P0 — 고영향 미구현/부분구현 이벤트·챕터 기믹 (실패 건수 상위)
 
-- [ ] **벡터 브레이크스루 (`act1break` 215 fails · `act2break` 163 fails, 총 378 fails)**
+- [ ] **벡터 브레이크스루 (`act1break` 203 fails / 32.1% · `act2break` 141 fails / 48.0%, 총 344 fails)**
   - [ ] `env_035_act1break_boss[hud]` 및 벡터 전용 거점/분대 버프 룬(`env_gbuff_new`, `cbuff_*`) 분석 및 반영
   - [ ] 주요 누수 적(`강력한 필드무스`, `머드락의 거대 석상`, `나이트 영지 칩거자`, `궤핵의 집양자`) 원인 분석 및 보완
-- [ ] **쉐라그 눈사태 (`act46side`, `env_037_act46side`, 186 fails / 28.5%)**
-  - [ ] 성녀상(`trap_265_xdice1`) 금지구역 진입/배치에 따른 눈사태 경보 게이지 및 자동 눈사태 발동(`enemy_avalanche_damage`, `char_avalanche_damage_fail/success`, `char_sp`)
-  - [ ] 고지대 충돌 추가 대미지(`눈의 아이`, `눈의 악동`, `협곡 눈정령`) 및 `trap_264_xdplat` 플랫폼 상호작용
-  - [ ] `큰 뿔의 루울` 각력 대결(차지 넉백/기절) 및 `동굴 눈정령` 고지대 착륙 메커니즘
-- [ ] **제14장 활성 오리지늄 폭풍 (`main_14`, `trap_162_lrctrl`, 162 fails / 37.0%)**
-  - [ ] `영혼의 소용돌이`(`enemy_1428_lrsoul`, 63+ leaks) 스폰/이동/은신(`tough_14-*`) 및 오염 구역 상호작용 규명
-  - [ ] 활성 오리지늄 폭풍(`enemy_1420_lrmm`) 이동 경로상 일시적 오염(`tile_toxic*` 활성화: 트루 DoT + SP 회복 저하) 및 비콘(`enemy_1421_lrchld`) 정화 반경
-- [ ] **화산/온천 증기 (`act27side`, `env_007_act27side`, 154 fails / 56.2%)**
-  - [ ] 분홍 증기(아군 지속 대미지·원소손상, 적 강화) / 하얀 증기(아군 보호·피감) 타일 상태 관리
-  - [ ] 경관 분수(`trap_122_stmpq`) 주변 증기 면역 + 하얀 증기 생성, 탄산수 병(`trap_123_stmbot`) 격파 시 하얀 증기 생성
+- [ ] **쉐라그 눈사태 심화 (`act46side`, `env_037_act46side`, 58.1%, 109 fails)**
+  - [ ] 남은 누수(`눈의 악동`, `협곡 눈정령`, `빙설을 두른 소녀`) 및 `xdseal` 눈덩이 흡수 정교화
+- [ ] **제14장 활성 오리지늄 폭풍 심화 (`main_14` 69.4% · `tough_14` 64.1%)**
+  - [ ] 남은 누수(`살카즈 부패의 선봉`, `악성 분진 원석충` 폭풍 증폭 연계) 정교화
+- [ ] **화산/온천 증기 심화 (`act27side`, `env_007_act27side`, 59.9%, 141 fails)**
   - [ ] 양 조합('젠가')·`온천 '방랑자'` 은신/증기 및 `돌리` 보스 메커니즘 보완
-- [ ] **론 트레일 심화 (`act25side`, `trap_121_gractrl`, 145 fails / 52.3%)**
-  - [ ] 행성 파편(`enemy_1334_ristar`) 슬라이딩 중 경로상 적 충돌 대미지/기절 및 주변 4칸 아군에 의한 파편 추진
-  - [ ] `고급 군용 사냥개` 등 초반 러시 누수 원인(중력 전환 타이밍·파편 초기 위치) 정교화
-- [ ] **카르네발레 심화 (`act38side`, `env_020_act38side`, 144 fails / 39.7%)**
-  - [ ] 도화선(`tile_cnvfuse`, `tile_cnvfuse_fbd`) 실제 연소 시간 기반 광란의 시간 트리거(고정 `20s` 대체) 및 `trap_186_cnvfwks` 주기적 범위 마법 대미지
-  - [ ] `퍼레이드 간식 카트`(`enemy_10037_cnvpcar*`) 및 `'카르네발레 주인공'` 보스 기믹 정교화
-- [ ] **스툴티페라 나비스 심화 (`act17side`, `trap_061_creep`, 135 fails / 54.2%)**
-  - [ ] 명흔(`trap_061_creep`) 동적 확산/생성 및 소형 핸디(Little Handy) 모듈 효과 반영
-  - [ ] `부영양의 포식자`/`폭주자` 명흔 위 회피·신경손상 정교화
-- [ ] **아츠/토둔 이벤트 (`act44side`, `env_act44side_level_ctrl`, `trap_252_pckstp`, `tile_bnspck_road`, 120 fails / 46.7%)**
-  - [ ] `trap_252_pckstp`('천명 내습') 및 `tile_bnspck_road` 지형/낙하 기믹 구현
-- [ ] **라테라노/수면 이벤트 (`act42side`, `env_act42side_level_ctrl`, 113 fails / 60.6%)**
-  - [ ] `tile_sleep_road` / `tile_sleep_wall` 수면/각성 지형 및 `defense_buff_add_if_cancelable_buff[enemy]`(113 fails) 반영
-- [ ] **제16장 광부 유격대 (`main_16`, `env_v066_mainline16_ctrl`, `mainline16_enemy_target_free`, 106 fails / 49.0%)**
-  - [ ] 은폐 갱도(`trap_270_spawnp`)에서 주기적 `광부 유격대` 소환 및 적(`군단 잠입병`/`유령병`, `포트브레이커`) 교전/저지 구현
-  - [ ] 오염 시설(`trap_271_fowstn`) 오염 범위 효과
-- [ ] **제15장 PRTS 시스템 (`main_15`, `env_v060_mainline15_prtsCtrl`, `tile_mpprts_enemy_born`, 104 fails / 54.8%)**
-  - [ ] PRTS 호출/약화 패널(`enemy_10072_mpprhd`, `enemy_10082_mpweak`) 및 `tile_mpprts_enemy_born` 동적 스폰 기믹
-- [ ] **제12장 시야·밀정·코스트 상한 (`main_12`, `env_005_mainline12_sightSystem`, `cbuff_max_cost`, 99 fails / 61.0%)**
-  - [ ] 노포트 평민/밀정 식별(저지 시 신원 확인 → 평민 통과 시 코스트 상한 증가, 밀정 적대 전환) 및 `cbuff_max_cost` 동적 상한
+- [ ] **론 트레일 심화 (`act25side`, `trap_121_gractrl`, 65.1%, 106 fails)**
+  - [ ] 남은 `ex01`/`ex07` 초반 누수(`고급 군용 사냥개`) 정교화
+- [ ] **카르네발레 심화 (`act38side`, `env_020_act38side`, 45.2%, 131 fails)**
+  - [ ] `'카르네발레 주인공'` 보스 기믹 정교화
+- [ ] **스툴티페라 나비스 심화 (`act17side`, `trap_061_creep`, 83 fails / 71.9%)**
+  - [ ] 소형 핸디(Little Handy) 모듈 효과 및 `부영양의 포식자`/`폭주자` 신경손상 정교화
+- [ ] **아츠/토둔 이벤트 심화 (`act44side`, 56.4%, 98 fails)**
+  - [ ] 남은 `토둔 종사`·`어떤 운명` 물리 바운스 정교화
+- [ ] **라테라노/수면 이벤트 심화 (`act42side`, 68.6%, 90 fails)**
+  - [ ] `'성도'` 보스 및 탄약 탈취(`enemy_10084_hlegle`) 정교화
+- [ ] **제16장 광부 유격대 심화 (`main_16`, 58.6%, 70 fails)**
+  - [ ] `포트브레이커` 유도탄 정교화
+- [ ] **제15장 PRTS 시스템 (`main_15`, `env_v060_mainline15_prtsCtrl`, `tile_mpprts_enemy_born`, 73 fails / 61.4%)**
+- [ ] **제12장 시야·밀정·코스트 상한 심화 (`main_12` 68.2% · `tough_12` 61.2%)**
+  - [ ] `main_12-15`/`tough_12-15` `어긋난 살카즈 첩보관` 회귀(4건) 및 시야 시스템 정교화
 
 ---
 
 ## P1 — 중영향 이벤트 시스템, 특수 지형 & 장치
 
 ### 이벤트 시스템 (`env_system_new` / `env_gbuff_new`)
-- [ ] `act31side` (`env_010_act31side_pollute`, `trap_139_dhtl` 조류 밸브, 94 fails / 64.1%): 논밭 병해 오염 확산·정화 및 천장-갑(`enemy_1398_dhdcr`) 각성
-- [ ] `act43side` (`env_031_act43side`, 86 fails / 48.5%): 카메라 존(`trap_247_crfilm`) 회전/다중 활성화 및 `'트라고디아'` 보스 페이즈 보완
-- [ ] `act41side` (`env_026_act41side`, 96 fails / 51.8%): 이벤트 전용 환경 기믹 분석 및 구현
-- [ ] `act49side` (`env_037_act49side_print_manager`, `tile_character`, `trap_287..295_zi*`, 91 fails / 51.3%): 활자/인쇄 타일 조합 버프
-- [ ] `act29side` (`env_008_act29side_audio_type_switcher`, 81 fails): 음율/화음 모드 전환 기믹
-- [ ] `act33side` (`env_012_act33side`, 74 fails): 바벨(BB) 연결/체인 기믹
-- [ ] `act48side` (`env_040_act48side`, 73 fails): 이벤트 전용 환경 기믹
-- [ ] `act35side` (`env_017_act35side`, 71 fails): 이벤트 전용 환경 기믹
-- [ ] `act14side` (브레이크 디 아이스, 97 fails / 43.9%): 눈보라(`trap_050_blizzard`)·냉기 축적·빙결 타일 보완
+- [ ] `act31side` (`env_010_act31side_pollute`, `trap_139_dhtl` 조류 밸브, 82 fails / 68.7%): **(g7)** 청정 논밭 회복/초기 오염 도트/조건부 은신 및 밸브 등록 완료 — 동적 오염 확산·정화, `trap_139_dhtl`/`trap_140_dhsb` 플레이어 배치 연동 & `Valve` 실구현, `폭주한 천주 - 을형`·`천장-갑` 처리 남음
+- [ ] `act43side` (`env_031_act43side`, 70 fails / 58.1%): **(g12)** `env_031_act43side` 1차 구현 — `StageProp` 실구현·카메라 존 회전/다중 활성화·`'트라고디아'` 보스 보완 남음
+- [ ] `act41side` (`env_026_act41side`, 84 fails / 57.8%): **(g12)** `env_026_act41side` 1차 등록 — `ForestTree` 실구현 및 `'중점'` 위장/소환(`EA-EX-6` 0/11) 구현 남음
+- [ ] `act49side` (`env_037_act49side_print_manager`, `tile_character`, `trap_287..295_zi*`, 88 fails / 52.9%): **(g12)** `env_037_act49side_print_manager` 1차 구현 — `PrintType` 실구현·활자 조합 버프·`쉐이` 4부위 보스(`TA-10` 타임아웃) 남음
+- [ ] `act29side` (`env_008_act29side_audio_type_switcher`, 70 fails / 73.0%): **(g11)** 오디오 페이즈 구현 — `PortalEntry`/`PortalExit`(`trap_135_portlent` 1,798회 배치 드롭) 실구현 남음
+- [ ] `act33side` (`env_012_act33side`, 70 fails / 74.2%): **(g12)** `env_012_act33side`·바벨 발리스타 구현 — `BB-10` `'아미야'` `bleeding` 타임아웃(5건) 남음
+- [ ] `act48side` (`env_040_act48side`, 71 fails / 54.5%): **(g11)** 분수대 수조 구현 — 잔여 이벤트 기믹 심화 남음
+- [ ] `act35side` (`env_017_act35side`, 54 fails / 79.0%): **(g12)** `env_017_act35side`·프리즘 구현 — `trap_181_sgray`/`trap_182_sglink` 플레이어 배치 연동 및 `AS-EX-1` `파손된 대형 그릇` 초반 누수 남음
+- [ ] `act14side` (브레이크 디 아이스, 100 fails / 42.2%): **(g7)** `trap_050_blizzard` 적 냉기/빙결+바람 밀치기·분산 쿨다운·`tile_icetur_*` 확장 완료 — 동적 빙결 타일 상호작용 심화 남음
 - [ ] `act23side` (97 fails / 55.9%): 이벤트 전용 기믹 분석 및 구현
-- [ ] `act47side` (`env_038_act47side`, 43 fails) / `act51side` (`env_044_act51side`, 40 fails) / `act50side` (`env_039_act50side`, 36 fails) / `act45side` (`env_034_act45side_light`, 32 fails) / `main_17` (`env_v073_mainline17_ctrl`, 21 fails)
+- [ ] `act45side` (`env_034_act45side_light`, 36 fails / 78.8%): **(g12)** 회전 스포트라이트 구현 — `MujicaShadow` 실구현 및 `울프의 실루엣` 조건부 저지(`blk=0` 오파싱 수정)·`깊게 잠든 어금니` `wakeup` 남음
+- [ ] `act47side` (`env_038_act47side`) / `act51side` (`env_044_act51side`) / `act50side` (`env_039_act50side`, 34 fails / 55.8%) / `main_17` (`env_v073_mainline17_ctrl`): **(g13)** `_parse_stage_runes`에서 `pass` 처리만 된 상태 — 실제 환경 기믹 구현 필요
 
 ### 특수 타일 & 장치
-- [ ] `tile_passable_wall` (102 fails) & `tile_stairs` (102 fails): 통행 가능 고지대·계단 이동 규칙
-- [ ] `tile_yinyang_wall` (89 fails) & `tile_yinyang_road` (88 fails): 회명 음양 타일 색상 전환 및 상극 대미지/회복 심화
-- [ ] `tile_merope` (74 fails) & `tile_rarope` (73 fails): 밧줄/현수교 특수 배치·이동 규칙
-- [ ] `trap_048_neonlamp` (111 fails): 네온 램프 주변 4칸 시야(니어 라이트 어둠/시야 시스템)
-- [ ] `trap_103_ymdgct` (102 fails): 지형 증감 대미지 컨트롤러
-- [ ] `trap_097_hstone` (96 fails): 특수 석비/스톤 장치
-- [ ] `trap_020_roadblock` (93 fails): 특수 도로 장애물 (`trap_001_crate`와 구분 확인)
 - [ ] `trap_080_garage` / `trap_081_turngear` (`act20side` 111 fails): 자율차 연속 주행·업그레이드 파츠·충돌 판정 정교화 (g5에서 `-1` 회귀 원인 포함 점검)
-- [ ] `trap_046_oxygen` (`act12side` 100 fails): 심해 만조 시 방수 코팅 위 침식 대미지 완전 차단 및 적 익사 연계 점검
-
-### 미구현 룬 (Runes)
-- [ ] `enemy_talent_blackb_add` (209 fails) & `enemy_talent_blackb_mul` (242 fails, 현재 `boom`만 반영) 일반화
-- [ ] `enemy_skill_blackb_mul` (131 fails) 일반화
-- [ ] `enemy_dynamic_ability_new` (132 fails) 주요 동적 어빌리티 매핑
-- [ ] `env_gbuff_new` (282 fails) & `env_gbuff_new_with_verify` (95 fails) 공통 버프 파서
 
 ---
 
@@ -118,13 +111,29 @@
 - [ ] `9-14` (`main_09-12`, 11/14 fails): 석주 붕괴 방향/타이밍 및 굴절 적 처리
 - [ ] `MN-EX-8` (`act13d5_ex08`, 11/16 fails) & `TW-S-1` (`act11d0_s01`, 10/10 fails, `머드락의 거대 석상`)
 
-### 저재현 핵심 오퍼레이터 (`Clean Static Core`, `n >= 15`)
-- [ ] `char_322_lmlee#S3` (리 S3, 27.3%): 넉백/도발/상태이상 반사 및 코스트 소모 로직
-- [ ] `char_1013_chen2#S3` (수첸 S3, 44.8%): 탄약·연타·방깎·둔화 장판 정밀화
-- [ ] `char_4064_mlynar#S3` (무에나 S3, 46.5%): 해방자 충전·트루 추가딜·도발/반사
-- [ ] `char_002_amiya#S2` (아미야 S2, 47.4%) / `char_172_svrash#S3` (실버애쉬 S3, 50.5%)
-- [ ] `char_350_surtr#S3` (수르트 S3, 52.5%): HP 감소 곡선·불사 8초·마저 무시
-- [ ] `char_134_ifrit#S2` (이프리트 S2, 54.6%) / `char_437_mizuki#S1` (미즈키 S1, 54.2%) / `char_4065_judge#S3` (페넌스 S3, 55.0%) / `char_1012_skadi2#S2` (스카디2 S2, 59.5%)
+### 저재현 핵심 오퍼레이터 (`Clean Static Core`, `n >= 15`, `eb5ff3d` 실측 기준)
+- [ ] `char_4116_blkkgt#S3` (데겐블레허 S3, 33.3%, 10/15) / `char_1045_svash2#S2` (실버애쉬 더 레인프로스트 S2, 33.3%, 10/15, 토큰 연동)
+- [ ] `char_206_gnosis#S1` (노시스 S1, 38.9%, 11/18) / `char_1016_agoat2#S3` (에이야퍄들라 더 크비트 아스카 S3, 41.2%, 10/17)
+- [ ] `char_4064_mlynar#S3` (무에나 S3, 46.0%, **107/198 fails** — 최다 실패 기여)
+- [ ] `char_1044_hsgma2#S2` (호시구마 더 브리처 S2, 46.5%, 46/86)
+- [ ] `char_4182_oblvns#S3/#S1` (토가와 사키코 S3 46.7%, 8/15 / S1 49.2%, 32/63) / `char_4186_tmoris#S1` (야하타 우미리 S1, 46.9%, 34/64)
+- [ ] `char_4080_lin#S1` (린 S1, 47.4%, 10/19) / `char_2025_shu#S3` (슈 S3, 47.6%, 22/42) / `char_017_huang#S1` (블레이즈 S1, 47.6%, 11/21)
+- [ ] `char_322_lmlee#S3` (리 S3, 52.2%, 22/46) / `char_4179_monstr#S1` (Mon3tr S1, 52.4%, 10/21) / `char_002_amiya#S2` (아미야 S2, 52.6%, 27/57) / `char_172_svrash#S3` (실버애쉬 S3, 53.6%, **91/196 fails**) / `char_1042_phatm2#S1` (트라고디아 S1, 54.9%, 23/51)
+
+### 정적 스킬 감사(`skill_audit`) 미파싱 스킬 20종 및 소환수/토큰 정밀화
+- [ ] **`ZERO_PARSED_EFFECT` (14종)**: `char_4179_monstr#S2`, `char_4184_dolris#S1`, `char_4222_taraxa#S2`, `char_248_mgllan#S1`, `char_118_yuki#S1`, `char_302_glaze#S1`, `char_378_asbest#S1`, `char_411_tomimi#S2`, `char_4142_laios#S1`, `char_265_sophia#S1`, `char_308_swire#S1`, `char_101_sora#S1`, `char_110_deepcl#S2`, `char_282_catap#S1`
+- [ ] **`PASSIVE_ZERO_PARSED_EFFECT` (6종)**: `char_1033_swire2#S2`, `char_4162_cathy#S1`, `char_215_mantic#S1`, `char_145_prove#S1`, `char_137_brownb#S1`, `char_242_otter#S1`
+- [ ] **소환수/토큰 정밀화**: `링 S3`(토큰 배치 11,351회, Clean Static 최다 격파 아군 **1위 62회**), `char_2027_wang`(1,362회), `char_1042_phatm2`(941회), `char_4179_monstr`(302회), `char_1045_svash2`(286회), 함정술사(`char_4048_doroth`/`char_4123_ela`/`char_451_robin`), `char_4195_radian`
+
+---
+
+## 기타 개선사항 (데이터 커버리지 · 감사 · 패리티)
+
+- [x] ~~**CN 신규 오퍼레이터 10인 아티팩트 동기화 (`missing_char` 430건 해소)**~~ — `g20` 완료 (`missing_char` 422 → 0, CN-only 20종 병합 완료)
+- [ ] **미캐시 스테이지 맵 데이터 확보 (`uncached_stage` 1,107건)**: `act1~4bossrush`(915건), `act14~16mini`(190건)
+- [ ] **섬멸전(`camp_*`, 2,272건, 35/35 로컬 캐시 보유) 별도 벤치마크 트랙 추가**: 현재 `--no-camp`로 전면 제외되어 검증 사각지대
+- [ ] **Python↔Rust 패리티 및 감사 추가 정교화**: `battle_sim.py`와 `engine.rs` 간 단일-엔진 전용 분기 정리(`enemy_10144_xdelk` vs `enemy_1313_wdfmr` 등), Python 폴백 엔진 미참조 장치 79종 격차 관리, `NORMAL` 등급 적의 고빈도 미구현 스킬(`wakeup` 등) 및 `cd=0` 스킬(`unhandled_passive_skills`)을 소프트 경고 외 별도 집계 추가
+- [ ] **비정규 모드(록라 `roguelike`, 보안파견 `sss`, 멀티 `multi`) 기믹 지원 여부 결정**: `sss` 227/227, `multi` 109/109, `roguelike` 612/696 스테이지가 `SOLID` 경고 중(`legion_mode_enemy_boost`, `rogue_4_parasitic_buff`, `trap_251_buftrp`, `tile_dygmny_*`, `trap_179_muctrl` 등)
 
 ---
 

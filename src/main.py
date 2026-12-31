@@ -119,6 +119,20 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_update_data(args: argparse.Namespace) -> int:
+    from src.core.update_data import run_update_pipeline
+
+    return run_update_pipeline(
+        check_only=args.check_only,
+        force=args.force,
+        skip_levels=args.skip_levels,
+        all_levels=args.all_levels,
+        skip_icons=args.skip_icons,
+        skip_tests=args.skip_tests,
+        workers=args.workers,
+    )
+
+
 def _cmd_switch_server(args: argparse.Namespace) -> int:
     result = switch_server(
         args.server,
@@ -1670,6 +1684,159 @@ def _parse_seed_loadout_spec(raw: str, engine: LoadoutSimilarityEngine):
     return lo
 
 
+def _cmd_virtual_op(args: argparse.Namespace) -> int:
+    from src.core.roster import UserRosterStore
+    from src.ml.virtual_op_recommender import VirtualOpRecommender
+    from src.sim.map_patterns import get_or_build_pattern_codebook
+
+    engine = LoadoutSimilarityEngine.from_artifacts()
+    stage_repo = StageRepository()
+    stage = stage_repo.load_stage(args.stage)
+    codebook = get_or_build_pattern_codebook(stage_repo, force_rebuild=False)
+    roster = UserRosterStore().load()
+
+    vr = (
+        VirtualOpRecommender(engine, model_path=Path(args.model))
+        if args.model
+        else VirtualOpRecommender(engine)
+    )
+
+    if args.evolve:
+        lvl = stage_repo.load_level_json_for_stage(stage.stage_id)
+        rec, evo = vr.evolve_squad_for_stage(
+            stage,
+            codebook=codebook,
+            level_json=lvl,
+            stage_repo=stage_repo,
+            roster=roster,
+            squad_size=max(2, int(args.squad_size)),
+            pool_size=max(int(args.squad_size), int(args.pool_size)),
+            population_size=max(12, int(args.pop)),
+            elite_count=max(2, min(int(args.pop) // 2, 8)),
+            offspring_per_elite=5,
+            max_generations=max(1, int(args.gens)),
+            maximize_clears=False,
+            seed=int(args.seed),
+        )
+        sim = evo.sim_result
+        print(
+            f"[가상 오퍼레이터 + 진화탐색] {stage.code} {stage.name} | "
+            f"클리어={'YES' if sim.cleared else 'NO'} ({sim.stars if sim.cleared else 0}★) | "
+            f"처치={sim.enemies_killed}/{sim.total_enemies} | 세대={evo.generations_run}"
+        )
+        for h in evo.placements:
+            if not h.is_token:
+                print(
+                    f"  - {h.loadout.operator.name}#S{h.loadout.skill_slot} "
+                    f"@ ({h.row}, {h.col}) dir={h.direction}"
+                )
+        return 0
+
+    rec = vr.recommend_for_stage(
+        stage,
+        codebook=codebook,
+        roster=roster,
+        top_single=max(1, int(args.top_single)),
+        top_pair=max(0, int(args.top_pair)),
+    )
+    print(f"[가상 오퍼레이터 추론] {stage.code} {stage.name} (학습 기록={vr.trained_records})")
+    for sl in rec.slots:
+        print(
+            f"\n  Slot#{sl.slot_idx} (활성도 {sl.active_prob:.2f}) [{sl.role_summary_kr}] "
+            f"요구={', '.join(sl.top_requirements_kr)}"
+        )
+        for i, m in enumerate(sl.best_singles, 1):
+            lo = m.loadouts[0]
+            print(
+                f"    1인#{i}: {lo.operator.name}#S{lo.skill_slot} "
+                f"(충족={m.coverage*100:.1f}%, DP={m.total_dp_cost}, 점수={m.score:.3f})"
+            )
+        for i, m in enumerate(sl.best_pairs, 1):
+            nms = " + ".join(f"{lo.operator.name}#S{lo.skill_slot}" for lo in m.loadouts)
+            print(
+                f"    2인합집합#{i}: {nms} "
+                f"(충족={m.coverage*100:.1f}%, DP={m.total_dp_cost}, 점수={m.score:.3f})"
+            )
+    return 0
+
+
+def _cmd_train_virtual_op(args: argparse.Namespace) -> int:
+    import json
+    import numpy as np
+
+    from src.ml.clear_records import ClearRecord, ClearSquadMember
+    from src.ml.virtual_op_recommender import VIRTUAL_OP_MODEL_FILE, VirtualOpRecommender
+    from src.sim.map_patterns import get_or_build_pattern_codebook
+
+    engine = LoadoutSimilarityEngine.from_artifacts()
+    stage_repo = StageRepository()
+    codebook = get_or_build_pattern_codebook(stage_repo, force_rebuild=False)
+
+    zoot_path = Path(args.zoot_file)
+    records: list[ClearRecord] = []
+    if zoot_path.is_file():
+        with zoot_path.open("r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                d = json.loads(line)
+                if not d.get("cleared", True):
+                    continue
+                units = [u for u in (d.get("units") or []) if not u.get("pre_deployed")]
+                if not units:
+                    continue
+                sid = str(d.get("stage_id") or "")
+                if not sid:
+                    continue
+                records.append(
+                    ClearRecord(
+                        stage_id=sid,
+                        stage_code=str(d.get("stage_code") or ""),
+                        squad=[
+                            ClearSquadMember(
+                                char_id=str(u["char_id"]),
+                                skill_slot=int(u.get("skill_slot", 1)),
+                                phase=int(u.get("phase", 2)),
+                                level=int(u.get("level", 90)),
+                            )
+                            for u in units
+                        ],
+                        cleared=True,
+                        stars=int(d.get("stars", 3)),
+                        source=str(d.get("source") or "zoot_plus"),
+                    )
+                )
+    if args.max_records > 0 and len(records) > args.max_records:
+        rng = np.random.default_rng(int(args.seed))
+        idx = rng.choice(len(records), size=int(args.max_records), replace=False)
+        records = [records[int(i)] for i in idx]
+
+    stage_lookup = {}
+    for sid in sorted({r.stage_id for r in records}):
+        try:
+            stage_lookup[sid] = stage_repo.load_stage(sid)
+        except Exception:
+            continue
+
+    model_path = Path(args.model) if args.model else VIRTUAL_OP_MODEL_FILE
+    vr = VirtualOpRecommender(engine, num_slots=int(args.slots), model_path=model_path)
+    summary = vr.train_from_records(
+        records,
+        stage_lookup,
+        codebook=codebook,
+        epochs=max(1, int(args.epochs)),
+        lr=float(args.lr),
+        seed=int(args.seed),
+        save=True,
+    )
+    print(
+        f"[VirtualOp 학습 완료] records={summary.records_used}, stages={len(stage_lookup)}, "
+        f"epochs={summary.epochs}, loss={summary.final_loss:.4f}, "
+        f"matched_cosine={summary.mean_matched_cosine:.4f} -> {summary.model_path}"
+    )
+    return 0
+
+
 def _cmd_next_op(args: argparse.Namespace) -> int:
     from src.sim.map_patterns import get_or_build_pattern_codebook
     from src.core.roster import UserRosterStore
@@ -1960,6 +2127,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--servers", nargs="+", choices=SUPPORTED_SERVERS, default=None, help="동기화할 서버 목록 지정 (예: --servers kr cn)")
     p_sync.add_argument("--add-server", action="append", choices=SUPPORTED_SERVERS, default=None, help="기존 서버에 추가 동기화할 서버 (반복 가능)")
     p_sync.set_defaults(func=_cmd_sync)
+
+    p_upd = sub.add_parser(
+        "update-data",
+        help="최신 게임 데이터 동기화·아티팩트 재빌드·신규 레벨/아이콘·무결성 테스트 일괄 실행",
+    )
+    p_upd.add_argument("--check-only", action="store_true", help="업스트림 최신 커밋 여부만 확인 (파일 수정 없음)")
+    p_upd.add_argument("--force", action="store_true", help="해시 일치 여부와 무관하게 테이블·아티팩트·아이콘 강제 갱신")
+    p_upd.add_argument("--skip-levels", action="store_true", help="신규 스테이지/통합전략 레벨 JSON 다운로드 생략")
+    p_upd.add_argument("--all-levels", action="store_true", help="신규뿐 아니라 미캐시된 전체 레벨 JSON 다운로드")
+    p_upd.add_argument("--skip-icons", action="store_true", help="인게임 아바타/적/스킬 아이콘 동기화 생략")
+    p_upd.add_argument("--skip-tests", action="store_true", help="완료 후 pytest 무결성·감사 테스트 생략")
+    p_upd.add_argument("--workers", type=int, default=12, help="병렬 다운로드 워커 수 (기본 12)")
+    p_upd.set_defaults(func=_cmd_update_data)
 
     p_sw = sub.add_parser("switch-server", help="캐시된 서버/언어로 활성 데이터 전환 (기본: 아티팩트 자동 재빌드)")
     p_sw.add_argument("server", choices=SUPPORTED_SERVERS, help="전환할 서버 (kr, cn, en, jp, tw)")
@@ -2298,6 +2478,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_no.add_argument("-k", "--top-k", type=int, default=10, help="상위 K명 추천 (기본 10)")
     p_no.add_argument("--model", default="", help="사용자 지정 시너지 모델 체크포인트 경로")
     p_no.set_defaults(func=_cmd_next_op)
+
+    p_vo = sub.add_parser(
+        "virtual-op",
+        help="스테이지 패턴·적 기반 가상 오퍼레이터 슬롯 추론 및 1인/2인 합집합 복원 (선택적 진화탐색 연동)",
+    )
+    p_vo.add_argument("stage", help="스테이지 코드 또는 ID (예: 1-7, M8-8, 10-16)")
+    p_vo.add_argument("--top-single", type=int, default=3, help="슬롯당 1인 추천 수 (기본 3)")
+    p_vo.add_argument("--top-pair", type=int, default=2, help="슬롯당 2인 합집합 추천 수 (기본 2)")
+    p_vo.add_argument("--evolve", action="store_true", help="추론된 후보 풀로 편성+배치 진화탐색까지 실행")
+    p_vo.add_argument("--squad-size", type=int, default=6, help="진화탐색 편성 인원 (기본 6)")
+    p_vo.add_argument("--pool-size", type=int, default=24, help="진화탐색 후보 풀 크기 (기본 24)")
+    p_vo.add_argument("--pop", type=int, default=48, help="진화탐색 개체군 크기 (기본 48)")
+    p_vo.add_argument("--gens", type=int, default=6, help="진화탐색 최대 세대 수 (기본 6)")
+    p_vo.add_argument("--seed", type=int, default=42, help="난수 시드 (기본 42)")
+    p_vo.add_argument("--model", default="", help="사용자 지정 VirtualOp 체크포인트 경로")
+    p_vo.set_defaults(func=_cmd_virtual_op)
+
+    p_tvo = sub.add_parser(
+        "train-virtual-op",
+        help="zootplus 클리어 데이터(실제 클리어 스펙 반영)로 VirtualOpRecommender 학습 및 저장",
+    )
+    p_tvo.add_argument(
+        "--zoot-file",
+        default="records/placement_dataset_zoot.jsonl",
+        help="학습용 zootplus JSONL 경로 (기본 records/placement_dataset_zoot.jsonl)",
+    )
+    p_tvo.add_argument("--slots", type=int, default=6, help="가상 오퍼레이터 슬롯 수 (기본 6)")
+    p_tvo.add_argument("--epochs", type=int, default=16, help="학습 에포크 수 (기본 16)")
+    p_tvo.add_argument("--lr", type=float, default=2e-3, help="학습률 (기본 2e-3)")
+    p_tvo.add_argument("--max-records", type=int, default=0, help="최대 학습 기록 수 (0=전체)")
+    p_tvo.add_argument("--seed", type=int, default=42, help="난수 시드 (기본 42)")
+    p_tvo.add_argument("--model", default="", help="저장할 체크포인트 경로 (기본 records/virtual_op_recommender.pt)")
+    p_tvo.set_defaults(func=_cmd_train_virtual_op)
 
     p_st_tr = sub.add_parser(
         "synergy-train",

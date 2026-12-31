@@ -289,13 +289,9 @@ class StageRecommender:
             if stealth_need > 0 and f["cap_stealth_reveal"] >= 0.5:
                 utility_score += 0.24
                 reasons.append(f"은신 적({e.stealth_count}기) 감지")
-            if e.silenceable_enemy_count > 0:
-                kit_txt = (lo.skill.description if lo.skill else "") + " " + " ".join(
-                    t_obj.description for t_obj in op.talents
-                )
-                if "특수 능력 무효화" in kit_txt or "침묵" in kit_txt:
-                    utility_score += 0.18
-                    reasons.append(f"침묵 가능 적({e.silenceable_enemy_count}기) 무력화")
+            if e.silenceable_enemy_count > 0 and f.get("cap_silence", 0.0) >= 0.5:
+                utility_score += 0.18
+                reasons.append(f"침묵 가능 적({e.silenceable_enemy_count}기) 무력화")
             if hole_need > 0 and f["cap_shift"] >= 0.5:
                 utility_score += 0.24 * hole_need
                 reasons.append(f"낙사 구멍({t.hole_tiles}칸) 강제이동")

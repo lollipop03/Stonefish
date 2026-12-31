@@ -302,8 +302,12 @@ def audit_loadout_skill(
         and u.skill_cast_barrier_ratio == 0.0
         and u.bard_insp_atk_ratio == 0.0
         and u.skill_range_ally_def_pct == 0.0
+        and u.skill_range_ally_atk_pct == 0.0
         and u.skill_range_ally_res_pct == 0.0
         and u.skill_range_ally_heal_ratio == 0.0
+        and u.skill_dodge_prob == 0.0
+        and u.bard_skill_regen_ratio == 0.0
+        and u.skill_cells == u.base_cells
         and u.active_block == u.base_block
         and not u.skill_stealth
         and u.skill_hp_bonus == 0.0

@@ -3557,71 +3557,7 @@ CLEAN_PREDEFINED_TUTORIAL_STAGE_IDS: tuple[str, ...] = (
 )
 
 # Tiles fully supported by `src/battle_sim.py` (standard tiles + implemented tactical tiles)
-_SUPPORTED_SIM_TILES: frozenset[str] = frozenset(
-    {
-        "tile_road",
-        "tile_wall",
-        "tile_start",
-        "tile_ftstart",
-        "tile_flystart",
-        "tile_end",
-        "tile_forbidden",
-        "tile_empty",
-        "tile_floor",
-        "tile_fence",
-        "tile_fence_bound",
-        "tile_telin",
-        "tile_telout",
-        "tile_hole",
-        "tile_defup",
-        "tile_healing",
-        "tile_gazebo",
-        "tile_grass",
-        "tile_reed",
-        "tile_reedf",
-        "tile_reedw",
-        "tile_smog",
-        "tile_bigforce",
-        "tile_volcano",
-        "tile_volspread",
-        "tile_infection",
-        "tile_corrosion",
-        "tile_corrosion_2",
-        "tile_defbreak",
-        "tile_icestr",
-        "tile_mire",
-        "tile_quicksand",
-        "tile_toxic",
-        "tile_toxichill",
-        "tile_toxicroad",
-        "tile_toxicwall",
-    }
-)
-
-# Unimplemented runes/globalBuffs/enemies whose custom stage scripts are not modeled in battle_sim.py
-_UNSUPPORTED_RUNE_KEYS: frozenset[str] = frozenset(
-    {
-        "env_system_new",
-        "env_gbuff_new",
-        "env_gbuff_new_with_verify",
-        "cbuff_max_cost",
-        "level_deck_cards_enable",
-    }
-)
-_UNSUPPORTED_ENEMY_GIMMICKS: dict[str, str] = {
-    "enemy_3001_upeopl": "우르수스 평민(보호 대상 민간인 미구현)",
-    "enemy_1313_wdfmr": "노포트 평민(시야/민간인 판별 미구현)",
-    "enemy_1314_wdnjd": "밀정(시야 판별 미구현)",
-    "enemy_1367_dseed": "블러드 앰버(제단/선혈 기믹 미구현)",
-    "enemy_1369_bmbcar1": "위상 폭탄(선혈/주술 기믹 미구현)",
-    "enemy_1370_bmbcar2": "중립 위상 폭탄(미구현)",
-    "enemy_1504_cqbw": "보스 W(지뢰/C4 특수 패턴 미구현)",
-    "enemy_1508_faust": "보스 파우스트(보라 발리스타 소환/은신 저격 미구현)",
-    "enemy_1266_nhapos": "나흐체러르 추종자(유충 포식 기믹 미구현)",
-    "enemy_1420_lrmm": "활성 오리지늄 폭풍(14지 특수 기믹 미구현)",
-    "enemy_10072_mpprhd": "PRTS 침입 호출(15지 특수 기믹 미구현)",
-    "enemy_10211_murad": "누출원(17지 균열 기믹 미구현)",
-}
+# Legacy shim: canonical SSOT lives in `src.sim.gimmick_audit` & `src.sim.native_bridge`.
 
 
 @dataclass(frozen=True)
@@ -3682,42 +3618,40 @@ def audit_predefined_tutorial_stage(
             exclusion_reasons=tuple(reasons),
         )
 
-    pd = level_json.get("predefines") or {}
-    tok_cards = [(x.get("inst") or {}).get("characterKey", "") for x in (pd.get("tokenCards") or [])]
-    tok_insts = [(x.get("inst") or {}).get("characterKey", "") for x in (pd.get("tokenInsts") or [])]
-    if tok_cards:
-        reasons.append(f"배치형 특수 장치 카드 미구현: {sorted(set(tok_cards))}")
-    if tok_insts:
-        reasons.append(f"맵 특수 장치 기믹 제외: {sorted(set(tok_insts))}")
+    from src.sim.gimmick_audit import audit_stage_gimmicks
 
-    gbuffs = [str(b.get("prefabKey") or "") for b in (level_json.get("globalBuffs") or []) if b.get("prefabKey")]
-    if gbuffs:
-        reasons.append(f"전역 특수 버프 미구현: {sorted(set(gbuffs))}")
-
-    bad_runes = sorted(
-        {
-            str(r.get("key") or "")
-            for r in (level_json.get("runes") or [])
-            if str(r.get("key") or "") in _UNSUPPORTED_RUNE_KEYS
-        }
-    )
-    if bad_runes:
-        reasons.append(f"특수 환경 룬 미구현: {bad_runes}")
-
-    bad_tiles = sorted(
-        {
-            c.tile_key
-            for row in stage.tile_grid
-            for c in row
-            if c.tile_key and c.tile_key not in _SUPPORTED_SIM_TILES
-        }
-    )
-    if bad_tiles:
-        reasons.append(f"미구현 특수 타일: {bad_tiles}")
-
-    for en in stage.enemies.entries:
-        if en.enemy_id in _UNSUPPORTED_ENEMY_GIMMICKS:
-            reasons.append(_UNSUPPORTED_ENEMY_GIMMICKS[en.enemy_id])
+    g_audit = audit_stage_gimmicks(stage, level_json)
+    active_tok_cards = [
+        d.device_id for d in stage.predefined_devices
+        if d.is_card and (d.initial_cnt > 0 or not d.hidden)
+    ]
+    active_tok_insts = [
+        d.device_id for d in stage.predefined_devices
+        if not d.is_card and not d.hidden
+    ]
+    if active_tok_cards:
+        reasons.append(f"셀프플레이 미지원 배치형 장치 카드: {sorted(set(active_tok_cards))}")
+    if active_tok_insts:
+        reasons.append(f"셀프플레이 제외 맵 장치: {sorted(set(active_tok_insts))}")
+    if g_audit.unsupported_runes:
+        reasons.append(f"특수 환경 룬/버프 미구현: {g_audit.unsupported_runes}")
+    if g_audit.unsupported_tiles:
+        reasons.append(f"미구현 특수 타일: {g_audit.unsupported_tiles}")
+    if g_audit.unsupported_devices:
+        reasons.append(f"미구현 장치: {g_audit.unsupported_devices}")
+    if g_audit.stubbed_runes:
+        reasons.append(f"스텁/미구현 환경 룬: {g_audit.stubbed_runes}")
+    if g_audit.stubbed_tiles:
+        reasons.append(f"스텁/미구현 타일: {g_audit.stubbed_tiles}")
+    if g_audit.stubbed_devices:
+        reasons.append(f"스텁/미구현 장치: {g_audit.stubbed_devices}")
+    if g_audit.stubbed_enemies:
+        reasons.append(f"스텁/미구현 적 스킬: {g_audit.stubbed_enemies}")
+    if g_audit.unsupported_wave_actions:
+        reasons.append(f"미구현 웨이브 액션: {g_audit.unsupported_wave_actions}")
+    for w in g_audit.solid_warnings:
+        if w.category == "enemy":
+            reasons.append(w.detail)
 
     return PredefinedStageAudit(
         stage_id=stage.stage_id,

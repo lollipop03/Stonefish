@@ -67,6 +67,11 @@ class ClearSquadMember(BaseModel):
     skill_slot: int = Field(ge=0, le=3)
     phase: int = Field(default=2, ge=0, le=2)
     level: int = Field(default=60, ge=1, le=90)
+    favor_percent: int = Field(default=100, ge=0, le=100)
+    skill_level: int | None = Field(default=None, ge=1, le=10)
+    potential_rank: int = Field(default=0, ge=0, le=5)
+    equip_id: str = Field(default="")
+    equip_level: int = Field(default=0, ge=0, le=3)
 
     @model_validator(mode="before")
     @classmethod

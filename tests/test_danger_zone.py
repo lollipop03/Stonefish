@@ -127,3 +127,41 @@ def _ca5_danger_setup():
 def test_ca5_static_wait_zones_and_dynamic_per_frame_danger_zones() -> None:
     _ca5_danger_setup()
 
+
+def test_classify_stage_danger_stance_and_dual_niche_evolution() -> None:
+    from src.sim.danger_zone import classify_stage_danger_stance
+    from src.sim.tactic_evolution import evolve_placements_with_simulator
+
+    repo = StageRepository()
+    st718 = repo.load_stage("7-18")
+    lvl718 = repo.load_level_json_for_stage("7-18")
+
+    stance = classify_stage_danger_stance(st718, level_json=lvl718)
+    assert stance.recommended_stance in ("HOLD", "AVOID", "CONTESTED")
+    assert len(stance.high_danger_tiles) >= 1
+    assert len(stance.tile_stances) == len(stance.high_danger_tiles)
+
+    # Verify Dual-Niche HOLD vs AVOID telemetry in evolution on 1-7
+    eng = LoadoutSimilarityEngine.from_artifacts()
+    st17 = repo.load_stage("1-7")
+    lvl17 = repo.load_level_json_for_stage("1-7")
+    _, lo_m = eng.resolve_loadout("마운틴", skill_slot=2)
+    _, lo_r = eng.resolve_loadout("위셔델", skill_slot=3)
+
+    evo = evolve_placements_with_simulator(
+        st17,
+        [lo_m, lo_r],
+        level_json=lvl17,
+        population_size=20,
+        elite_count=4,
+        offspring_per_elite=4,
+        max_generations=3,
+        maximize_clears=False,
+        seed=7,
+    )
+    assert evo.sim_result.cleared is True
+    assert evo.danger_stance_prior in ("HOLD", "AVOID", "CONTESTED", "NEUTRAL")
+    assert evo.winning_danger_stance in ("HOLD", "AVOID", "NONE")
+    assert evo.hold_vs_avoid_summary_kr
+
+

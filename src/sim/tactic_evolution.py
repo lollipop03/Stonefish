@@ -37,7 +37,7 @@ from src.sim.battle_sim_models import (
     compute_clear_speed_bonus,
     compute_sim_total_score,
 )
-from src.sim.danger_zone import score_enemy_threat_weight
+from src.sim.danger_zone import classify_stage_danger_stance, score_enemy_threat_weight
 from src.sim.stage import HAZARD_TILE_KEYS, StageProfile, StageRepository
 
 
@@ -219,6 +219,9 @@ class EvolutionaryPlacementResult:
     difficulty: TacticDifficultyAssessment | None = None
     history: list[EvolutionGenerationStats] = field(default_factory=list)
     summary_kr: str = ""
+    danger_stance_prior: str = "NEUTRAL"
+    winning_danger_stance: str = "NONE"
+    hold_vs_avoid_summary_kr: str = ""
 
 
 @dataclass(frozen=True)
@@ -676,6 +679,8 @@ def _random_genome(
     candidate_pool: Sequence[tuple[OperatorLoadout, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]] | None = None,
     required_char_ids: frozenset[str] = frozenset(),
     anchor_high_spec: bool = False,
+    danger_niche: str = "FREE",
+    high_danger_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> PlacementGenome:
     """Create one completely random legal placement genome."""
     occupied: set[tuple[int, int]] = set()
@@ -772,6 +777,15 @@ def _random_genome(
             allowed = _token_allowed_tiles(tpl, owner_g, rows, cols) if tpl.is_token else cur_legal
             safe_allowed = tuple(rc for rc in allowed if rc in cur_safe)
             pool = safe_allowed if (safe_allowed and rng.random() < prefer_safe_prob) else allowed
+            if high_danger_tiles and not tpl.is_token:
+                if danger_niche == "AVOID":
+                    avoid_pool = tuple(rc for rc in pool if rc not in high_danger_tiles)
+                    if avoid_pool:
+                        pool = avoid_pool
+                elif danger_niche == "HOLD" and eff_lo.features.get("is_ranged", 0.0) < 0.5:
+                    hold_pool = tuple(rc for rc in allowed if rc in high_danger_tiles)
+                    if hold_pool and rng.random() < 0.75:
+                        pool = hold_pool
             free = [rc for rc in pool if rc not in occupied]
             if not free:
                 free = [rc for rc in allowed if rc not in occupied]
@@ -2152,13 +2166,29 @@ def evolve_placements_with_simulator(
         eval_cache[sig] = (fit, res)
         return fit, res, False
 
-    # Generation 0: random legal individuals (in "spec" mode, 35% start near max spec to anchor clearing!)
+    # Classify high-danger tiles for Dual-Niche HOLD (틀어막기) vs AVOID (피하기) exploration
+    danger_stance = classify_stage_danger_stance(stage, level_json=level_json)
+    hd_tiles = danger_stance.high_danger_tiles
+
+    # Generation 0: random legal individuals with Dual-Niche HOLD/AVOID split when high-danger tiles exist
     population: list[PlacementGenome] = []
     seen_gen0: set[tuple[Any, ...]] = set()
     attempts = 0
+    n_hold_target = int(pop_size * 0.40) if hd_tiles else 0
+    n_avoid_target = int(pop_size * 0.40) if hd_tiles else 0
     while len(population) < pop_size and attempts < pop_size * 5:
         attempts += 1
-        anchor_hi = evo_mode == "spec" and len(population) < max(4, int(pop_size * 0.35))
+        cur_n = len(population)
+        anchor_hi = evo_mode == "spec" and cur_n < max(4, int(pop_size * 0.35))
+        if hd_tiles:
+            if cur_n < n_hold_target:
+                niche = "HOLD"
+            elif cur_n < n_hold_target + n_avoid_target:
+                niche = "AVOID"
+            else:
+                niche = "FREE"
+        else:
+            niche = "FREE"
         g = _random_genome(
             templates,
             rng,
@@ -2168,6 +2198,8 @@ def evolve_placements_with_simulator(
             candidate_pool=candidate_pool,
             required_char_ids=req_cids,
             anchor_high_spec=anchor_hi,
+            danger_niche=niche,
+            high_danger_tiles=hd_tiles,
         )
         sig = g.signature()
         if sig not in seen_gen0 or attempts >= pop_size * 3:
@@ -2689,6 +2721,15 @@ def evolve_placements_with_simulator(
             f"시뮬 {total_evals}회, {elapsed_total:.1f}s)"
         )
 
+    if hd_tiles:
+        held_cnt = sum(1 for h in final_hints if (not h.is_token) and (h.row, h.col) in hd_tiles)
+        win_stance = "HOLD" if held_cnt > 0 else "AVOID"
+        win_lbl = f"틀어막기(HOLD, 고위험 {held_cnt}칸 점유)" if held_cnt > 0 else "피하기(AVOID, 고위험 타일 회피)"
+        hva_summary = f"사전={danger_stance.recommended_stance} → 실전 승자={win_lbl}"
+    else:
+        win_stance = "NONE"
+        hva_summary = "고위험 타일 없음"
+
     return EvolutionaryPlacementResult(
         placements=final_hints,
         sim_result=final_sim,
@@ -2713,4 +2754,7 @@ def evolve_placements_with_simulator(
         difficulty=difficulty,
         history=history,
         summary_kr=summary,
+        danger_stance_prior=danger_stance.recommended_stance,
+        winning_danger_stance=win_stance,
+        hold_vs_avoid_summary_kr=hva_summary,
     )

@@ -6,12 +6,20 @@ use crate::physics::{
 };
 use crate::types::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeviceSkillOutcome {
+    Triggered,
+    Waiting,
+    NotFound,
+}
+
 /// Compact grid bitset for O(1) range & stealth-reveal checks (supports up to 256 tiles in 4 u64s).
 #[derive(Clone, Debug, Default)]
 pub struct GridMask {
     cols: i32,
     rows: i32,
     words: [u64; 4],
+    is_full: bool,
 }
 
 impl GridMask {
@@ -20,7 +28,18 @@ impl GridMask {
             rows,
             cols,
             words: [0; 4],
+            is_full: false,
         }
+    }
+
+    pub fn full(rows: i32, cols: i32) -> Self {
+        let mut m = Self::new(rows, cols);
+        m.is_full = true;
+        let total = (rows.max(0) * cols.max(0)) as usize;
+        for idx in 0..total.min(256) {
+            m.words[idx >> 6] |= 1u64 << (idx & 63);
+        }
+        m
     }
 
     pub fn from_cells(rows: i32, cols: i32, cells: &[(i32, i32)]) -> Self {
@@ -34,6 +53,7 @@ impl GridMask {
     #[inline]
     pub fn clear(&mut self) {
         self.words = [0; 4];
+        self.is_full = false;
     }
 
     #[inline]
@@ -47,8 +67,21 @@ impl GridMask {
     }
 
     #[inline]
+    pub fn clear_cell(&mut self, r: i32, c: i32) {
+        if r >= 0 && r < self.rows && c >= 0 && c < self.cols {
+            let idx = (r * self.cols + c) as usize;
+            if idx < 256 {
+                self.words[idx >> 6] &= !(1u64 << (idx & 63));
+            }
+        }
+    }
+
+    #[inline]
     pub fn contains(&self, r: i32, c: i32) -> bool {
         if r >= 0 && r < self.rows && c >= 0 && c < self.cols {
+            if self.is_full {
+                return true;
+            }
             let idx = (r * self.cols + c) as usize;
             if idx < 256 {
                 return (self.words[idx >> 6] & (1u64 << (idx & 63))) != 0;
@@ -59,6 +92,12 @@ impl GridMask {
 
     #[inline]
     pub fn intersects(&self, other: &GridMask) -> bool {
+        if self.is_full {
+            return !other.is_empty();
+        }
+        if other.is_full {
+            return !self.is_empty();
+        }
         ((self.words[0] & other.words[0])
             | (self.words[1] & other.words[1])
             | (self.words[2] & other.words[2])
@@ -68,6 +107,9 @@ impl GridMask {
 
     #[inline]
     pub fn union_with(&mut self, other: &GridMask) {
+        if other.is_full {
+            self.is_full = true;
+        }
         for i in 0..4 {
             self.words[i] |= other.words[i];
         }
@@ -75,6 +117,9 @@ impl GridMask {
 
     #[inline]
     pub fn is_empty(&self) -> bool {
+        if self.is_full {
+            return self.rows <= 0 || self.cols <= 0;
+        }
         (self.words[0] | self.words[1] | self.words[2] | self.words[3]) == 0
     }
 }
@@ -139,6 +184,7 @@ pub struct AllyState {
     pub skill_hp_applied: f64,
     pub stun_left: f64,
     pub status_res_left: f64,
+    pub merchant_cc_cd: f64,
     pub liberator_charge: f64,
     pub doll_left: f64,
     pub devoured_by_eid: i32,
@@ -171,6 +217,8 @@ pub struct AllyState {
     pub despawn_at_sec: f64,
     pub auto_trap_stun_sec: f64,
     pub auto_trap_sluggish_sec: f64,
+    pub audio_buff_mode: i32,
+    pub audio_buff_left: f64,
     pub skill_usage_mode: SkillUsageMode,
     pub skill_times_left: i32,
     pub is_higher_form: bool,
@@ -186,7 +234,11 @@ pub struct AllyState {
 impl AllyState {
     pub fn from_spec(spec: AllySpec, rows: i32, cols: i32) -> Self {
         let base_mask = GridMask::from_cells(rows, cols, &spec.base_cells);
-        let skill_mask = GridMask::from_cells(rows, cols, &spec.skill_cells);
+        let skill_mask = if spec.is_global_skill_range {
+            GridMask::full(rows, cols)
+        } else {
+            GridMask::from_cells(rows, cols, &spec.skill_cells)
+        };
         let max_hp = spec.max_hp;
         let row = spec.row;
         let col = spec.col;
@@ -257,6 +309,7 @@ impl AllyState {
             skill_hp_applied: 0.0,
             stun_left: 0.0,
             status_res_left: 0.0,
+            merchant_cc_cd: 0.0,
             liberator_charge: 0.0,
             doll_left: 0.0,
             devoured_by_eid: -1,
@@ -289,6 +342,8 @@ impl AllyState {
             despawn_at_sec: 0.0,
             auto_trap_stun_sec: 0.0,
             auto_trap_sluggish_sec: 0.0,
+            audio_buff_mode: 0,
+            audio_buff_left: 0.0,
             skill_usage_mode,
             skill_times_left,
             is_higher_form: false,
@@ -425,6 +480,50 @@ pub struct EnemyState {
     pub dormant_awake: bool,
     pub death_spawn_cnt_left: i32,
     pub quicksand_sec: f64,
+    // Wave g6 P0 event/chapter enemy states
+    pub souls_absorbed: i32,
+    pub land_cnt: i32,
+    pub land_cd: f64,
+    pub land_wait_left: f64,
+    pub is_landed: bool,
+    pub elk_charge_cd_left: f64,
+    pub elk_charge_progress: f64,
+    pub hole_timer: f64,
+    pub hole_awake: bool,
+    pub def_perm_mult: f64,
+    pub def_res_stripped: bool,
+    pub spy_first_hit_done: bool,
+    pub first_hit_boom_done: bool,
+    pub civilian_verified: bool,
+    pub storm_boost_stacks: i32,
+    pub miner_blockers_cnt: i32,
+    // Wave g7 enemy ammo / reload state
+    pub ammo_left: i32,
+    pub reload_cd: f64,
+    // Wave g11 Dublinn ember hit-count revive
+    pub ember_hp_left: i32,
+    pub ember_timer: f64,
+    // Wave g12 dynamic rerouting, conditional DR, prism debuff, high-freq skills
+    pub was_detoured: bool,
+    pub barrel_dr_stripped: bool,
+    pub prism_debuff_left: f64,
+    pub courage_cd_left: f64,
+    pub courage_left: f64,
+    pub spin_aoe_cd_left: f64,
+    pub spin_aoe_left: f64,
+    pub spin_aoe_tick: f64,
+    pub sky_proj_cd_left: f64,
+    // Wave g9 dynamic yin-yang, Mudrock shield refresh, Emperor's Blade BlackFog
+    pub yin_yang: i32,
+    pub last_yy_switch_rc: (i32, i32),
+    pub barrier_refresh_timer: f64,
+    pub black_fog_stage: u8,
+    pub mark_explode_uid: i32,
+    pub mark_explode_left: f64,
+    pub mark_explode_atk: f64,
+    pub mark_explode_scale: f64,
+    pub mark_explode_radius: f64,
+    pub last_attacker_rc: (f64, f64),
     // Fallback override when child split uses scaled parent spec
     pub atk_override: Option<f64>,
     pub speed_override: Option<f64>,
@@ -462,6 +561,8 @@ pub struct DeviceState {
     pub level: i32,
     pub active: bool,
     pub unlock_at_sec: f64,
+    pub unlock_wave_idx: i32,
+    pub unlock_rel_sec: f64,
     pub cd_left: f64,
     pub triggered: bool,
     pub charge: f64,
@@ -469,11 +570,13 @@ pub struct DeviceState {
     pub arm_total: f64,
     pub value: f64,
     pub duration: f64,
+    pub duration_left: f64,
     pub is_player_card: bool,
     pub hp: f64,
     #[allow(dead_code)]
     pub max_hp: f64,
     pub defense: f64,
+    pub refund_dp: f64,
 }
 
 /// Per-tick ally buff accumulators stored in flat Vecs indexed by `uid` (zero HashMap overhead!).
@@ -485,11 +588,13 @@ struct TickBuffs {
     max_sp_aura: f64,
     def_flat: Vec<f64>,
     def_pct: Vec<f64>,
+    atk_pct: Vec<f64>,
     res_flat: Vec<f64>,
     res_pct: Vec<f64>,
     arts_dodge: Vec<f64>,
     insp_atk: Vec<f64>,
     insp_def: Vec<f64>,
+    blower_atk_mult: Vec<f64>,
     range_regen_hps: Vec<f64>,
     range_heal_hps: Vec<f64>,
     range_elem_hps: Vec<f64>,
@@ -501,11 +606,13 @@ impl TickBuffs {
         if self.def_flat.len() < n {
             self.def_flat.resize(n, 0.0);
             self.def_pct.resize(n, 0.0);
+            self.atk_pct.resize(n, 0.0);
             self.res_flat.resize(n, 0.0);
             self.res_pct.resize(n, 0.0);
             self.arts_dodge.resize(n, 0.0);
             self.insp_atk.resize(n, 0.0);
             self.insp_def.resize(n, 0.0);
+            self.blower_atk_mult.resize(n, 1.0);
             self.range_regen_hps.resize(n, 0.0);
             self.range_heal_hps.resize(n, 0.0);
             self.range_elem_hps.resize(n, 0.0);
@@ -521,11 +628,13 @@ impl TickBuffs {
         self.max_sp_aura = 0.0;
         self.def_flat[..n].fill(0.0);
         self.def_pct[..n].fill(0.0);
+        self.atk_pct[..n].fill(0.0);
         self.res_flat[..n].fill(0.0);
         self.res_pct[..n].fill(0.0);
         self.arts_dodge[..n].fill(0.0);
         self.insp_atk[..n].fill(0.0);
         self.insp_def[..n].fill(0.0);
+        self.blower_atk_mult[..n].fill(1.0);
         self.range_regen_hps[..n].fill(0.0);
         self.range_heal_hps[..n].fill(0.0);
         self.range_elem_hps[..n].fill(0.0);
@@ -536,6 +645,7 @@ impl TickBuffs {
 pub struct SimWorld {
     pub stage: Arc<StageData>,
     pub live_routes: Option<Vec<RouteSpec>>,
+    pub route_detoured: Vec<bool>,
     pub allies: Vec<AllyState>,
     pub deploy_queue: Vec<usize>,
     pub enemies: Vec<EnemyState>,
@@ -565,15 +675,42 @@ pub struct SimWorld {
     pub sentinel_alerted: bool,
     pub sentinel_alert_atk_pct: f64,
     pub sentinel_alert_def_pct: f64,
-    pub has_tide_controller: bool,
+    pub black_fog_zones: Vec<(f64, f64, f64, f64)>,
+    pub flux_sp_mult: Vec<f64>,
     pub gravity_dir: i32,
     pub debris_positions: Vec<(i32, i32)>,
     pub broken_woodrd: Vec<(i32, i32)>,
     pub has_carnival_env: bool,
     pub has_camera_dev: bool,
+    pub has_terrain_dmg_ctrl: bool,
+    pub has_fountain_dev: bool,
+    pub fragrance_tiles: GridMask,
+    pub print_timer: f64,
     pub cleaned_creep: GridMask,
+    pub active_creep: GridMask,
+    pub all_creep: GridMask,
+    pub creep_spread_cd: f64,
+    pub creep_spread_timer: f64,
+    pub polluted_farm: GridMask,
+    pub has_init_polluted_farm: bool,
     pub camera_zone: GridMask,
     pub waterproof_tiles: GridMask,
+    // Wave g6 P0 event/chapter runtime states
+    pub debris_push_cds: Vec<f64>,
+    pub carnival_start_t: f64,
+    pub steam_grid: Vec<u8>,
+    pub steam_fountain_mask: GridMask,
+    pub toxic_polluted_timers: Vec<f64>,
+    pub avalanche_gauges: Vec<f64>,
+    pub avalanche_cds: Vec<f64>,
+    pub fate_score: f64,
+    pub fate_next_threshold: f64,
+    pub fate_blessing_left: f64,
+    pub sleep_statue_awoken: Vec<bool>,
+    pub miners: Vec<MinerUnit>,
+    pub miner_spawn_cds: Vec<f64>,
+    pub max_dp_ceil: f64,
+    pub char_limit_bonus: i32,
 
     // Live simulation clocks & counters
     pub t: f64,
@@ -618,6 +755,22 @@ pub struct SimWorld {
     active_projectiles: Vec<ActiveProjectile>,
     next_proj_id: u32,
     pub frames: Vec<SimFrameOut>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MinerUnit {
+    pub tunnel_idx: usize,
+    pub route_idx: Option<usize>,
+    pub step_idx: usize,
+    pub col: f64,
+    pub row: f64,
+    pub hp: f64,
+    pub max_hp: f64,
+    pub atk: f64,
+    pub def: f64,
+    pub atk_cd: f64,
+    pub engaged_eid: Option<usize>,
+    pub alive: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -748,47 +901,57 @@ impl SimWorld {
         let devices: Vec<DeviceState> = stage
             .devices
             .iter()
-            .filter(|d| !d.is_card && d.row >= 0 && d.col >= 0)
-            .map(|d| DeviceState {
-                kind: d.kind,
-                row: d.row,
-                col: d.col,
-                direction: d.direction,
-                level: d.level,
-                active: d.active,
-                unlock_at_sec: d.unlock_at_sec,
-                cd_left: d.init_cd,
-                triggered: false,
-                charge: if d.kind == DeviceKind::LondiniumCannon {
-                    if d.level >= 3 {
-                        60.0
-                    } else if d.level == 2 {
-                        40.0
+            .filter(|d| !d.is_card && d.kind != DeviceKind::NpcShieldguard && d.row >= 0 && d.col >= 0)
+            .map(|d| {
+                let max_hp = match d.kind {
+                    DeviceKind::Pillar => 5000.0,
+                    DeviceKind::Supply => 8000.0,
+                    DeviceKind::Rubble => 4500.0,
+                    DeviceKind::FountainBasin => 10000.0,
+                    _ => 0.0,
+                };
+                let hp = match d.kind {
+                    DeviceKind::FountainBasin => (max_hp * d.init_hp_ratio).clamp(0.0, max_hp),
+                    _ => max_hp,
+                };
+                DeviceState {
+                    kind: d.kind,
+                    row: d.row,
+                    col: d.col,
+                    direction: d.direction,
+                    level: d.level,
+                    active: d.active,
+                    unlock_at_sec: d.unlock_at_sec,
+                    unlock_wave_idx: d.unlock_wave_idx,
+                    unlock_rel_sec: d.unlock_rel_sec,
+                    cd_left: d.init_cd,
+                    triggered: false,
+                    charge: if d.kind == DeviceKind::LondiniumCannon {
+                        if d.level >= 3 {
+                            60.0
+                        } else if d.level == 2 {
+                            40.0
+                        } else {
+                            0.0
+                        }
                     } else {
                         0.0
-                    }
-                } else {
-                    0.0
-                },
-                arm_left: 0.0,
-                arm_total: 0.0,
-                value: d.value,
-                duration: d.duration,
-                is_player_card: false,
-                hp: match d.kind {
-                    DeviceKind::Pillar => 5000.0,
-                    DeviceKind::Supply => 8000.0,
-                    _ => 0.0,
-                },
-                max_hp: match d.kind {
-                    DeviceKind::Pillar => 5000.0,
-                    DeviceKind::Supply => 8000.0,
-                    _ => 0.0,
-                },
-                defense: match d.kind {
-                    DeviceKind::Supply => 100.0,
-                    _ => 0.0,
-                },
+                    },
+                    arm_left: 0.0,
+                    arm_total: 0.0,
+                    value: d.value,
+                    duration: d.duration,
+                    duration_left: d.duration,
+                    is_player_card: false,
+                    hp,
+                    max_hp,
+                    defense: match d.kind {
+                        DeviceKind::Supply => 100.0,
+                        DeviceKind::Rubble => 200.0,
+                        _ => 0.0,
+                    },
+                    refund_dp: 0.0,
+                }
             })
             .collect();
 
@@ -836,7 +999,6 @@ impl SimWorld {
 
         let (scripted_card_devices, pending_card_devices): (Vec<_>, Vec<_>) =
             input.card_devices.iter().cloned().partition(|c| c.scripted);
-        let has_tide_controller = stage.devices.iter().any(|d| d.device_id == "trap_042_tidectrl");
         let gravity_dir = devices
             .iter()
             .find(|d| d.kind == DeviceKind::GravityCtrl && d.active)
@@ -856,9 +1018,95 @@ impl SimWorld {
                 }
             }
         }
-        let has_carnival_env = stage.tiles.iter().any(|c| c.is_cnvfuse)
+        let has_carnival_env = stage.carnival_env
+            || stage.tiles.iter().any(|c| c.is_cnvfuse)
             || stage.devices.iter().any(|d| d.device_id == "trap_186_cnvfwks");
+        let max_fuse_idx = stage
+            .tiles
+            .iter()
+            .filter(|c| c.is_cnvfuse && c.cnvfuse_idx >= 0)
+            .map(|c| c.cnvfuse_idx)
+            .max();
+        let carnival_start_t = match max_fuse_idx {
+            Some(mi) => (((mi + 1) as f64) * 2.5).clamp(15.0, 45.0),
+            None => 20.0,
+        };
+        let n_cells = (rows * cols).max(0) as usize;
+        let mut steam_grid = vec![0u8; n_cells];
+        let mut steam_fountain_mask = GridMask::new(rows, cols);
+        for d in &devices {
+            if d.kind == DeviceKind::SteamFountain && d.active {
+                for &(dr, dc) in &[(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nr = d.row + dr;
+                    let nc = d.col + dc;
+                    if nr >= 0 && nr < rows && nc >= 0 && nc < cols {
+                        steam_fountain_mask.set(nr, nc);
+                        steam_grid[(nr * cols + nc) as usize] = 1;
+                    }
+                }
+            }
+        }
+        let n_devs = devices.len();
+        let debris_push_cds = vec![0.0; debris_positions.len()];
+        let max_dp_ceil = if stage.dynamic_max_cost_ceil > stage.dynamic_max_cost_init && stage.dynamic_max_cost_init > 0.0 {
+            stage.dynamic_max_cost_ceil
+        } else {
+            max_dp
+        };
+        let fate_score = stage.fate_init_score;
+        let fate_next_threshold = stage.fate_total_score.max(50.0);
         let has_camera_dev = devices.iter().any(|d| d.kind == DeviceKind::Camera);
+        let has_terrain_dmg_ctrl = devices.iter().any(|d| d.kind == DeviceKind::TerrainDmgCtrl);
+        let has_fountain_dev = devices.iter().any(|d| d.kind == DeviceKind::FountainBasin);
+        let mut all_creep = GridMask::new(rows, cols);
+        let mut active_creep = GridMask::new(rows, cols);
+        let mut any_creep = false;
+        let mut any_init_creep = false;
+        let mut min_creep_cd = f64::INFINITY;
+        for cl in &stage.tiles {
+            if cl.is_creep {
+                all_creep.set(cl.row, cl.col);
+                any_creep = true;
+                if cl.creep_init {
+                    active_creep.set(cl.row, cl.col);
+                    any_init_creep = true;
+                }
+                if cl.creep_spread_cd > 0.0 && cl.creep_spread_cd < min_creep_cd {
+                    min_creep_cd = cl.creep_spread_cd;
+                }
+            }
+        }
+        let has_creep_ctrl = devices.iter().any(|d| d.kind == DeviceKind::CreepCtrl);
+        for d in &devices {
+            if d.active && d.kind == DeviceKind::CreepCtrl && all_creep.contains(d.row, d.col) {
+                active_creep.set(d.row, d.col);
+                any_init_creep = true;
+            }
+        }
+        if any_creep && !any_init_creep && !has_creep_ctrl {
+            active_creep = all_creep.clone();
+        }
+        let creep_spread_cd = if min_creep_cd.is_finite() {
+            min_creep_cd
+        } else if any_creep {
+            15.0
+        } else {
+            0.0
+        };
+        let mut waterproof_tiles = GridMask::new(rows, cols);
+        for d in &devices {
+            if d.active && d.kind == DeviceKind::Canoe && d.row >= 0 && d.col >= 0 {
+                waterproof_tiles.set(d.row, d.col);
+            }
+        }
+        let mut polluted_farm = GridMask::new(rows, cols);
+        let mut has_init_polluted_farm = false;
+        for &(pr, pc) in &stage.farm_init_polluted {
+            if pr >= 0 && pr < rows && pc >= 0 && pc < cols {
+                polluted_farm.set(pr, pc);
+                has_init_polluted_farm = true;
+            }
+        }
         let broken_woodrd: Vec<(i32, i32)> = stage
             .tiles
             .iter()
@@ -866,9 +1114,12 @@ impl SimWorld {
             .map(|c| (c.row, c.col))
             .collect();
 
+        let init_route_detoured = vec![false; stage.routes.len()];
+        let init_print_timer = if stage.print_env { stage.print_init_cd } else { 0.0 };
         let mut world = Self {
             stage,
             live_routes: None,
+            route_detoured: init_route_detoured,
             allies,
             deploy_queue: input.deploy_order_uids.clone(),
             enemies: Vec::with_capacity(spawns_cap),
@@ -898,15 +1149,41 @@ impl SimWorld {
             sentinel_alerted: false,
             sentinel_alert_atk_pct: 0.0,
             sentinel_alert_def_pct: 0.0,
-            has_tide_controller,
+            black_fog_zones: Vec::new(),
+            flux_sp_mult: vec![1.0; n_allies],
             gravity_dir,
             debris_positions,
             broken_woodrd,
             has_carnival_env,
             has_camera_dev,
+            has_terrain_dmg_ctrl,
+            has_fountain_dev,
+            fragrance_tiles: GridMask::new(rows, cols),
+            print_timer: init_print_timer,
             cleaned_creep: GridMask::new(rows, cols),
+            active_creep,
+            all_creep,
+            creep_spread_cd,
+            creep_spread_timer: creep_spread_cd,
+            polluted_farm,
+            has_init_polluted_farm,
             camera_zone: GridMask::new(rows, cols),
-            waterproof_tiles: GridMask::new(rows, cols),
+            waterproof_tiles,
+            debris_push_cds,
+            carnival_start_t,
+            steam_grid,
+            steam_fountain_mask,
+            toxic_polluted_timers: vec![0.0; n_cells],
+            avalanche_gauges: vec![0.0; n_devs],
+            avalanche_cds: vec![0.0; n_devs],
+            fate_score,
+            fate_next_threshold,
+            fate_blessing_left: 0.0,
+            sleep_statue_awoken: vec![false; n_devs],
+            miners: Vec::new(),
+            miner_spawn_cds: vec![5.0; n_devs],
+            max_dp_ceil,
+            char_limit_bonus: 0,
             t: 0.0,
             max_t,
             stalemate_next_check_t: 5.0,
@@ -952,7 +1229,7 @@ impl SimWorld {
             world.slide_debris(world.gravity_dir);
         }
         if world.devices.iter().any(|d| {
-            d.active && !d.triggered && matches!(d.kind, DeviceKind::Crate | DeviceKind::Pillar | DeviceKind::Shelter)
+            d.active && !d.triggered && matches!(d.kind, DeviceKind::Crate | DeviceKind::Pillar | DeviceKind::Shelter | DeviceKind::Rubble)
         }) || !world.debris_positions.is_empty()
             || !world.broken_woodrd.is_empty()
         {
@@ -976,6 +1253,7 @@ impl SimWorld {
             kb.cmp(&ka)
         });
         let mut occupied: Vec<(i32, i32)> = Vec::with_capacity(self.debris_positions.len());
+        let mut traversed: Vec<(i32, i32)> = Vec::new();
         let mut new_pos = self.debris_positions.clone();
         for idx in order {
             let (mut r_d, mut c_d) = new_pos[idx];
@@ -991,6 +1269,9 @@ impl SimWorld {
                 {
                     r_d = nr;
                     c_d = nc;
+                    if !traversed.contains(&(r_d, c_d)) {
+                        traversed.push((r_d, c_d));
+                    }
                 } else {
                     break;
                 }
@@ -999,6 +1280,802 @@ impl SimWorld {
             occupied.push((r_d, c_d));
         }
         self.debris_positions = new_pos;
+        if self.t > 0.0 && !traversed.is_empty() {
+            let mut hit: Vec<usize> = Vec::new();
+            let live_copy = self.live_eids.clone();
+            for (tr, tc) in traversed {
+                for &eid in &live_copy {
+                    if hit.contains(&eid) {
+                        continue;
+                    }
+                    let e = &self.enemies[eid];
+                    let sp = &self.stage.enemy_specs[e.spec_idx];
+                    if e.alive && !sp.is_untargetable && !e.invisible && e.revive_invuln <= 0.0
+                        && (e.row - tr as f64).hypot(e.col - tc as f64) <= 0.85
+                    {
+                        hit.push(eid);
+                        let dmg = if sp.enemy_id.starts_with("enemy_1543_cstlrs") { 750.0 } else { 1500.0 };
+                        self.damage_enemy(eid, dmg, DamageType::True, None);
+                        if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                            self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(3.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn paint_steam_tile(&mut self, r: i32, c: i32, state: u8) {
+        if r < 0 || r >= self.stage.rows || c < 0 || c >= self.stage.cols {
+            return;
+        }
+        if state == 2 && self.steam_fountain_mask.contains(r, c) {
+            return;
+        }
+        let idx = (r * self.stage.cols + c) as usize;
+        if idx >= self.steam_grid.len() {
+            return;
+        }
+        let prev = self.steam_grid[idx];
+        self.steam_grid[idx] = state;
+        // Authentic So Long Adele: pink steam creation applies a one-time burst (`ally_damage`, `ep_damage`)
+        // to allies standing on non-white-steam tiles (NOT an infinite continuous DoT).
+        if state == 2 && prev != 1 && prev != 2 && self.stage.steam_env {
+            let burst_dmg = if self.stage.steam_pink_ally_dps > 0.0 {
+                self.stage.steam_pink_ally_dps * 5.0
+            } else {
+                250.0
+            };
+            let burst_ep = self.stage.steam_pink_ep.max(0.0);
+            let dep_copy = self.deployed_uids.clone();
+            for auid in dep_copy {
+                let a = &self.allies[auid];
+                if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                    && a.row == r && a.col == c
+                {
+                    self.apply_damage_to_ally(auid, burst_dmg, DamageType::Arts, None, 0.0, 0.0, burst_ep, ElemType::Burn, false);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn steam_at(&self, r: i32, c: i32) -> u8 {
+        if r < 0 || r >= self.stage.rows || c < 0 || c >= self.stage.cols {
+            return 0;
+        }
+        self.steam_grid.get((r * self.stage.cols + c) as usize).copied().unwrap_or(0)
+    }
+
+    fn is_in_beacon_zone(&self, row: f64, col: f64) -> bool {
+        for &eid in &self.live_eids {
+            let e = &self.enemies[eid];
+            if e.alive && self.stage.enemy_specs[e.spec_idx].is_storm_beacon
+                && (e.row - row).hypot(e.col - col) <= 2.2
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn apply_highland_hit(&mut self, eid: usize) {
+        let (hh_dmg, strip_def, is_untargetable) = {
+            let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+            (sp.highland_hit_dmg, sp.highland_hit_strip_def, sp.is_untargetable)
+        };
+        if is_untargetable || !self.enemies[eid].alive || self.enemies[eid].revive_invuln > 0.0 {
+            return;
+        }
+        if hh_dmg > 0.0 {
+            let (_, tdef, tres, _, _) = self.enemy_eff_stats(eid);
+            let d = calc_damage(hh_dmg, DamageType::Physical, tdef, tres);
+            self.damage_enemy(eid, d, DamageType::Physical, None);
+        }
+        if strip_def {
+            let e = &mut self.enemies[eid];
+            e.def_res_stripped = true;
+            e.bind_left = e.bind_left.max(5.0);
+        }
+    }
+
+    #[inline]
+    fn tile_elev(&self, r: i32, c: i32) -> i32 {
+        if self.stage.cell(r, c).map_or(false, |cl| cl.is_highland || cl.is_wall || cl.is_passable_wall) {
+            1
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    fn is_mujica_lit(&self, r: f64, c: f64) -> bool {
+        if !self.stage.mujica_light_env {
+            return false;
+        }
+        let dur = self.stage.mujica_light_duration.max(10.0);
+        let ang = 2.0 * std::f64::consts::PI * ((self.t % dur) / dur);
+        let cr = (self.stage.rows - 1) as f64 * 0.5;
+        let cc = (self.stage.cols - 1) as f64 * 0.5;
+        ((c - cc) * ang.cos() + (r - cr) * ang.sin()) >= 0.0
+    }
+
+    #[inline]
+    fn ally_yinyang(&self, auid: usize) -> i32 {
+        let a = &self.allies[auid];
+        self.stage.cell(a.row, a.col).and_then(|cl| cl.yin_yang).map_or(-1, |v| v as i32)
+    }
+
+    #[inline]
+    fn ally_eff_taunt(&self, auid: usize) -> i32 {
+        let a = &self.allies[auid];
+        a.spec.taunt + if a.is_skill_active() { a.spec.skill_taunt_delta } else { 0 }
+    }
+
+    fn trigger_avalanche_lane(&mut self, r0: i32, c0: i32, dir: i32) {
+        const DIR_VECS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        let (dr, dc) = DIR_VECS[(dir.rem_euclid(4)) as usize];
+        let (pdr, pdc) = (-dc, dr);
+        let rows = self.stage.rows;
+        let cols = self.stage.cols;
+        let e_dmg_raw = self.stage.avalanche_enemy_dmg.max(1.0);
+        let c_fail = self.stage.avalanche_char_dmg_fail.max(0.0);
+        let c_ok = self.stage.avalanche_char_dmg_ok.max(0.0);
+        let stun_s = self.stage.avalanche_stun_sec.max(0.0);
+        let c_sp = self.stage.avalanche_char_sp.max(0.0);
+
+        let mut hit_e: Vec<usize> = Vec::new();
+        let mut hit_a: Vec<usize> = Vec::new();
+        let mut shelter_step: [Option<i32>; 3] = [None, None, None];
+        let mut step_k = 0i32;
+        let mut sr = r0;
+        let mut sc = c0;
+        let live_copy = self.live_eids.clone();
+        let dep_copy = self.deployed_uids.clone();
+        while sr >= 0 && sr < rows && sc >= 0 && sc < cols {
+            for po in -1..=1 {
+                let l_idx = (po + 1) as usize;
+                if let Some(sh_k) = shelter_step[l_idx] {
+                    if step_k > sh_k {
+                        continue;
+                    }
+                }
+                let zr = sr + pdr * po;
+                let zc = sc + pdc * po;
+                if zr < 0 || zr >= rows || zc < 0 || zc >= cols {
+                    continue;
+                }
+                for di_sh in 0..self.devices.len() {
+                    if self.devices[di_sh].active
+                        && !self.devices[di_sh].triggered
+                        && self.devices[di_sh].kind == DeviceKind::AvalancheShield
+                        && self.devices[di_sh].row == zr
+                        && self.devices[di_sh].col == zc
+                    {
+                        shelter_step[l_idx] = Some(step_k);
+                        self.devices[di_sh].triggered = true;
+                        self.devices[di_sh].active = false;
+                    }
+                }
+                for &eid in &live_copy {
+                    if hit_e.contains(&eid) {
+                        continue;
+                    }
+                    let e = &self.enemies[eid];
+                    if e.alive && !e.invisible && e.revive_invuln <= 0.0
+                        && (e.row - zr as f64).hypot(e.col - zc as f64) <= 0.85
+                    {
+                        hit_e.push(eid);
+                        if self.stage.enemy_specs[e.spec_idx].avalanche_shelter_behind {
+                            shelter_step[l_idx] = Some(step_k);
+                        }
+                        self.damage_enemy(eid, e_dmg_raw, DamageType::True, None);
+                        let mass_lv = self.stage.enemy_specs[self.enemies[eid].spec_idx].mass_level;
+                        if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune && stun_s > 0.0 {
+                            self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(stun_s);
+                        }
+                        if self.enemies[eid].alive && mass_lv <= 4 {
+                            let eff_f = 3 - mass_lv;
+                            if eff_f >= -1 {
+                                let spd_av = (4.5 + eff_f as f64 * 2.0).max(2.2);
+                                self.enemies[eid].shift_vx = dc as f64 * spd_av;
+                                self.enemies[eid].shift_vy = dr as f64 * spd_av;
+                                self.enemies[eid].unbalance_left = self.enemies[eid].unbalance_left.max(0.8);
+                                self.enemies[eid].shift_is_pull = false;
+                            }
+                        }
+                    }
+                }
+                for &auid in &dep_copy {
+                    if hit_a.contains(&auid) {
+                        continue;
+                    }
+                    let a = &self.allies[auid];
+                    if a.deployed && !a.spec.is_trap && a.row == zr && a.col == zc {
+                        hit_a.push(auid);
+                        let on_plat = self.devices.iter().any(|d| {
+                            d.active && d.kind == DeviceKind::AvalanchePlat
+                                && (d.row - zr).abs() <= 1 && (d.col - zc).abs() <= 1
+                        });
+                        let is_hl = self.stage.cell(zr, zc).map_or(false, |cl| cl.is_highland);
+                        let (nr, nc) = (zr + dr, zc + dc);
+                        let tile_open = self.stage.cell(nr, nc).map_or(false, |cl| {
+                            !cl.is_wall && !cl.is_forbidden && !cl.is_hole && !cl.is_fly_only
+                        });
+                        let occ_other = self.allies.iter().any(|oa| {
+                            oa.deployed && !oa.spec.is_trap && oa.row == nr && oa.col == nc
+                        });
+                        let dest_open = tile_open && !occ_other;
+                        if on_plat || is_hl || dest_open {
+                            self.apply_damage_to_ally(auid, c_ok, DamageType::True, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                            if self.allies[auid].hp > 0.0 && c_sp > 0.0 && self.allies[auid].spec.sp_cost > 0.0 && !self.allies[auid].is_skill_active() {
+                                let al = &mut self.allies[auid];
+                                let cap = al.spec.sp_cost * al.spec.max_charges.max(1) as f64;
+                                al.sp = (al.sp + c_sp).min(cap);
+                            }
+                        } else {
+                            self.apply_damage_to_ally(auid, c_fail, DamageType::True, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                            if self.allies[auid].hp > 0.0 && stun_s > 0.0 {
+                                self.allies[auid].stun_left = self.allies[auid].stun_left.max(stun_s);
+                            }
+                        }
+                    }
+                }
+            }
+            sr += dr;
+            sc += dc;
+            step_k += 1;
+        }
+    }
+
+    fn add_fate_score(&mut self, amt: f64) {
+        if !self.stage.fate_env || amt <= 0.0 {
+            return;
+        }
+        self.fate_score += amt;
+        while self.fate_score >= self.fate_next_threshold {
+            self.fate_next_threshold += self.stage.fate_total_score.max(50.0);
+            self.fate_blessing_left = self.stage.fate_duration.max(10.0);
+            let sp_b = self.stage.fate_sp_bonus.max(0.0);
+            let r_mul = self.stage.fate_respawn_mult.clamp(0.05, 1.0);
+            for a in &mut self.allies {
+                if a.deployed && !a.spec.is_trap && !a.is_skill_active() && a.spec.sp_cost > 0.0 && sp_b > 0.0 {
+                    let cap = a.spec.sp_cost * a.spec.max_charges.max(1) as f64;
+                    a.sp = (a.sp + sp_b).min(cap);
+                } else if !a.deployed && a.cooldown_left > 0.0 {
+                    a.cooldown_left *= r_mul;
+                }
+            }
+        }
+    }
+
+    fn trigger_fate_puck(&mut self, r0: i32, c0: i32, dir: i32) {
+        const DIR_VECS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        let (dr, dc) = DIR_VECS[(dir.rem_euclid(4)) as usize];
+        let mut sr = r0;
+        let mut sc = c0;
+        let rows = self.stage.rows;
+        let cols = self.stage.cols;
+        let mut hit_any = false;
+        let live_copy = self.live_eids.clone();
+        while sr >= 0 && sr < rows && sc >= 0 && sc < cols {
+            if self.stage.cell(sr, sc).map_or(true, |cl| cl.is_wall && !cl.is_bnspck_road) && (sr != r0 || sc != c0) {
+                break;
+            }
+            for &eid in &live_copy {
+                let e = &self.enemies[eid];
+                if !e.alive || self.stage.enemy_specs[e.spec_idx].is_untargetable {
+                    continue;
+                }
+                if (e.row - sr as f64).hypot(e.col - sc as f64) <= 0.85 {
+                    hit_any = true;
+                    let (stun_s, shld_pct, stun_imm) = {
+                        let sp = &self.stage.enemy_specs[e.spec_idx];
+                        (sp.stun_after_shift_sec, sp.shift_breaks_shield_def_pct, sp.stun_immune)
+                    };
+                    let em = &mut self.enemies[eid];
+                    if em.hole_timer > 0.0 && !em.hole_awake {
+                        em.hole_timer = 0.0;
+                        em.hole_awake = true;
+                    }
+                    if stun_s > 0.0 && !stun_imm {
+                        em.stun_left = em.stun_left.max(stun_s);
+                    }
+                    if shld_pct > 0.0 {
+                        em.barrier_hp = 0.0;
+                        em.def_perm_mult = em.def_perm_mult.min((1.0 - shld_pct).max(0.05));
+                    }
+                }
+            }
+            sr += dr;
+            sc += dc;
+        }
+        if hit_any {
+            self.add_fate_score(20.0);
+        }
+    }
+
+    fn tick_g6_systems(&mut self, dt: f64) {
+        let rows = self.stage.rows;
+        let cols = self.stage.cols;
+        let live_copy = self.live_eids.clone();
+        let dep_copy = self.deployed_uids.clone();
+
+        if self.fate_blessing_left > 0.0 {
+            self.fate_blessing_left = (self.fate_blessing_left - dt).max(0.0);
+        }
+        for cd in &mut self.debris_push_cds {
+            if *cd > 0.0 {
+                *cd = (*cd - dt).max(0.0);
+            }
+        }
+        for tm in &mut self.toxic_polluted_timers {
+            if *tm > 0.0 {
+                *tm = (*tm - dt).max(0.0);
+            }
+        }
+
+        // 1) Ch.14 Soul Vortex absorption + Active Originium Storm pollution
+        let mut storm_positions: Vec<(f64, f64, f64, f64)> = Vec::new();
+        for &eid in &live_copy {
+            let e = &self.enemies[eid];
+            if !e.alive {
+                continue;
+            }
+            let sp = &self.stage.enemy_specs[e.spec_idx];
+            if sp.storm_aura_dps > 0.0 {
+                let rad = (sp.storm_aura_radius.max(0.8) + 0.2 * (e.storm_boost_stacks as f64)).min(3.0);
+                storm_positions.push((e.row, e.col, rad, sp.storm_aura_dps));
+                let (sr, sc) = enemy_tile_rc(e.row, e.col);
+                if sr >= 0 && sr < rows && sc >= 0 && sc < cols {
+                    let idx = (sr * cols + sc) as usize;
+                    if idx < self.toxic_polluted_timers.len() {
+                        self.toxic_polluted_timers[idx] = 25.0;
+                    }
+                }
+            }
+        }
+        if !storm_positions.is_empty() || self.toxic_polluted_timers.iter().any(|&v| v > 0.0) {
+            for &auid in &dep_copy {
+                if self.allies[auid].spec.is_trap || self.allies[auid].skill_invuln_left > 0.0 || self.allies[auid].devoured_by_eid >= 0 {
+                    continue;
+                }
+                let ar = self.allies[auid].row;
+                let ac = self.allies[auid].col;
+                if self.is_in_beacon_zone(ar as f64, ac as f64) {
+                    continue;
+                }
+                let mut dmg_s = 0.0_f64;
+                for &(sr, sc, srad, sdps) in &storm_positions {
+                    if (ar as f64 - sr).hypot(ac as f64 - sc) <= srad {
+                        dmg_s = dmg_s.max(sdps);
+                    }
+                }
+                if dmg_s <= 0.0 && ar >= 0 && ar < rows && ac >= 0 && ac < cols {
+                    if self.toxic_polluted_timers[(ar * cols + ac) as usize] > 0.0 {
+                        dmg_s = 50.0;
+                    }
+                }
+                if dmg_s > 0.0 {
+                    self.allies[auid].hp -= dmg_s * dt;
+                }
+            }
+        }
+        for &eid in &live_copy {
+            if !self.enemies[eid].alive || !self.stage.enemy_specs[self.enemies[eid].spec_idx].is_soul_vortex {
+                continue;
+            }
+            let (vr, vc) = (self.enemies[eid].row, self.enemies[eid].col);
+            let mut absorbed_by: Option<usize> = None;
+            let mut absorbed_by_core = false;
+            for &oid in &live_copy {
+                if oid == eid || !self.enemies[oid].alive {
+                    continue;
+                }
+                let osp = &self.stage.enemy_specs[self.enemies[oid].spec_idx];
+                if osp.soul_absorb_max > 0 && self.enemies[oid].souls_absorbed < osp.soul_absorb_max
+                    && (self.enemies[oid].row - vr).hypot(self.enemies[oid].col - vc) <= 1.35
+                {
+                    absorbed_by = Some(oid);
+                    break;
+                }
+            }
+            if absorbed_by.is_none() {
+                for d in &self.devices {
+                    if d.active && d.kind == DeviceKind::LrCore
+                        && (d.row as f64 - vr).hypot(d.col as f64 - vc) <= 1.35
+                    {
+                        absorbed_by_core = true;
+                        break;
+                    }
+                }
+            }
+            if absorbed_by.is_some() || absorbed_by_core {
+                let not_cnt = self.stage.enemy_specs[self.enemies[eid].spec_idx].not_count_in_total;
+                self.enemies[eid].alive = false;
+                self.enemies[eid].hp = 0.0;
+                if !not_cnt {
+                    self.killed += 1;
+                }
+                if let Some(oid) = absorbed_by {
+                    let heal_r = self.stage.enemy_specs[self.enemies[oid].spec_idx].soul_absorb_heal_ratio;
+                    let oe = &mut self.enemies[oid];
+                    oe.souls_absorbed += 1;
+                    if heal_r > 0.0 {
+                        oe.hp = (oe.hp + oe.max_hp * heal_r).min(oe.max_hp);
+                    }
+                }
+            }
+        }
+
+        // 1.5) Stultifera Navis dynamic creep spread
+        if self.creep_spread_cd > 0.0 {
+            self.creep_spread_timer -= dt;
+            if self.creep_spread_timer <= 1e-6 {
+                self.creep_spread_timer = self.creep_spread_cd;
+                let mut new_cr: Vec<(i32, i32)> = Vec::new();
+                for r in 0..self.stage.rows {
+                    for c in 0..self.stage.cols {
+                        if !self.active_creep.contains(r, c) {
+                            continue;
+                        }
+                        for &(dr, dc) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (nr, nc) = (r + dr, c + dc);
+                            if self.all_creep.contains(nr, nc)
+                                && !self.active_creep.contains(nr, nc)
+                                && !self.cleaned_creep.contains(nr, nc)
+                                && !dep_copy.iter().any(|&au| {
+                                    let al = &self.allies[au];
+                                    !al.spec.is_trap && !al.spec.is_ranged && al.row == nr && al.col == nc
+                                })
+                            {
+                                new_cr.push((nr, nc));
+                            }
+                        }
+                    }
+                }
+                for (nr, nc) in new_cr {
+                    self.active_creep.set(nr, nc);
+                }
+            }
+        }
+
+        // 2) Kjerag AvalancheStatue gauge
+        let mut avalanche_locked = false;
+        for di_lk in 0..self.devices.len() {
+            if self.devices[di_lk].active && !self.devices[di_lk].triggered && self.devices[di_lk].kind == DeviceKind::AvalancheLock {
+                self.devices[di_lk].duration -= dt;
+                if self.devices[di_lk].duration <= 0.0 {
+                    self.devices[di_lk].active = false;
+                    self.devices[di_lk].triggered = true;
+                } else {
+                    avalanche_locked = true;
+                }
+            }
+        }
+        const DIR_VECS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        for di in 0..self.devices.len() {
+            if !self.devices[di].active || self.devices[di].kind != DeviceKind::AvalancheStatue {
+                continue;
+            }
+            if avalanche_locked {
+                continue;
+            }
+            if self.avalanche_cds[di] > 0.0 {
+                self.avalanche_cds[di] = (self.avalanche_cds[di] - dt).max(0.0);
+                continue;
+            }
+            let r0 = self.devices[di].row;
+            let c0 = self.devices[di].col;
+            let dir = self.devices[di].direction.rem_euclid(4);
+            let (dr, dc) = DIR_VECS[dir as usize];
+            let (pdr, pdc) = (-dc, dr);
+            let mut inc = 0.0_f64;
+            for &eid in &live_copy {
+                let e = &self.enemies[eid];
+                let sp = &self.stage.enemy_specs[e.spec_idx];
+                if !e.alive || sp.is_untargetable {
+                    continue;
+                }
+                let fwd = (e.row - r0 as f64) * dr as f64 + (e.col - c0 as f64) * dc as f64;
+                let perp = ((e.row - r0 as f64) * pdr as f64 + (e.col - c0 as f64) * pdc as f64).abs();
+                if fwd >= -0.5 && perp <= 1.5 {
+                    inc += (sp.mass_level + 1).max(1) as f64 * 4.0 * dt;
+                }
+            }
+            if inc > 0.0 {
+                self.avalanche_gauges[di] += inc;
+                if self.avalanche_gauges[di] >= 100.0 {
+                    self.avalanche_gauges[di] = 0.0;
+                    let bad_d = self.devices[di].duration;
+                    self.avalanche_cds[di] = if bad_d > 0.0 { bad_d.min(45.0) } else { 25.0 };
+                    self.trigger_avalanche_lane(r0, c0, dir);
+                }
+            }
+        }
+
+        // 3) Volcano Steam pink steam is applied as a one-time burst inside `paint_steam_tile` (no infinite DoT).
+
+        // 4) Lone Trail adjacent ally push on planetary debris
+        if self.gravity_dir >= 0 && !self.debris_positions.is_empty() {
+            let mut push_req: Option<(usize, i32)> = None;
+            for idx in 0..self.debris_positions.len() {
+                if self.debris_push_cds.get(idx).copied().unwrap_or(0.0) > 0.0 {
+                    continue;
+                }
+                let (dr0, dc0) = self.debris_positions[idx];
+                for &auid in &dep_copy {
+                    let a = &self.allies[auid];
+                    if a.spec.is_trap || a.stun_left > 0.0 || a.frozen_left > 0.0 {
+                        continue;
+                    }
+                    let (vdr, vdc) = DIR_VECS[(a.direction.rem_euclid(4)) as usize];
+                    if a.row + vdr == dr0 && a.col + vdc == dc0 {
+                        let nr = dr0 + vdr;
+                        let nc = dc0 + vdc;
+                        if nr >= 0 && nr < rows && nc >= 0 && nc < cols
+                            && self.stage.cell(nr, nc).map_or(false, |cl| cl.is_ristar_road)
+                            && !self.debris_positions.contains(&(nr, nc))
+                        {
+                            push_req = Some((idx, a.direction.rem_euclid(4)));
+                            break;
+                        }
+                    }
+                }
+                if push_req.is_some() {
+                    break;
+                }
+            }
+            if let Some((idx, pdir)) = push_req {
+                let (vdr, vdc) = DIR_VECS[pdir as usize];
+                let (mut rd, mut cd) = self.debris_positions[idx];
+                let mut trav: Vec<(i32, i32)> = Vec::new();
+                loop {
+                    let nr = rd + vdr;
+                    let nc = cd + vdc;
+                    if nr >= 0 && nr < rows && nc >= 0 && nc < cols
+                        && self.stage.cell(nr, nc).map_or(false, |cl| cl.is_ristar_road)
+                        && !self.debris_positions.contains(&(nr, nc))
+                    {
+                        rd = nr;
+                        cd = nc;
+                        trav.push((rd, cd));
+                    } else {
+                        break;
+                    }
+                }
+                self.debris_positions[idx] = (rd, cd);
+                self.debris_push_cds[idx] = 10.0;
+                if !trav.is_empty() {
+                    let mut hit: Vec<usize> = Vec::new();
+                    for (tr, tc) in trav {
+                        for &eid in &live_copy {
+                            if hit.contains(&eid) {
+                                continue;
+                            }
+                            let e = &self.enemies[eid];
+                            let sp = &self.stage.enemy_specs[e.spec_idx];
+                            if e.alive && !sp.is_untargetable && !e.invisible && e.revive_invuln <= 0.0
+                                && (e.row - tr as f64).hypot(e.col - tc as f64) <= 0.85
+                            {
+                                hit.push(eid);
+                                let dmg = if sp.enemy_id.starts_with("enemy_1543_cstlrs") { 750.0 } else { 1500.0 };
+                                self.damage_enemy(eid, dmg, DamageType::True, None);
+                                if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                                    self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(3.0);
+                                }
+                            }
+                        }
+                    }
+                    // Wave g8: orthogonal ally push chains into gravity slide (e.g. act25side_ex01)
+                    if pdir.rem_euclid(2) != self.gravity_dir.rem_euclid(2) {
+                        self.slide_debris(self.gravity_dir);
+                    }
+                    self.reroute_for_crates();
+                }
+            }
+            // Wave g8: `enemy_1331_cbsisy` ('교차로') pushes adjacent planetary debris away
+            let mut cb_pushed = false;
+            for &eid_cb in &live_copy {
+                let (alive_cb, er_cb, ec_cb, sp_cb_idx, disabled_cb) = {
+                    let e = &self.enemies[eid_cb];
+                    (
+                        e.alive,
+                        e.row.round() as i32,
+                        e.col.round() as i32,
+                        e.spec_idx,
+                        e.stun_left > 0.0 || e.frozen_left > 0.0 || e.sleep_left > 0.0 || e.silenced_left > 0.0,
+                    )
+                };
+                if !alive_cb || disabled_cb || !self.stage.enemy_specs[sp_cb_idx].enemy_id.starts_with("enemy_1331_cbsisy") {
+                    continue;
+                }
+                for idx_cb in 0..self.debris_positions.len() {
+                    if self.debris_push_cds.get(idx_cb).copied().unwrap_or(0.0) > 0.0 {
+                        continue;
+                    }
+                    let (dr_cb, dc_cb) = self.debris_positions[idx_cb];
+                    if (dr_cb - er_cb).abs() + (dc_cb - ec_cb).abs() == 1 {
+                        let (vdr_cb, vdc_cb) = (dr_cb - er_cb, dc_cb - ec_cb);
+                        let (mut rd_cb, mut cd_cb) = (dr_cb, dc_cb);
+                        let mut trav_cb: Vec<(i32, i32)> = Vec::new();
+                        loop {
+                            let nr = rd_cb + vdr_cb;
+                            let nc = cd_cb + vdc_cb;
+                            if nr >= 0 && nr < rows && nc >= 0 && nc < cols
+                                && self.stage.cell(nr, nc).map_or(false, |cl| cl.is_ristar_road)
+                                && !self.debris_positions.contains(&(nr, nc))
+                            {
+                                rd_cb = nr;
+                                cd_cb = nc;
+                                trav_cb.push((rd_cb, cd_cb));
+                            } else {
+                                break;
+                            }
+                        }
+                        if !trav_cb.is_empty() {
+                            self.debris_positions[idx_cb] = (rd_cb, cd_cb);
+                            if idx_cb < self.debris_push_cds.len() {
+                                self.debris_push_cds[idx_cb] = 2.0;
+                            }
+                            let mut hit_cb: Vec<usize> = Vec::new();
+                            for (tr, tc) in trav_cb {
+                                for &ep_id in &live_copy {
+                                    if hit_cb.contains(&ep_id) {
+                                        continue;
+                                    }
+                                    let ep = &self.enemies[ep_id];
+                                    let sp_ep = &self.stage.enemy_specs[ep.spec_idx];
+                                    if ep.alive && !sp_ep.is_untargetable && !ep.invisible && ep.revive_invuln <= 0.0
+                                        && (ep.row - tr as f64).hypot(ep.col - tc as f64) <= 0.85
+                                    {
+                                        hit_cb.push(ep_id);
+                                        let dmg = if sp_ep.enemy_id.starts_with("enemy_1543_cstlrs") { 750.0 } else { 1500.0 };
+                                        self.damage_enemy(ep_id, dmg, DamageType::True, None);
+                                        if !self.stage.enemy_specs[self.enemies[ep_id].spec_idx].stun_immune {
+                                            self.enemies[ep_id].stun_left = self.enemies[ep_id].stun_left.max(3.0);
+                                        }
+                                    }
+                                }
+                            }
+                            cb_pushed = true;
+                        }
+                    }
+                }
+            }
+            if cb_pushed {
+                self.reroute_for_crates();
+            }
+        }
+
+        // 5) Ch.12 Norport civilian verification -> expand dynamic max_dp
+        if self.max_dp_ceil > self.max_dp {
+            for &eid in &live_copy {
+                let e = &self.enemies[eid];
+                if !e.alive || e.civilian_verified || !self.stage.enemy_specs[e.spec_idx].is_norport_civilian {
+                    continue;
+                }
+                let near_ally = dep_copy.iter().any(|&auid| {
+                    let a = &self.allies[auid];
+                    !a.spec.is_trap && (a.row as f64 - e.row).hypot(a.col as f64 - e.col) <= 1.5
+                });
+                if near_ally {
+                    let gain = self.stage.enemy_specs[e.spec_idx].civilian_max_cost_gain.max(2.0);
+                    self.enemies[eid].civilian_verified = true;
+                    self.max_dp = (self.max_dp + gain).min(self.max_dp_ceil);
+                }
+            }
+        }
+
+        // 6) Ch.16 Miner Guerrillas movement, blocking, and melee combat
+        for m in &mut self.miners {
+            if !m.alive {
+                continue;
+            }
+            if m.atk_cd > 0.0 {
+                m.atk_cd = (m.atk_cd - dt).max(0.0);
+            }
+        }
+        for &eid in &live_copy {
+            self.enemies[eid].miner_blockers_cnt = 0;
+        }
+        for mi in 0..self.miners.len() {
+            if !self.miners[mi].alive {
+                continue;
+            }
+            let (mr, mc) = (self.miners[mi].row, self.miners[mi].col);
+            let mut target_eid: Option<usize> = self.miners[mi].engaged_eid.filter(|&eid| {
+                let e = &self.enemies[eid];
+                e.alive && !self.stage.enemy_specs[e.spec_idx].is_untargetable && (e.row - mr).hypot(e.col - mc) <= 1.15
+            });
+            if target_eid.is_none() {
+                let mut best_d = 0.95;
+                for &eid in &live_copy {
+                    let e = &self.enemies[eid];
+                    let sp = &self.stage.enemy_specs[e.spec_idx];
+                    if !e.alive || sp.is_untargetable || sp.motion == MotionMode::Fly {
+                        continue;
+                    }
+                    let d = (e.row - mr).hypot(e.col - mc);
+                    if d <= best_d {
+                        best_d = d;
+                        target_eid = Some(eid);
+                    }
+                }
+            }
+            self.miners[mi].engaged_eid = target_eid;
+            if let Some(teid) = target_eid {
+                self.enemies[teid].miner_blockers_cnt += 1;
+                if self.miners[mi].atk_cd <= 0.0 {
+                    let (e_atk, tdef, tres, _, _) = self.enemy_eff_stats(teid);
+                    let mdmg = calc_damage(self.miners[mi].atk, DamageType::Physical, tdef, tres);
+                    self.damage_enemy(teid, mdmg, DamageType::Physical, None);
+                    let m_in = calc_damage(e_atk * 0.5, DamageType::Physical, self.miners[mi].def, 0.0);
+                    self.miners[mi].hp -= m_in;
+                    self.miners[mi].atk_cd = 1.5;
+                }
+            } else if let Some(ridx) = self.miners[mi].route_idx {
+                if let Some(rt) = self.stage.routes.get(ridx) {
+                    if self.miners[mi].step_idx + 1 < rt.steps.len() {
+                        let nxt = &rt.steps[self.miners[mi].step_idx + 1];
+                        let dx = nxt.col - mc;
+                        let dy = nxt.row - mr;
+                        let dist = dx.hypot(dy);
+                        let step_d = 0.35 * dt;
+                        if dist <= step_d + 1e-6 {
+                            self.miners[mi].col = nxt.col;
+                            self.miners[mi].row = nxt.row;
+                            self.miners[mi].step_idx += 1;
+                        } else {
+                            self.miners[mi].col += (dx / dist) * step_d;
+                            self.miners[mi].row += (dy / dist) * step_d;
+                        }
+                    }
+                }
+            }
+        }
+        self.miners.retain(|m| m.alive && m.hp > 0.0);
+
+        // 7) Kjerag Big-Horned Ruul (`enemy_10144_xdelk*`) horn-clash charge when blocked
+        for &eid in &live_copy {
+            let (cd_spec, dur_spec, stun_spec) = {
+                let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+                (sp.elk_charge_cd, sp.elk_charge_dur, sp.elk_charge_stun)
+            };
+            if cd_spec <= 0.0 || !self.enemies[eid].alive {
+                continue;
+            }
+            let interrupted = self.enemies[eid].stun_left > 0.0
+                || self.enemies[eid].frozen_left > 0.0
+                || self.enemies[eid].sleep_left > 0.0
+                || self.enemies[eid].unbalance_left > 0.0;
+            if interrupted {
+                self.enemies[eid].elk_charge_progress = 0.0;
+                self.enemies[eid].elk_charge_cd_left = cd_spec;
+                continue;
+            }
+            if self.enemies[eid].elk_charge_cd_left > 0.0 {
+                self.enemies[eid].elk_charge_cd_left = (self.enemies[eid].elk_charge_cd_left - dt).max(0.0);
+                continue;
+            }
+            let blk_u = self.enemies[eid].blocked_by_uid;
+            if blk_u >= 0 {
+                self.enemies[eid].elk_charge_progress += dt;
+                if self.enemies[eid].elk_charge_progress >= dur_spec.max(1.0) {
+                    self.enemies[eid].elk_charge_progress = 0.0;
+                    self.enemies[eid].elk_charge_cd_left = cd_spec;
+                    let (e_atk, _, _, _, _) = self.enemy_eff_stats(eid);
+                    let bu = blk_u as usize;
+                    self.apply_damage_to_ally(bu, e_atk * 1.8, DamageType::Physical, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                    if self.allies[bu].hp > 0.0 && stun_spec > 0.0 {
+                        self.allies[bu].stun_left = self.allies[bu].stun_left.max(stun_spec);
+                    }
+                }
+            } else {
+                self.enemies[eid].elk_charge_progress = 0.0;
+            }
+        }
     }
 
     #[inline]
@@ -1014,6 +2091,7 @@ impl SimWorld {
         orig_steps: &[RouteStepSpec],
         start_idx: usize,
         start_xy_override: Option<(i32, i32)>,
+        force_recompute: bool,
     ) -> Option<Vec<RouteStepSpec>> {
         if start_idx >= orig_steps.len() {
             return None;
@@ -1028,7 +2106,7 @@ impl SimWorld {
             if st.teleport_jump && (i - 1) > *anchors.last().unwrap() {
                 anchors.push(i - 1);
             }
-            if st.wait_sec > 0.0 || st.wait_until_play_time > 0.0 || st.teleport_jump {
+            if st.is_checkpoint || st.wait_sec > 0.0 || st.wait_until_play_time > 0.0 || st.teleport_jump {
                 if !crate_mask.contains(st.row.round() as i32, st.col.round() as i32) && i > *anchors.last().unwrap() {
                     anchors.push(i);
                 }
@@ -1064,6 +2142,7 @@ impl SimWorld {
                         wait_sec: w0,
                         teleport_jump: false,
                         wait_until_play_time: wu0,
+                        is_checkpoint: if is_live_start { false } else { a0.is_checkpoint },
                     },
                     a1.clone(),
                 ]
@@ -1072,13 +2151,14 @@ impl SimWorld {
                     .iter()
                     .any(|s| crate_mask.contains(s.row.round() as i32, s.col.round() as i32));
                 let orig_p0 = (a0.col.round() as i32, a0.row.round() as i32);
-                if !seg_hits && (!is_live_start || p0 == orig_p0) {
+                if !force_recompute && !seg_hits && (!is_live_start || p0 == orig_p0) {
                     let mut v = seg.to_vec();
                     if is_live_start {
                         v[0].col = p0.0 as f64;
                         v[0].row = p0.1 as f64;
                         v[0].wait_sec = 0.0;
                         v[0].wait_until_play_time = 0.0;
+                        v[0].is_checkpoint = false;
                     }
                     v
                 } else {
@@ -1098,6 +2178,7 @@ impl SimWorld {
                                     wait_sec: w0,
                                     teleport_jump: false,
                                     wait_until_play_time: wu0,
+                                    is_checkpoint: if is_live_start { false } else { a0.is_checkpoint },
                                 }
                             } else if k + 1 == plen {
                                 RouteStepSpec {
@@ -1106,6 +2187,7 @@ impl SimWorld {
                                     wait_sec: a1.wait_sec,
                                     teleport_jump: a1.teleport_jump,
                                     wait_until_play_time: a1.wait_until_play_time,
+                                    is_checkpoint: a1.is_checkpoint,
                                 }
                             } else {
                                 RouteStepSpec {
@@ -1114,6 +2196,7 @@ impl SimWorld {
                                     wait_sec: 0.0,
                                     teleport_jump: false,
                                     wait_until_play_time: 0.0,
+                                    is_checkpoint: false,
                                 }
                             }
                         })
@@ -1140,7 +2223,7 @@ impl SimWorld {
         let mut crate_mask = GridMask::new(rows, cols);
         let mut any_crate = false;
         for d in &self.devices {
-            if d.active && !d.triggered && matches!(d.kind, DeviceKind::Crate | DeviceKind::Pillar | DeviceKind::Shelter) {
+            if d.active && !d.triggered && matches!(d.kind, DeviceKind::Crate | DeviceKind::Pillar | DeviceKind::Shelter | DeviceKind::Rubble) {
                 crate_mask.set(d.row, d.col);
                 any_crate = true;
             }
@@ -1156,8 +2239,61 @@ impl SimWorld {
         let n_base_routes = self.stage.routes.len();
         if !any_crate {
             if let Some(ref mut lroutes) = self.live_routes {
+                if self.route_detoured.len() < lroutes.len() {
+                    self.route_detoured.resize(lroutes.len(), false);
+                }
+                let tiles = &self.stage.tiles;
+                // Compute new routes for live detoured enemies FIRST while `lroutes` still holds their actual detoured routes!
+                let mut new_enemy_routes: Vec<(usize, RouteSpec)> = Vec::new();
+                for (ei, e) in self.enemies.iter().enumerate() {
+                    if !e.alive || e.invisible || !e.was_detoured {
+                        continue;
+                    }
+                    let rt = &lroutes[e.route_idx];
+                    if rt.motion != MotionMode::Walk || rt.steps.len() < 2 || e.step_idx + 1 >= rt.steps.len() {
+                        continue;
+                    }
+                    let cur_xy = (e.col.round() as i32, e.row.round() as i32);
+                    if let Some(steps) = Self::reroute_steps_around_crates(
+                        tiles,
+                        rows,
+                        cols,
+                        &crate_mask,
+                        &rt.steps,
+                        e.step_idx,
+                        Some(cur_xy),
+                        true,
+                    ) {
+                        let plen = steps.len();
+                        let mut cum = vec![0.0; plen];
+                        for i in (0..plen - 1).rev() {
+                            let dx = steps[i + 1].col - steps[i].col;
+                            let dy = steps[i + 1].row - steps[i].row;
+                            cum[i] = cum[i + 1] + if steps[i + 1].teleport_jump { 0.0 } else { dx.hypot(dy) };
+                        }
+                        new_enemy_routes.push((
+                            ei,
+                            RouteSpec {
+                                route_index: -1,
+                                motion: MotionMode::Walk,
+                                steps,
+                                cum_dist_from_end: cum,
+                                ends_at_defense_goal: rt.ends_at_defense_goal,
+                            },
+                        ));
+                    }
+                }
                 for r_idx in 0..n_base_routes {
                     lroutes[r_idx] = self.stage.routes[r_idx].clone();
+                }
+                self.route_detoured[..n_base_routes].fill(false);
+                for (ei, nrt) in new_enemy_routes {
+                    let new_idx = lroutes.len();
+                    lroutes.push(nrt);
+                    self.route_detoured.push(false);
+                    self.enemies[ei].route_idx = new_idx;
+                    self.enemies[ei].step_idx = 0;
+                    self.enemies[ei].was_detoured = false;
                 }
             }
             return;
@@ -1167,6 +2303,9 @@ impl SimWorld {
         }
         let tiles = &self.stage.tiles;
         if let Some(ref mut lroutes) = self.live_routes {
+            if self.route_detoured.len() < lroutes.len() {
+                self.route_detoured.resize(lroutes.len(), false);
+            }
             // 1) Reroute LIVE enemies FIRST against their current unmutated routes, preserving checkpoints & waits!
             let mut new_enemy_routes: Vec<(usize, RouteSpec)> = Vec::new();
             for (ei, e) in self.enemies.iter().enumerate() {
@@ -1180,13 +2319,20 @@ impl SimWorld {
                 let hits_crate = rt.steps[(e.step_idx + 1)..]
                     .iter()
                     .any(|st| crate_mask.contains(st.row.round() as i32, st.col.round() as i32));
-                if !hits_crate {
+                if !hits_crate && !e.was_detoured {
                     continue;
                 }
                 let cur_xy = (e.col.round() as i32, e.row.round() as i32);
-                if let Some(steps) =
-                    Self::reroute_steps_around_crates(tiles, rows, cols, &crate_mask, &rt.steps, e.step_idx, Some(cur_xy))
-                {
+                if let Some(steps) = Self::reroute_steps_around_crates(
+                    tiles,
+                    rows,
+                    cols,
+                    &crate_mask,
+                    &rt.steps,
+                    e.step_idx,
+                    Some(cur_xy),
+                    e.was_detoured,
+                ) {
                     let plen = steps.len();
                     let mut cum = vec![0.0; plen];
                     for i in (0..plen - 1).rev() {
@@ -1209,8 +2355,10 @@ impl SimWorld {
             for (ei, nrt) in new_enemy_routes {
                 let new_idx = lroutes.len();
                 lroutes.push(nrt);
+                self.route_detoured.push(true);
                 self.enemies[ei].route_idx = new_idx;
                 self.enemies[ei].step_idx = 0;
+                self.enemies[ei].was_detoured = true;
             }
 
             // 2) Reroute template routes [0..n_base_routes] from ORIGINAL base routes so opened pillars/moved debris unblock cleanly!
@@ -1218,6 +2366,7 @@ impl SimWorld {
                 let rt_base = &self.stage.routes[r_idx];
                 if rt_base.motion != MotionMode::Walk || rt_base.steps.len() < 2 {
                     lroutes[r_idx] = rt_base.clone();
+                    self.route_detoured[r_idx] = false;
                     continue;
                 }
                 let hits_crate = rt_base
@@ -1226,6 +2375,7 @@ impl SimWorld {
                     .any(|st| crate_mask.contains(st.row.round() as i32, st.col.round() as i32));
                 if !hits_crate {
                     lroutes[r_idx] = rt_base.clone();
+                    self.route_detoured[r_idx] = false;
                     continue;
                 }
                 if let Some(steps) = Self::reroute_steps_around_crates(
@@ -1236,6 +2386,7 @@ impl SimWorld {
                     &rt_base.steps,
                     0,
                     None,
+                    false,
                 ) {
                     let plen = steps.len();
                     let mut cum = vec![0.0; plen];
@@ -1251,8 +2402,10 @@ impl SimWorld {
                         cum_dist_from_end: cum,
                         ends_at_defense_goal: rt_base.ends_at_defense_goal,
                     };
+                    self.route_detoured[r_idx] = true;
                 } else {
                     lroutes[r_idx] = rt_base.clone();
+                    self.route_detoured[r_idx] = false;
                 }
             }
         }
@@ -1447,6 +2600,9 @@ impl SimWorld {
             return base;
         }
         let mut delta = self.next_deploy_cost_discount;
+        if self.fate_blessing_left > 0.0 && self.stage.fate_cost_delta < 0.0 {
+            delta += self.stage.fate_cost_delta;
+        }
         if !a.spec.profession.is_empty() {
             for al in &self.allies {
                 if al.deployed
@@ -1479,7 +2635,7 @@ impl SimWorld {
         if a.spec.is_token && (a.spec.owner_uid < 0 || !self.allies[a.spec.owner_uid as usize].deployed) {
             return false;
         }
-        if a.spec.uses_deploy_limit && self.active_deploy_used() >= self.stage.char_limit {
+        if a.spec.uses_deploy_limit && self.active_deploy_used() >= self.stage.char_limit + self.char_limit_bonus {
             return false;
         }
         self.dp >= self.effective_deploy_cost(uid)
@@ -1526,6 +2682,48 @@ impl SimWorld {
     }
 
     #[inline]
+    fn active_tide_info(&self) -> (bool, f64) {
+        let mut ht_on = false;
+        let mut ht_dps = 0.0_f64;
+        for d in &self.devices {
+            if d.kind == DeviceKind::TideCtrl && d.active && !d.triggered {
+                ht_on = true;
+                ht_dps = ht_dps.max(if d.value > 0.0 { d.value } else { 40.0 });
+            }
+        }
+        (ht_on, ht_dps)
+    }
+
+    fn is_sandstorm_sheltered(&self, r_s: i32, c_s: i32, wind_dir: i32) -> bool {
+        const DIR_VECS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        let (wdr, wdc) = DIR_VECS[(wind_dir.rem_euclid(4)) as usize];
+        let is_blocker = |rr: i32, cc: i32| -> bool {
+            self.devices.iter().any(|d| {
+                d.active
+                    && !d.triggered
+                    && matches!(d.kind, DeviceKind::Rubble | DeviceKind::Reinforce)
+                    && d.row == rr
+                    && d.col == cc
+            })
+        };
+        if is_blocker(r_s, c_s) {
+            return true;
+        }
+        let mut kr = r_s - wdr;
+        let mut kc = c_s - wdc;
+        while kr >= 0 && kr < self.stage.rows && kc >= 0 && kc < self.stage.cols {
+            if is_blocker(kr, kc) {
+                return true;
+            }
+            if self.stage.cell(kr, kc).map_or(false, |cl| cl.is_wall) {
+                return true;
+            }
+            kr -= wdr;
+            kc -= wdc;
+        }
+        false
+    }
+
     fn enemy_eff_stats(&self, eid: usize) -> (f64, f64, f64, f64, f64) {
         let en = &self.enemies[eid];
         let sp = &self.stage.enemy_specs[en.spec_idx];
@@ -1536,6 +2734,17 @@ impl SimWorld {
         let mut res_m = 1.0;
         let mut aspd_v = sp.attack_speed;
         let mut spd_v = en.speed_override.unwrap_or(sp.move_speed);
+        if en.prism_debuff_left > 0.0 && self.stage.prism_enemy_aspd_debuff < 0.0 {
+            aspd_v += self.stage.prism_enemy_aspd_debuff;
+        }
+        if en.courage_left > 0.0 {
+            aspd_v += sp.courage_aspd;
+            spd_v += sp.courage_ms;
+        }
+        if self.stage.mujica_light_env && !self.is_mujica_lit(en.row, en.col) {
+            aspd_v += self.stage.mujica_enemy_aspd_buff;
+            spd_v += self.stage.mujica_enemy_ms_buff;
+        }
         let mut bat_base = sp.base_attack_time;
 
         if sp.has_phase_revive && !en.no_revive && !en.revived_once {
@@ -1589,6 +2798,19 @@ impl SimWorld {
             eff_atk *= 0.50;
         }
         let mut eff_def = (sp.defense * def_m + def_flat_add).max(0.0);
+        if self.stage.enemy_cancelable_def_buff > 0.0
+            && (en.altar_enhanced
+                || self.sentinel_alerted
+                || (sp.enrage_hp_ratio > 0.0 && hp_ratio <= sp.enrage_hp_ratio)
+                || en.souls_absorbed > 0)
+        {
+            eff_def += self.stage.enemy_cancelable_def_buff;
+        }
+        if en.def_res_stripped {
+            eff_def = 0.0;
+        } else {
+            eff_def *= en.def_perm_mult.max(0.05);
+        }
         if en.shred_left > 0.0 {
             eff_def = ((eff_def - en.def_shred_flat) * (1.0 - en.def_shred_pct).max(0.0)).max(0.0);
         }
@@ -1602,7 +2824,11 @@ impl SimWorld {
         } else {
             0.0
         };
-        let mut eff_res = sp.magic_resistance * res_m + refrac;
+        let mut eff_res = if en.def_res_stripped {
+            0.0
+        } else {
+            sp.magic_resistance * res_m + refrac
+        };
         if en.shred_left > 0.0 {
             eff_res = ((eff_res - en.res_shred_flat) * (1.0 - en.res_shred_pct).max(0.0)).max(0.0);
         }
@@ -1615,6 +2841,12 @@ impl SimWorld {
         eff_res = eff_res.clamp(0.0, 95.0);
         if en.cold_left > 0.0 {
             aspd_v = (aspd_v - 30.0).max(20.0);
+        }
+        if self.active_tide_info().0 && sp.motion != MotionMode::Fly {
+            aspd_v = (aspd_v - 60.0).max(20.0);
+        }
+        if en.barrier_hp > 0.0 && sp.barrier_aspd_bonus > 0.0 {
+            aspd_v = (aspd_v + sp.barrier_aspd_bonus).max(20.0);
         }
         let eff_bat = (bat_base / (aspd_v / 100.0).max(0.2)).max(0.35);
         (eff_atk, eff_def, eff_res, eff_bat, spd_v)
@@ -1696,22 +2928,53 @@ impl SimWorld {
         r_val.clamp(0.0, 95.0)
     }
 
-    fn apply_cold_to_ally(&mut self, uid: usize, dur: f64) {
-        let al = &mut self.allies[uid];
-        if al.spec.is_trap || !al.deployed || dur <= 0.0 {
+    fn apply_cold_to_ally(&mut self, uid: usize, dur: f64, attacker_eid: Option<usize>) {
+        if self.allies[uid].spec.is_trap || !self.allies[uid].deployed || dur <= 0.0 {
             return;
         }
         // Authentic Arknights: Cold does NOT refresh or extend an active Freeze!
-        if al.frozen_left > 0.0 {
+        if self.allies[uid].frozen_left > 0.0 {
             return;
         }
-        let eff_dur = dur.min(5.0) * if al.status_res_left > 0.0 { 0.5 } else { 1.0 };
-        if al.cold_left > 0.0 {
-            al.frozen_left = al.frozen_left.max(eff_dur);
-            al.cold_left = 0.0;
+        let eff_dur = dur.min(5.0) * if self.allies[uid].status_res_left > 0.0 { 0.5 } else { 1.0 };
+        if self.allies[uid].cold_left > 0.0 {
+            let neg_dp = self.allies[uid].spec.merchant_cc_negate_dp;
+            let ctr_st = self.allies[uid].spec.merchant_cc_counter_stun;
+            if neg_dp > 0.0 && self.allies[uid].merchant_cc_cd <= 0.0 && self.dp >= 5.0 {
+                self.dp -= neg_dp;
+                self.allies[uid].merchant_cc_cd = 1.0;
+                self.allies[uid].cold_left = 0.0;
+                if let Some(aeid) = attacker_eid {
+                    if self.enemies[aeid].alive && !self.stage.enemy_specs[self.enemies[aeid].spec_idx].stun_immune {
+                        self.enemies[aeid].stun_left = self.enemies[aeid].stun_left.max(ctr_st);
+                    }
+                }
+                return;
+            }
+            self.allies[uid].frozen_left = self.allies[uid].frozen_left.max(eff_dur);
+            self.allies[uid].cold_left = 0.0;
         } else {
-            al.cold_left = al.cold_left.max(eff_dur);
+            self.allies[uid].cold_left = self.allies[uid].cold_left.max(eff_dur);
         }
+    }
+
+    fn apply_stun_to_ally(&mut self, uid: usize, dur: f64, attacker_eid: Option<usize>) {
+        if self.allies[uid].spec.is_trap || !self.allies[uid].deployed || dur <= 0.0 {
+            return;
+        }
+        let neg_dp = self.allies[uid].spec.merchant_cc_negate_dp;
+        let ctr_st = self.allies[uid].spec.merchant_cc_counter_stun;
+        if neg_dp > 0.0 && self.allies[uid].merchant_cc_cd <= 0.0 && self.dp >= 5.0 {
+            self.dp -= neg_dp;
+            self.allies[uid].merchant_cc_cd = 1.0;
+            if let Some(aeid) = attacker_eid {
+                if self.enemies[aeid].alive && !self.stage.enemy_specs[self.enemies[aeid].spec_idx].stun_immune {
+                    self.enemies[aeid].stun_left = self.enemies[aeid].stun_left.max(ctr_st);
+                }
+            }
+            return;
+        }
+        self.allies[uid].stun_left = self.allies[uid].stun_left.max(dur);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1761,8 +3024,48 @@ impl SimWorld {
             if self.allies[uid].frozen_left > 0.0 && asp.frozen_target_atk_mult > 1.0 {
                 eff_raw *= asp.frozen_target_atk_mult;
             }
+            if asp.is_norport_spy && !self.enemies[aeid].spy_first_hit_done && asp.spy_first_hit_scale > 1.0 {
+                eff_raw *= asp.spy_first_hit_scale;
+                self.enemies[aeid].spy_first_hit_done = true;
+            }
+            if self.stage.steam_env {
+                let (er_st, ec_st) = enemy_tile_rc(self.enemies[aeid].row, self.enemies[aeid].col);
+                if self.steam_at(er_st, ec_st) == 2 {
+                    eff_raw *= 1.25;
+                }
+            }
         }
         let mut dmg = calc_damage(eff_raw, dmg_type, eff_def, eff_res);
+        if dmg_type != DamageType::True {
+            if let Some(aeid) = attacker_eid {
+                if self.has_terrain_dmg_ctrl {
+                    let (er_e, ec_e) = enemy_tile_rc(self.enemies[aeid].row, self.enemies[aeid].col);
+                    let el_e = self.tile_elev(er_e, ec_e);
+                    let el_a = self.tile_elev(self.allies[uid].row, self.allies[uid].col);
+                    if el_e > el_a {
+                        dmg *= 1.30;
+                    } else if el_e < el_a {
+                        dmg *= 0.70;
+                    }
+                }
+                let eyy = self.enemies[aeid].yin_yang;
+                let ayy = self.ally_yinyang(uid);
+                if eyy >= 0 && ayy >= 0 {
+                    dmg *= if eyy == ayy { 0.60 } else { 1.40 };
+                }
+            }
+        }
+        if self.stage.steam_env && !is_dot_tick && self.steam_at(self.allies[uid].row, self.allies[uid].col) == 1 {
+            dmg *= 0.65;
+        }
+        if self.has_fountain_dev && !is_dot_tick {
+            if let Some(aeid) = attacker_eid {
+                let (er_f, ec_f) = enemy_tile_rc(self.enemies[aeid].row, self.enemies[aeid].col);
+                if self.fragrance_tiles.contains(er_f, ec_f) {
+                    dmg *= 0.60;
+                }
+            }
+        }
 
         // Glass shield flat threshold (Lin T1 / S3)
         let dmg_thresh = self.allies[uid].spec.talent_dmg_threshold;
@@ -1782,6 +3085,7 @@ impl SimWorld {
         let on_dmg_cold = self.allies[uid].spec.talent_on_damaged_cold_sec;
         let reflect_scale = self.allies[uid].spec.talent_reflect_atk_scale;
         let reflect_phys = self.allies[uid].spec.talent_reflect_is_physical;
+        let reflect_true = self.allies[uid].spec.talent_reflect_is_true;
         let sk_ref_scale = self.allies[uid].spec.skill_reflect_atk_scale;
         let sk_ref_phys = self.allies[uid].spec.skill_reflect_is_physical;
         let sk_ref_def = self.allies[uid].spec.skill_reflect_uses_def;
@@ -1803,11 +3107,18 @@ impl SimWorld {
                     let (_, r_def, r_res, _, _) = self.enemy_eff_stats(aeid);
                     let al = &self.allies[uid];
                     let r_atk_base = if al.spec.is_liberator {
-                        al.spec.base_atk * (1.0 + 2.0 * al.liberator_charge)
+                        let lib_m = if sk_on { al.spec.liberator_skill_trait_mult } else { 1.0 };
+                        al.spec.base_atk * (1.0 + 2.0 * al.liberator_charge * lib_m)
                     } else {
                         al.spec.base_atk
                     };
-                    let r_dt = if reflect_phys { DamageType::Physical } else { DamageType::Arts };
+                    let r_dt = if reflect_true {
+                        DamageType::True
+                    } else if reflect_phys {
+                        DamageType::Physical
+                    } else {
+                        DamageType::Arts
+                    };
                     let r_dmg = calc_damage(r_atk_base * reflect_scale, r_dt, r_def, r_res);
                     self.apply_enemy_hp_loss(aeid, r_dmg, 1.0, false);
                 }
@@ -1822,7 +3133,7 @@ impl SimWorld {
                         } else {
                             al.spec.active_atk
                         };
-                        eff_a + self.buffs.insp_atk[uid]
+                        eff_a * self.buffs.blower_atk_mult[uid] + self.buffs.insp_atk[uid]
                     };
                     let r_dt_s = if sk_ref_phys { DamageType::Physical } else { DamageType::Arts };
                     let r_dmg_s = calc_damage(r_base_s * sk_ref_scale, r_dt_s, r_def, r_res);
@@ -1882,14 +3193,18 @@ impl SimWorld {
             }
         }
 
-        // Absorb Barrier (Penance T1 + T2 thorns)
+        // Absorb Barrier (Penance T1 + T2 thorns using effective active ATK)
         if self.allies[uid].barrier_hp > 0.0 {
             let thorns_scale = self.allies[uid].spec.barrier_thorns_atk_scale;
             if thorns_scale > 0.0 {
                 if let Some(aeid) = attacker_eid {
                     if self.enemies[aeid].alive {
                         let (_, _, a_res, _, _) = self.enemy_eff_stats(aeid);
-                        let b_atk = self.allies[uid].spec.base_atk;
+                        let b_atk = if sk_on {
+                            self.allies[uid].spec.active_atk
+                        } else {
+                            self.allies[uid].spec.base_atk
+                        } * self.buffs.blower_atk_mult[uid] + self.buffs.insp_atk[uid];
                         let th_dmg = calc_damage(b_atk * thorns_scale, DamageType::Arts, 0.0, a_res);
                         self.apply_enemy_hp_loss(aeid, th_dmg, 1.0, false);
                     }
@@ -2040,7 +3355,7 @@ impl SimWorld {
                         self.allies[uid].base_mask.clone()
                     };
                     let live_copy = self.live_eids.clone();
-                    for eid in live_copy {
+                    for &eid in &live_copy {
                         let ok = {
                             let e = &self.enemies[eid];
                             e.alive
@@ -2065,13 +3380,33 @@ impl SimWorld {
         dmg_type: DamageType,
         attacker_uid: Option<usize>,
     ) {
+        self.damage_enemy_ex(eid, raw_dmg, dmg_type, attacker_uid, false);
+    }
+
+    fn damage_enemy_ex(
+        &mut self,
+        eid: usize,
+        raw_dmg: f64,
+        dmg_type: DamageType,
+        attacker_uid: Option<usize>,
+        ignore_dodge: bool,
+    ) {
         let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
         let reflect_scale = sp.reflect_damage_scale;
         let phys_hr = sp.phys_hitrate;
         let arts_hr = sp.arts_hitrate;
         let dmg_red = sp.damage_reduction;
         let dmg_red_unblk_only = sp.dmg_red_only_unblocked;
-        let carnival_dr_off = self.has_carnival_env && self.t >= 20.0 && sp.carnival_disables_dr;
+        let carnival_dr_off = self.has_carnival_env && self.t >= self.carnival_start_t && sp.carnival_disables_dr;
+        let gems_dr_off = sp.dmg_red_requires_gems
+            && !self
+                .enemies
+                .iter()
+                .any(|eg| eg.alive && self.stage.enemy_specs[eg.spec_idx].is_crystal_gem);
+        let revive_dr_off = sp.dmg_red_only_after_revive && !self.enemies[eid].revived_once;
+        let barrier_dr_off = sp.dmg_red_only_with_barrier && self.enemies[eid].barrier_hp <= 0.0;
+        let dormant_dr_off = sp.dmg_red_only_dormant && self.enemies[eid].dormant_left <= 0.0;
+        let barrel_dr_off = sp.barrel_disables_dr && self.enemies[eid].barrel_dr_stripped;
         let (er_dm, ec_dm) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
         let in_cam_dm = self.has_camera_dev && self.camera_zone.contains(er_dm, ec_dm);
         let cam_dr_off = sp.camera_zone_disables_dr && in_cam_dm;
@@ -2110,7 +3445,7 @@ impl SimWorld {
                     || e_chk.silenced_left > 0.0);
             let unblk_off = sp.evade_only_unblocked && e_chk.blocked_by_uid >= 0;
             let timed_off = sp.evade_duration_sec > 0.0 && e_chk.evade_left <= 0.0;
-            !status_disables && !unblk_off && !timed_off
+            !ignore_dodge && !status_disables && !unblk_off && !timed_off
         };
         if dmg_type == DamageType::Physical {
             if evade_active {
@@ -2121,10 +3456,41 @@ impl SimWorld {
                 dmg_eff *= arts_hr;
             }
         }
+        if dmg_type != DamageType::True {
+            if let Some(auid) = attacker_uid {
+                if self.has_terrain_dmg_ctrl {
+                    let el_a = self.tile_elev(self.allies[auid].row, self.allies[auid].col);
+                    let (er_e, ec_e) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
+                    let el_e = self.tile_elev(er_e, ec_e);
+                    if el_a > el_e {
+                        dmg_eff *= 1.30;
+                    } else if el_a < el_e {
+                        dmg_eff *= 0.70;
+                    }
+                }
+                let ayy = self.ally_yinyang(auid);
+                let eyy = self.enemies[eid].yin_yang;
+                if ayy >= 0 && eyy >= 0 {
+                    dmg_eff *= if ayy == eyy { 0.60 } else { 1.40 };
+                }
+                if sp.has_black_fog && !self.black_fog_zones.is_empty() {
+                    let ar_bf = self.allies[auid].row as f64;
+                    let ac_bf = self.allies[auid].col as f64;
+                    if self.black_fog_zones.iter().any(|&(zr, zc, zrad, _)| (ar_bf - zr).hypot(ac_bf - zc) <= zrad) {
+                        dmg_eff *= (1.0 - sp.black_fog_dmg_res).max(0.05);
+                    }
+                }
+            }
+        }
         if dmg_type != DamageType::True
             && dmg_red > 0.0
             && self.enemies[eid].silenced_left <= 0.0
             && !(dmg_red_unblk_only && self.enemies[eid].blocked_by_uid >= 0)
+            && !gems_dr_off
+            && !revive_dr_off
+            && !barrier_dr_off
+            && !dormant_dr_off
+            && !barrel_dr_off
             && !carnival_dr_off
             && !cam_dr_off
         {
@@ -2191,6 +3557,54 @@ impl SimWorld {
             }
         }
         self.apply_enemy_hp_loss(eid, dmg_eff, 1.0, false);
+        if let Some(auid_bf) = attacker_uid {
+            if dmg_eff > 0.0 {
+                self.enemies[eid].last_attacker_rc = (
+                    self.allies[auid_bf].row as f64,
+                    self.allies[auid_bf].col as f64,
+                );
+            }
+        }
+        let (bf_has, bf_rad, bf_aspd) = {
+            let sp_bf = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+            (sp_bf.has_black_fog, sp_bf.black_fog_radius, sp_bf.black_fog_aspd)
+        };
+        if bf_has && self.enemies[eid].hp > 0.0 {
+            let (bf_hr, bf_rev, bf_st, bf_att, bf_er, bf_ec) = {
+                let ebf = &self.enemies[eid];
+                (
+                    ebf.hp / ebf.max_hp.max(1.0),
+                    ebf.revived_once,
+                    ebf.black_fog_stage,
+                    ebf.last_attacker_rc,
+                    ebf.row,
+                    ebf.col,
+                )
+            };
+            let mut drop_bf = false;
+            let mut nxt_st = bf_st;
+            if !bf_rev {
+                if bf_st == 0 && bf_hr <= 0.50 {
+                    nxt_st = 1;
+                    drop_bf = true;
+                }
+            } else {
+                if nxt_st < 2 {
+                    nxt_st = 2;
+                }
+                let p2_thr = [0.75_f64, 0.50, 0.25];
+                let idx_p2 = (nxt_st - 2) as usize;
+                if idx_p2 < p2_thr.len() && bf_hr <= p2_thr[idx_p2] {
+                    nxt_st += 1;
+                    drop_bf = true;
+                }
+            }
+            self.enemies[eid].black_fog_stage = nxt_st;
+            if drop_bf {
+                let (bfr, bfc) = if bf_att.0 >= 0.0 { bf_att } else { (bf_er, bf_ec) };
+                self.black_fog_zones.push((bfr, bfc, bf_rad.max(1.0), bf_aspd));
+            }
+        }
         if ev_dur > 0.0 && ev_hp_trig > 0.0 {
             let en = &mut self.enemies[eid];
             if !en.evade_hp_triggered && en.hp > 0.0 && (en.hp / en.max_hp.max(1.0)) <= ev_hp_trig {
@@ -2205,12 +3619,39 @@ impl SimWorld {
         if dmg <= 0.0 {
             return;
         }
+        if self.enemies[eid].ember_hp_left > 0 {
+            if !is_dot {
+                let h = (hits.round() as i32).max(1);
+                self.enemies[eid].ember_hp_left -= h;
+                if self.enemies[eid].ember_hp_left <= 0 {
+                    self.enemies[eid].ember_hp_left = 0;
+                    self.enemies[eid].revived_once = true;
+                    self.enemies[eid].hp = 0.0;
+                }
+            }
+            return;
+        }
         let one_per_hit = self.stage.enemy_specs[self.enemies[eid].spec_idx].takes_one_damage_per_hit;
         self.enemies[eid].hp -= if one_per_hit {
             if is_dot { dmg.min(hits) } else { hits }
         } else {
             dmg
         };
+    }
+
+    #[inline]
+    fn current_audio_mode(&self) -> i32 {
+        if self.stage.audio_phases.is_empty() {
+            return 0;
+        }
+        let mut acc = 0.0;
+        for &(am, ad) in &self.stage.audio_phases {
+            acc += ad;
+            if self.t < acc {
+                return am;
+            }
+        }
+        self.stage.audio_phases.last().map_or(0, |&(am, _)| am)
     }
 
     fn award_ally_kill_stacks(&mut self, killer_uid: usize) {
@@ -2291,10 +3732,29 @@ impl SimWorld {
                 .retain(|&x| x != eid);
             self.enemies[eid].blocked_by_uid = -1;
         }
+        if self.stage.fate_env {
+            self.add_fate_score(10.0);
+        }
         let e = &mut self.enemies[eid];
         e.charge_time = 0.0;
+        e.elk_charge_progress = 0.0;
         e.atk_cd = e.atk_cd.max(0.35);
         e.shift_wall_stun_sec = e.shift_wall_stun_sec.max(wall_stun);
+        let (sh_stun, sh_brk, sh_imm) = {
+            let sp_s = &self.stage.enemy_specs[e.spec_idx];
+            (sp_s.stun_after_shift_sec, sp_s.shift_breaks_shield_def_pct, sp_s.stun_immune)
+        };
+        if e.hole_timer > 0.0 && !e.hole_awake {
+            e.hole_timer = 0.0;
+            e.hole_awake = true;
+        }
+        if sh_stun > 0.0 && !sh_imm {
+            e.stun_left = e.stun_left.max(sh_stun);
+        }
+        if sh_brk > 0.0 {
+            e.barrier_hp = 0.0;
+            e.def_perm_mult = e.def_perm_mult.min((1.0 - sh_brk).max(0.05));
+        }
 
         match mode {
             ShiftMode::Pull => {
@@ -2512,6 +3972,45 @@ impl SimWorld {
             dormant_awake: false,
             death_spawn_cnt_left: sp.death_spawn_count,
             quicksand_sec: 0.0,
+            souls_absorbed: 0,
+            land_cnt: 0,
+            land_cd: 0.0,
+            land_wait_left: 0.0,
+            is_landed: false,
+            elk_charge_cd_left: if sp.elk_charge_cd > 0.0 { 8.0 } else { 0.0 },
+            elk_charge_progress: 0.0,
+            hole_timer: sp.hole_disguise_sec,
+            hole_awake: sp.hole_disguise_sec <= 0.0,
+            def_perm_mult: 1.0,
+            def_res_stripped: false,
+            spy_first_hit_done: false,
+            first_hit_boom_done: false,
+            civilian_verified: false,
+            storm_boost_stacks: 0,
+            miner_blockers_cnt: 0,
+            ammo_left: sp.enemy_max_ammo,
+            reload_cd: 0.0,
+            ember_hp_left: 0,
+            ember_timer: 0.0,
+            was_detoured: self.route_detoured.get(route_idx).copied().unwrap_or(false),
+            barrel_dr_stripped: false,
+            prism_debuff_left: 0.0,
+            courage_cd_left: if sp.courage_init_cd > 0.0 { sp.courage_init_cd } else { sp.courage_cd },
+            courage_left: 0.0,
+            spin_aoe_cd_left: if sp.spin_aoe_init_cd > 0.0 { sp.spin_aoe_init_cd } else { sp.spin_aoe_cd },
+            spin_aoe_left: 0.0,
+            spin_aoe_tick: 0.0,
+            sky_proj_cd_left: if sp.sky_proj_init_cd > 0.0 { sp.sky_proj_init_cd } else { sp.sky_proj_cd },
+            yin_yang: sp.yin_yang,
+            last_yy_switch_rc: (-1, -1),
+            barrier_refresh_timer: sp.barrier_refresh_cd,
+            black_fog_stage: 0,
+            mark_explode_uid: -1,
+            mark_explode_left: 0.0,
+            mark_explode_atk: 0.0,
+            mark_explode_scale: 0.0,
+            mark_explode_radius: 1.7,
+            last_attacker_rc: (-1.0, -1.0),
             atk_override: None,
             speed_override: None,
             block_cost_override: None,
@@ -2918,7 +4417,7 @@ impl SimWorld {
             // One-time AoE on spawn (Nearl Alter S3, Beeswax S2, Rosmontis S3)
             if spec.spawn_aoe_atk_scale > 0.0 || spec.spawn_stun_sec > 0.0 {
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     if !e.alive || e.invisible || e.revive_invuln > 0.0 {
                         continue;
@@ -3025,6 +4524,29 @@ impl SimWorld {
             if nd_del < 0.0 {
                 self.next_deploy_cost_discount = nd_del;
             }
+            const AV_DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+            let (ar_d, ac_d) = (self.allies[uid].row, self.allies[uid].col);
+            let mut trig_av: Vec<(i32, i32, i32)> = Vec::new();
+            for di in 0..self.devices.len() {
+                if self.devices[di].active && self.devices[di].kind == DeviceKind::AvalancheStatue && self.avalanche_cds[di] <= 0.0 {
+                    let (sr, sc, sdir) = (self.devices[di].row, self.devices[di].col, self.devices[di].direction.rem_euclid(4));
+                    let (dr, dc) = AV_DIRS[sdir as usize];
+                    let (pdr, pdc) = (-dc, dr);
+                    let fwd = (ar_d - sr) * dr + (ac_d - sc) * dc;
+                    let perp = ((ar_d - sr) * pdr + (ac_d - sc) * pdc).abs();
+                    if fwd >= 0 && perp <= 1 {
+                        self.avalanche_gauges[di] += 35.0;
+                        if self.avalanche_gauges[di] >= 100.0 {
+                            self.avalanche_gauges[di] = 0.0;
+                            self.avalanche_cds[di] = 15.0;
+                            trig_av.push((sr, sc, sdir));
+                        }
+                    }
+                }
+            }
+            for (sr, sc, sdir) in trig_av {
+                self.trigger_avalanche_lane(sr, sc, sdir);
+            }
         }
 
         {
@@ -3128,7 +4650,8 @@ impl SimWorld {
                     || u.spec.is_fast_redeploy
                     || u.spec.on_deploy_barrier_ratio > 0.0
                     || u.spec.on_deploy_def_pct > 0.0
-                    || u.spec.on_deploy_aoe_atk_scale > 0.0)
+                    || u.spec.on_deploy_aoe_atk_scale > 0.0
+                    || u.spec.on_deploy_global_heal > 0.0)
         };
         if on_dep_trigger {
             let aoe_scale;
@@ -3176,6 +4699,16 @@ impl SimWorld {
                 u_row = u.row as f64;
                 u_col = u.col as f64;
             }
+            let dep_g_heal = self.allies[uid].spec.on_deploy_global_heal;
+            if dep_g_heal > 0.0 {
+                for a in &mut self.allies {
+                    if a.deployed && !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies {
+                        a.hp = (a.hp + dep_g_heal).min(a.max_hp);
+                    }
+                }
+            }
+            let dep_frag_p = self.allies[uid].spec.on_deploy_fragile_pct;
+            let dep_frag_d = self.allies[uid].spec.on_deploy_fragile_dur;
             if aoe_scale > 0.0 {
                 let w_red = if self
                     .allies
@@ -3187,7 +4720,7 @@ impl SimWorld {
                     0
                 };
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     if !e.alive || e.invisible || e.revive_invuln > 0.0 {
                         continue;
@@ -3209,6 +4742,10 @@ impl SimWorld {
                         self.apply_enemy_hp_loss(eid, hit_d * (aoe_hits as f64), aoe_hits as f64, false);
                         if aoe_stun > 0.0 && !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
                             self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(aoe_stun);
+                        }
+                        if dep_frag_p > 0.0 && dep_frag_d > 0.0 {
+                            self.enemies[eid].fragile_pct = self.enemies[eid].fragile_pct.max(dep_frag_p);
+                            self.enemies[eid].fragile_left = self.enemies[eid].fragile_left.max(dep_frag_d);
                         }
                         if shift_on_dep && self.enemies[eid].hp > 0.0 {
                             self.apply_shift_impulse(uid, eid, w_red);
@@ -3328,7 +4865,7 @@ impl SimWorld {
             };
             let base_atk = self.allies[uid].spec.base_atk;
             let live_copy = self.live_eids.clone();
-            for eid in live_copy {
+            for &eid in &live_copy {
                 let (valid, stun_imm) = {
                     let e = &self.enemies[eid];
                     let esp = &self.stage.enemy_specs[e.spec_idx];
@@ -3482,6 +5019,10 @@ impl SimWorld {
             if prof_bonus > 0.0 {
                 b *= 1.0 + prof_bonus;
             }
+            if self.buffs.atk_pct[uid] > 0.0 {
+                b *= 1.0 + self.buffs.atk_pct[uid];
+            }
+            b *= self.buffs.blower_atk_mult[uid];
             b += self.buffs.insp_atk[uid];
             b * a.spec.anchor_impact_atk_scale
         };
@@ -3490,7 +5031,7 @@ impl SimWorld {
         let mut imp_hits = 0;
 
         let live_copy = self.live_eids.clone();
-        for eid in live_copy {
+        for &eid in &live_copy {
             let e = &self.enemies[eid];
             let esp = &self.stage.enemy_specs[e.spec_idx];
             if !e.alive || e.invisible || e.revive_invuln > 0.0 || (ground_only && esp.motion == MotionMode::Fly) {
@@ -3914,7 +5455,15 @@ impl SimWorld {
                     .any(|d| d.active && !d.triggered && d.row == card.row && d.col == card.col && d.kind == card.kind);
                 let time_ok = card.min_time_sec <= 0.0 || self.t >= card.min_time_sec - 1e-6;
                 let kill_ok = card.min_kills <= 0 || self.killed >= card.min_kills;
-                let eff_res = if matches!(card.kind, DeviceKind::Crate | DeviceKind::BridgeRepair | DeviceKind::Waterproof) {
+                let eff_res = if matches!(
+                    card.kind,
+                    DeviceKind::Crate
+                        | DeviceKind::BridgeRepair
+                        | DeviceKind::Waterproof
+                        | DeviceKind::CandleLamp
+                        | DeviceKind::Canoe
+                        | DeviceKind::YinyangInverter
+                ) {
                     0.0
                 } else {
                     op_dp_reserve
@@ -3930,6 +5479,8 @@ impl SimWorld {
                         level: 1,
                         active: true,
                         unlock_at_sec: 0.0,
+                        unlock_wave_idx: -1,
+                        unlock_rel_sec: 0.0,
                         cd_left: 0.0,
                         triggered: false,
                         charge: 0.0,
@@ -3937,10 +5488,12 @@ impl SimWorld {
                         arm_total: card.arm_sec,
                         value: 2000.0,
                         duration: 0.0,
+                        duration_left: 0.0,
                         is_player_card: true,
                         hp: 0.0,
                         max_hp: 0.0,
                         defense: 0.0,
+                        refund_dp: card.cost * 0.5,
                     });
                     let di_new = self.devices.len() - 1;
                     if self.apply_instant_card_device(di_new) {
@@ -4022,6 +5575,183 @@ impl SimWorld {
                 }
             }
         }
+        if self.has_fountain_dev {
+            self.fragrance_tiles.clear();
+            let rows_f = self.stage.rows;
+            let cols_f = self.stage.cols;
+            for dev in &self.devices {
+                if dev.active && !dev.triggered && dev.kind == DeviceKind::FountainBasin && dev.hp >= dev.max_hp - 1.0 {
+                    for dr in -1..=1 {
+                        for dc in -1..=1 {
+                            let fr = dev.row + dr;
+                            let fc = dev.col + dc;
+                            if fr >= 0 && fr < rows_f && fc >= 0 && fc < cols_f {
+                                self.fragrance_tiles.set(fr, fc);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for &auid in &self.deployed_uids {
+            if self.allies[auid].audio_buff_left > 0.0 {
+                self.allies[auid].audio_buff_left = (self.allies[auid].audio_buff_left - dt).max(0.0);
+                if self.allies[auid].audio_buff_left <= 0.0 {
+                    self.allies[auid].audio_buff_mode = 0;
+                }
+            }
+        }
+        // Wave g12: act49side periodic printing press on tile_character / tile_characterf
+        if self.stage.print_env {
+            self.print_timer -= dt;
+            if self.print_timer <= 1e-6 {
+                self.print_timer = self.stage.print_cd.max(5.0);
+                let pe_dmg = self.stage.print_enemy_dmg;
+                let pa_dmg = self.stage.print_ally_dmg;
+                let n_en_p = self.enemies.len();
+                for eid in 0..n_en_p {
+                    if !self.enemies[eid].alive || self.enemies[eid].invisible || self.enemies[eid].revive_invuln > 0.0 {
+                        continue;
+                    }
+                    let (er_p, ec_p) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
+                    if self.stage.cell(er_p, ec_p).map_or(false, |cl| cl.is_character_tile) {
+                        self.damage_enemy(eid, pe_dmg, DamageType::True, None);
+                    }
+                }
+                let dep_p: Vec<usize> = self.deployed_uids.clone();
+                for auid in dep_p {
+                    let a = &self.allies[auid];
+                    if !a.deployed || a.spec.is_trap || a.skill_invuln_left > 0.0 || a.devoured_by_eid >= 0 {
+                        continue;
+                    }
+                    if self.stage.cell(a.row, a.col).map_or(false, |cl| cl.is_character_tile) {
+                        self.apply_damage_to_ally(auid, pa_dmg, DamageType::Physical, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                    }
+                }
+            }
+        }
+        // Wave g12: high-frequency enemy skills (courage, spin_aoe, sky_proj) & prism debuff decay
+        {
+            let n_en12 = self.enemies.len();
+            let dep_g12: Vec<usize> = self.deployed_uids.clone();
+            for eid in 0..n_en12 {
+                if !self.enemies[eid].alive {
+                    continue;
+                }
+                if self.enemies[eid].prism_debuff_left > 0.0 {
+                    self.enemies[eid].prism_debuff_left = (self.enemies[eid].prism_debuff_left - dt).max(0.0);
+                }
+                if self.enemies[eid].courage_left > 0.0 {
+                    self.enemies[eid].courage_left = (self.enemies[eid].courage_left - dt).max(0.0);
+                }
+                let sp_idx12 = self.enemies[eid].spec_idx;
+                let can_act12 = self.enemies[eid].silenced_left <= 0.0
+                    && self.enemies[eid].stun_left <= 0.0
+                    && self.enemies[eid].frozen_left <= 0.0;
+                let c_cd = self.stage.enemy_specs[sp_idx12].courage_cd;
+                let c_dur = self.stage.enemy_specs[sp_idx12].courage_dur;
+                if c_cd > 0.0 && can_act12 {
+                    self.enemies[eid].courage_cd_left -= dt;
+                    if self.enemies[eid].courage_cd_left <= 1e-6 {
+                        self.enemies[eid].courage_cd_left = c_cd;
+                        self.enemies[eid].courage_left = self.enemies[eid].courage_left.max(c_dur);
+                    }
+                }
+                let sp_cd = self.stage.enemy_specs[sp_idx12].spin_aoe_cd;
+                if sp_cd > 0.0 && can_act12 {
+                    if self.enemies[eid].spin_aoe_left > 0.0 {
+                        self.enemies[eid].spin_aoe_left = (self.enemies[eid].spin_aoe_left - dt).max(0.0);
+                        self.enemies[eid].spin_aoe_tick -= dt;
+                        if self.enemies[eid].spin_aoe_tick <= 1e-6 {
+                            self.enemies[eid].spin_aoe_tick = 1.0;
+                            let s_rad = self.stage.enemy_specs[sp_idx12].spin_aoe_radius.max(0.8);
+                            let s_dmg = self.stage.enemy_specs[sp_idx12].atk * self.stage.enemy_specs[sp_idx12].spin_aoe_scale.max(0.5);
+                            let er12 = self.enemies[eid].row;
+                            let ec12 = self.enemies[eid].col;
+                            for &auid in &dep_g12 {
+                                let a = &self.allies[auid];
+                                if a.deployed && !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                                    if (a.row as f64 - er12).hypot(a.col as f64 - ec12) <= s_rad + 0.4 {
+                                        self.apply_damage_to_ally(auid, s_dmg, DamageType::Physical, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.enemies[eid].spin_aoe_cd_left -= dt;
+                        if self.enemies[eid].spin_aoe_cd_left <= 1e-6 {
+                            self.enemies[eid].spin_aoe_cd_left = sp_cd;
+                            self.enemies[eid].spin_aoe_left = self.stage.enemy_specs[sp_idx12].spin_aoe_dur;
+                            self.enemies[eid].spin_aoe_tick = 0.0;
+                        }
+                    }
+                }
+                let sk_cd = self.stage.enemy_specs[sp_idx12].sky_proj_cd;
+                if sk_cd > 0.0 && can_act12 && !self.enemies[eid].invisible {
+                    self.enemies[eid].sky_proj_cd_left -= dt;
+                    if self.enemies[eid].sky_proj_cd_left <= 1e-6 {
+                        self.enemies[eid].sky_proj_cd_left = sk_cd;
+                        let er12 = self.enemies[eid].row;
+                        let ec12 = self.enemies[eid].col;
+                        let rng12 = (self.stage.enemy_specs[sp_idx12].range_radius + 1.0).max(2.5);
+                        let mut cands: Vec<(i32, i32, usize)> = Vec::new();
+                        for &auid in &dep_g12 {
+                            let a = &self.allies[auid];
+                            if a.deployed && !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                                if (a.row as f64 - er12).hypot(a.col as f64 - ec12) <= rng12 {
+                                    cands.push((self.ally_eff_taunt(auid), a.deploy_order, auid));
+                                }
+                            }
+                        }
+                        cands.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.cmp(&x.1)));
+                        let sk_dmg = self.stage.enemy_specs[sp_idx12].atk * self.stage.enemy_specs[sp_idx12].sky_proj_scale.max(0.3);
+                        for &(_, _, auid) in cands.iter().take(3) {
+                            self.apply_damage_to_ally(auid, sk_dmg, DamageType::Physical, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                        }
+                    }
+                }
+            }
+        }
+        if self.stage.magic_circuit_env {
+            let in_m = (1.0 + self.stage.magic_circuit_in_sp_ratio).max(0.1);
+            let out_m = (1.0 + self.stage.magic_circuit_out_sp_ratio).max(0.1);
+            let mut flux_hit = vec![false; self.allies.len()];
+            let max_steps = ((rows + cols) * 2).max(4) as usize;
+            const F_DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+            for dev in &self.devices {
+                if !dev.active || dev.kind != DeviceKind::MagicStart {
+                    continue;
+                }
+                let mut fr = dev.row;
+                let mut fc = dev.col;
+                let mut fd = dev.direction.rem_euclid(4);
+                let mut visited: Vec<(i32, i32, i32)> = Vec::new();
+                for _ in 0..max_steps {
+                    let (dr_f, dc_f) = F_DIRS[fd as usize];
+                    fr += dr_f;
+                    fc += dc_f;
+                    if fr < 0 || fr >= rows || fc < 0 || fc >= cols {
+                        break;
+                    }
+                    if visited.contains(&(fr, fc, fd)) {
+                        break;
+                    }
+                    visited.push((fr, fc, fd));
+                    if let Some(&auid_f) = self.deployed_uids.iter().find(|&&u| !self.allies[u].spec.is_trap && self.allies[u].row == fr && self.allies[u].col == fc) {
+                        flux_hit[auid_f] = true;
+                        fd = self.allies[auid_f].direction.rem_euclid(4);
+                    } else if let Some(td_f) = self.devices.iter().find(|td| td.active && td.kind == DeviceKind::MagicTurn && td.row == fr && td.col == fc) {
+                        fd = td_f.direction.rem_euclid(4);
+                    }
+                }
+            }
+            if self.flux_sp_mult.len() < self.allies.len() {
+                self.flux_sp_mult.resize(self.allies.len(), 1.0);
+            }
+            for &auid_f in &self.deployed_uids {
+                self.flux_sp_mult[auid_f] = if flux_hit[auid_f] { in_m } else { out_m };
+            }
+        }
         if self.gravity_dir >= 0 {
             let mut held_mask: u8 = 0;
             let mut first_held: i32 = -1;
@@ -4099,6 +5829,7 @@ impl SimWorld {
                     || s.range_ally_elem_dr > 0.0
                     || (sk_on
                         && (s.skill_range_ally_def_pct > 0.0
+                            || s.skill_range_ally_atk_pct > 0.0
                             || s.skill_range_ally_res_pct > 0.0
                             || s.skill_range_ally_arts_dodge > 0.0
                             || s.skill_range_ally_heal_ratio > 0.0
@@ -4137,6 +5868,9 @@ impl SimWorld {
                     }
                     if sk_on && s.skill_range_ally_def_pct > 0.0 {
                         self.buffs.def_pct[du] += s.skill_range_ally_def_pct;
+                    }
+                    if sk_on && s.skill_range_ally_atk_pct > 0.0 {
+                        self.buffs.atk_pct[du] += s.skill_range_ally_atk_pct;
                     }
                     if sk_on && s.skill_range_ally_res_pct > 0.0 {
                         self.buffs.res_pct[du] += s.skill_range_ally_res_pct;
@@ -4190,7 +5924,7 @@ impl SimWorld {
                 let a_row = self.allies[auid].row as f64;
                 let a_col = self.allies[auid].col as f64;
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     if !e.alive || e.invisible || e.revive_invuln > 0.0 {
                         continue;
@@ -4294,6 +6028,49 @@ impl SimWorld {
             }
         }
 
+        // Device passive ally buffs (GiantMushroom DEF +150, AirflowBlower ATK +/-30%)
+        {
+            const BW_DIRS_A: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+            for dev in &self.devices {
+                if !dev.active || dev.triggered {
+                    continue;
+                }
+                match dev.kind {
+                    DeviceKind::GiantMushroom => {
+                        for &du in &dep_copy {
+                            let a = &self.allies[du];
+                            if !a.spec.is_trap && (a.row - dev.row).abs() + (a.col - dev.col).abs() <= 1 {
+                                self.buffs.def_flat[du] += 150.0;
+                            }
+                        }
+                    }
+                    DeviceKind::AirflowBlower => {
+                        let b_dir = dev.direction.rem_euclid(4);
+                        let (bfdr, bfdc) = BW_DIRS_A[b_dir as usize];
+                        for &du in &dep_copy {
+                            let a = &self.allies[du];
+                            if a.spec.is_trap || (self.buffs.blower_atk_mult[du] - 1.0).abs() > 1e-9 {
+                                continue;
+                            }
+                            let bw_dr = (a.row - dev.row) as f64;
+                            let bw_dc = (a.col - dev.col) as f64;
+                            let bw_fwd = bw_dr * bfdr + bw_dc * bfdc;
+                            let bw_lat = (bw_dr * bfdc - bw_dc * bfdr).abs();
+                            if (0.0..=3.5).contains(&bw_fwd) && bw_lat <= 0.65 {
+                                let al_dir = a.direction.rem_euclid(4);
+                                if al_dir == b_dir {
+                                    self.buffs.blower_atk_mult[du] = 1.30;
+                                } else if al_dir == (b_dir + 2) % 4 {
+                                    self.buffs.blower_atk_mult[du] = 0.70;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         // Pass 4b: Tick ally timers, DoTs, regen, SP, and skills
         for &uid in &dep_copy {
             if !self.allies[uid].deployed {
@@ -4391,6 +6168,9 @@ impl SimWorld {
                 if a.status_res_left > 0.0 {
                     a.status_res_left = (a.status_res_left - dt).max(0.0);
                 }
+                if a.merchant_cc_cd > 0.0 {
+                    a.merchant_cc_cd = (a.merchant_cc_cd - dt).max(0.0);
+                }
                 if a.deploy_def_buff_left > 0.0 {
                     a.deploy_def_buff_left = (a.deploy_def_buff_left - dt).max(0.0);
                 }
@@ -4405,7 +6185,7 @@ impl SimWorld {
             if wakeup_stun_sec > 0.0 {
                 let mut stunned_n = 0usize;
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     let esp = &self.stage.enemy_specs[e.spec_idx];
                     if !e.alive
@@ -4497,6 +6277,7 @@ impl SimWorld {
 
             // Shield regen, periodic SP, time stacks, Liberator ramp, regen, tile hazard/volcano
             let mut volcano_dmg = 0.0;
+            let mut farm_blight_dmg = 0.0;
             {
                 let a = &mut self.allies[uid];
                 if a.spec.shield_interval > 0.0 && a.shield_stacks < a.spec.shield_max_stacks {
@@ -4579,7 +6360,23 @@ impl SimWorld {
                     a.hp -= a.max_hp * 0.03 * dt;
                 }
                 if a.spec.tile_hazard_dps > 0.0 && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
-                    a.hp -= a.spec.tile_hazard_dps * dt;
+                    let wp_safe = self.waterproof_tiles.contains(a.row, a.col)
+                        && self.stage.cell(a.row, a.col).map_or(false, |cl| cl.is_deepwater);
+                    if !wp_safe {
+                        a.hp -= a.spec.tile_hazard_dps * dt;
+                    }
+                }
+                if self.stage.farm_pollute_env && !a.spec.is_trap && a.devoured_by_eid < 0 {
+                    let (fr_a, fc_a) = (a.row, a.col);
+                    if self.stage.cell(fr_a, fc_a).map_or(false, |cl| cl.is_polluted_farm) {
+                        if self.polluted_farm.contains(fr_a, fc_a) {
+                            if a.skill_invuln_left <= 0.0 {
+                                farm_blight_dmg = self.stage.farm_blight_dps * dt;
+                            }
+                        } else if !a.spec.cannot_be_healed_by_allies && self.stage.farm_regen_hps > 0.0 {
+                            a.hp = (a.hp + self.stage.farm_regen_hps * dt).min(a.max_hp);
+                        }
+                    }
                 }
                 if self.stage.global_periodic_true_dps > 0.0
                     && a.skill_invuln_left <= 0.0
@@ -4625,13 +6422,16 @@ impl SimWorld {
             if volcano_dmg > 0.0 {
                 self.apply_damage_to_ally(uid, volcano_dmg, DamageType::True, None, 0.0, 0.0, 0.0, ElemType::None, false);
             }
+            if farm_blight_dmg > 0.0 {
+                self.apply_damage_to_ally(uid, farm_blight_dmg, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, true);
+            }
 
             // Active skill zone DPS & Passive ground Arts zone DPS (e.g., Pramanix Alter T1 Snowfall!)
             if self.allies[uid].is_skill_active() && self.allies[uid].spec.skill_zone_dps_ratio > 0.0 {
                 let z_dmg = self.allies[uid].spec.active_atk * self.allies[uid].spec.skill_zone_dps_ratio * dt;
                 let z_dt = self.allies[uid].spec.active_damage_type;
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     if !e.alive || e.invisible || e.revive_invuln > 0.0 {
                         continue;
@@ -4646,7 +6446,7 @@ impl SimWorld {
             } else if !self.allies[uid].is_skill_active() && self.allies[uid].spec.passive_zone_dps_ratio > 0.0 {
                 let pz_dmg = self.allies[uid].spec.base_atk * self.allies[uid].spec.passive_zone_dps_ratio * dt;
                 let live_copy = self.live_eids.clone();
-                for eid in live_copy {
+                for &eid in &live_copy {
                     let e = &self.enemies[eid];
                     if !e.alive
                         || e.invisible
@@ -4675,7 +6475,7 @@ impl SimWorld {
                     let dr = self.allies[uid].row as f64;
                     let dc = self.allies[uid].col as f64;
                     let live_copy = self.live_eids.clone();
-                    for eid in live_copy {
+                    for &eid in &live_copy {
                         let e = &self.enemies[eid];
                         if !e.alive || e.invisible || e.revive_invuln > 0.0 {
                             continue;
@@ -4698,11 +6498,44 @@ impl SimWorld {
             if self.allies[uid].skill_left > 0.0 {
                 let dp_gen = self.allies[uid].spec.dp_gen_amount;
                 let dur = self.allies[uid].spec.duration;
+                let shatter_sc = self.allies[uid].spec.skill_end_freeze_shatter_scale;
                 self.allies[uid].skill_left = (self.allies[uid].skill_left - dt).max(0.0);
                 if dp_gen > 0.0 && dur > 0.0 {
                     self.dp = (self.dp + (dp_gen / dur) * dt).min(self.max_dp);
                 }
+                if shatter_sc > 0.0 && self.allies[uid].skill_left > 0.0 {
+                    let live_snap = self.live_eids.clone();
+                    for eg in live_snap {
+                        if self.enemies[eg].alive
+                            && self.enemies[eg].frozen_left > 0.0
+                            && self.enemy_in_ally_mask(&self.enemies[eg], &self.allies[uid], &self.allies[uid].skill_mask)
+                        {
+                            self.enemies[eg].frozen_left = self.enemies[eg].frozen_left.max(0.25);
+                        }
+                    }
+                }
                 if self.allies[uid].skill_left <= 0.0 {
+                    if shatter_sc > 0.0 {
+                        let sh_raw = self.allies[uid].spec.base_atk
+                            * shatter_sc
+                            * self.allies[uid].spec.talent_crit_mult
+                            * self.allies[uid].spec.tile_atk_mult;
+                        let live_snap = self.live_eids.clone();
+                        for eg in live_snap {
+                            let hit_ok = self.enemies[eg].alive
+                                && !self.enemies[eg].invisible
+                                && self.enemies[eg].revive_invuln <= 0.0
+                                && self.enemies[eg].frozen_left > 0.0
+                                && self.enemy_in_ally_mask(&self.enemies[eg], &self.allies[uid], &self.allies[uid].skill_mask);
+                            if hit_ok {
+                                self.enemies[eg].frozen_left = 0.0;
+                                let (_, ed_g, er_g, _, _) = self.enemy_eff_stats(eg);
+                                let sh_frag = 1.0 + self.enemies[eg].fragile_pct + self.enemies[eg].arts_fragile_pct;
+                                let sh_dmg = calc_damage(sh_raw, DamageType::Arts, ed_g, er_g) * sh_frag;
+                                self.damage_enemy(eg, sh_dmg, DamageType::Arts, Some(uid));
+                            }
+                        }
+                    }
                     if self.allies[uid].spec.is_liberator {
                         self.allies[uid].liberator_charge = 0.0;
                         let blk_ids: Vec<usize> = self.allies[uid].blocked_enemy_ids.drain(..).collect();
@@ -4781,7 +6614,31 @@ impl SimWorld {
                     if ok_duel {
                         let prof_sp = self.compute_prof_sp_aura(&self.allies[uid].spec.profession);
                         let eff_sp_bonus = self.buffs.max_sp_aura.max(prof_sp);
-                        self.allies[uid].sp = (self.allies[uid].sp + dt * (1.0 + eff_sp_bonus)).min(sp_cap);
+                        let mut storm_sp_mult = 1.0_f64;
+                        let (ar_sp, ac_sp) = (self.allies[uid].row, self.allies[uid].col);
+                        if !self.is_in_beacon_zone(ar_sp as f64, ac_sp as f64) {
+                            if ar_sp >= 0 && ar_sp < rows && ac_sp >= 0 && ac_sp < cols
+                                && self.toxic_polluted_timers[(ar_sp * cols + ac_sp) as usize] > 0.0
+                            {
+                                storm_sp_mult = 0.5;
+                            }
+                            for &eid_s in &self.live_eids {
+                                let es = &self.enemies[eid_s];
+                                let esp_s = &self.stage.enemy_specs[es.spec_idx];
+                                if es.alive && esp_s.storm_aura_dps > 0.0 && esp_s.storm_sp_recover_ratio < 0.0 {
+                                    let rad = (esp_s.storm_aura_radius.max(0.8) + 0.2 * (es.storm_boost_stacks as f64)).min(3.0);
+                                    if (ar_sp as f64 - es.row).hypot(ac_sp as f64 - es.col) <= rad {
+                                        storm_sp_mult = (1.0 + esp_s.storm_sp_recover_ratio).clamp(0.1, 1.0);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let flux_m = self.flux_sp_mult.get(uid).copied().unwrap_or(1.0);
+                        self.allies[uid].sp = (self.allies[uid].sp + dt * (1.0 + eff_sp_bonus) * storm_sp_mult * flux_m).min(sp_cap);
+                        if self.has_fountain_dev && self.fragrance_tiles.contains(ar_sp, ac_sp) {
+                            self.allies[uid].sp = (self.allies[uid].sp + 2.0 * dt).min(sp_cap);
+                        }
                     }
                 }
                 if self.allies[uid].sp >= self.allies[uid].spec.sp_cost {
@@ -4911,6 +6768,7 @@ impl SimWorld {
             self.pending_branch_spawns = still_b;
         }
         self.tick_devices(dt);
+        self.tick_g6_systems(dt);
 
         // 5) Enemy movement, CC/debuffs, regen, aura DPS, shift sliding, blocking & traps
         self.tick_enemies_move_and_block(dt, rows, cols);
@@ -5078,7 +6936,11 @@ impl SimWorld {
                                         u.orig_base_mask = bm.clone();
                                         u.base_mask = bm;
                                     }
-                                    if !act.skill_cells.is_empty() {
+                                    if u.spec.is_global_skill_range {
+                                        let sm = GridMask::full(rows, cols);
+                                        u.orig_skill_mask = sm.clone();
+                                        u.skill_mask = sm;
+                                    } else if !act.skill_cells.is_empty() {
                                         let sm = GridMask::from_cells(rows, cols, &act.skill_cells);
                                         u.orig_skill_mask = sm.clone();
                                         u.skill_mask = sm;
@@ -5116,6 +6978,8 @@ impl SimWorld {
                                 level: 1,
                                 active: true,
                                 unlock_at_sec: 0.0,
+                                unlock_wave_idx: -1,
+                                unlock_rel_sec: 0.0,
                                 cd_left: 0.0,
                                 triggered: false,
                                 charge: 0.0,
@@ -5123,10 +6987,12 @@ impl SimWorld {
                                 arm_total: card.arm_sec,
                                 value: 2000.0,
                                 duration: 0.0,
+                                duration_left: 0.0,
                                 is_player_card: true,
                                 hp: 0.0,
                                 max_hp: 0.0,
                                 defense: 0.0,
+                                refund_dp: card.cost * 0.5,
                             });
                             let di_new = self.devices.len() - 1;
                             if self.apply_instant_card_device(di_new) {
@@ -5169,6 +7035,33 @@ impl SimWorld {
                     };
                     if let Some(tuid) = tgt {
                         self.dismiss_unit(tuid, true, "작전 퇴각");
+                    } else if act.row >= 0 && act.col >= 0 {
+                        if let Some(trp_uid) = self
+                            .allies
+                            .iter()
+                            .enumerate()
+                            .find(|(_, a)| a.deployed && a.spec.is_trap && a.row == act.row && a.col == act.col)
+                            .map(|(i, _)| i)
+                        {
+                            self.dismiss_unit(trp_uid, true, "장치 회수");
+                        } else if let Some(di) = self
+                            .devices
+                            .iter()
+                            .enumerate()
+                            .find(|(_, d)| d.is_player_card && d.active && !d.triggered && d.row == act.row && d.col == act.col)
+                            .map(|(i, _)| i)
+                        {
+                            let dk = self.devices[di].kind;
+                            let r_dp = self.devices[di].refund_dp;
+                            self.devices[di].active = false;
+                            self.devices[di].triggered = true;
+                            if r_dp > 0.0 {
+                                self.dp = (self.dp + r_dp).min(self.max_dp);
+                            }
+                            if matches!(dk, DeviceKind::Crate | DeviceKind::Pillar | DeviceKind::Shelter | DeviceKind::Rubble) {
+                                self.reroute_for_crates();
+                            }
+                        }
                     }
                     advance = true;
                 }
@@ -5207,16 +7100,21 @@ impl SimWorld {
                         } else if (self.t - self.script_wait_start_t) >= 45.0 {
                             advance = true;
                         }
-                    } else if act.uid < 0 && self.devices.iter().any(|d| d.kind == DeviceKind::Garage && d.active) {
-                        if let Some(gi) = self.find_garage_device(act.row, act.col) {
-                            if self.devices[gi].cd_left <= 0.0 && self.dp >= 10.0 {
-                                self.trigger_garage_cart(gi);
-                                advance = true;
-                            } else if (self.t - self.script_wait_start_t) >= 20.0 {
+                    } else if act.uid < 0 {
+                        match self.try_trigger_device_skill(act.row, act.col, act.direction) {
+                            DeviceSkillOutcome::Triggered => {
                                 advance = true;
                             }
-                        } else {
-                            advance = true;
+                            DeviceSkillOutcome::Waiting => {
+                                if (self.t - self.script_wait_start_t) >= 15.0 {
+                                    advance = true;
+                                }
+                            }
+                            DeviceSkillOutcome::NotFound => {
+                                if (self.t - self.script_wait_start_t) >= 1.0 {
+                                    advance = true;
+                                }
+                            }
                         }
                     } else if (self.t - self.script_wait_start_t) >= 6.0 {
                         advance = true;
@@ -5276,7 +7174,11 @@ impl SimWorld {
                         u.orig_base_mask = bm.clone();
                         u.base_mask = bm;
                     }
-                    if !rd.new_skill_cells.is_empty() {
+                    if u.spec.is_global_skill_range {
+                        let sm = GridMask::full(rows, cols);
+                        u.orig_skill_mask = sm.clone();
+                        u.skill_mask = sm;
+                    } else if !rd.new_skill_cells.is_empty() {
                         let sm = GridMask::from_cells(rows, cols, &rd.new_skill_cells);
                         u.orig_skill_mask = sm.clone();
                         u.skill_mask = sm;
@@ -6084,7 +7986,11 @@ impl SimWorld {
             })
             .collect();
         if in_sk.is_empty() {
-            return false;
+            let has_supply_sk = self.max_dp < self.max_dp_ceil
+                && self.devices.iter().any(|d| {
+                    d.active && !d.triggered && d.kind == DeviceKind::Supply && a.skill_mask.contains(d.row, d.col)
+                });
+            return has_supply_sk;
         }
         if timing == SkillTiming::Immediate {
             return true;
@@ -6186,8 +8092,22 @@ impl SimWorld {
 
         for di in 0..n_dev {
             if !self.devices[di].active {
-                if self.devices[di].unlock_at_sec > 0.0 && self.t >= self.devices[di].unlock_at_sec - 1e-6 {
+                let should_unlock = if self.use_dynamic_waves && self.devices[di].unlock_wave_idx >= 1 {
+                    self.active_wave_idx > self.devices[di].unlock_wave_idx
+                        || (self.active_wave_idx == self.devices[di].unlock_wave_idx
+                            && self.t >= self.wave_start_t + self.devices[di].unlock_rel_sec - 1e-6)
+                } else if self.devices[di].unlock_at_sec > 0.0 || self.devices[di].unlock_wave_idx == 0 {
+                    self.t >= self.devices[di].unlock_at_sec - 1e-6
+                } else {
+                    false
+                };
+                if should_unlock {
                     self.devices[di].active = true;
+                    self.devices[di].unlock_at_sec = 0.0;
+                    self.devices[di].unlock_wave_idx = -1;
+                    if self.devices[di].duration > 0.0 {
+                        self.devices[di].duration_left = self.devices[di].duration;
+                    }
                 } else {
                     continue;
                 }
@@ -6432,7 +8352,7 @@ impl SimWorld {
                             let gc = gc_i as f64;
                             // Authentic Londinium Secondary Defense Artillery AoE (`x-2`, 21 tiles: 5x5 minus 4 corners)
                             let live_copy = self.live_eids.clone();
-                            for eid in live_copy {
+                            for &eid in &live_copy {
                                 let e = &self.enemies[eid];
                                 if e.alive && !e.invisible && e.revive_invuln <= 0.0 {
                                     let (er_g, ec_g) = enemy_tile_rc(e.row, e.col);
@@ -6503,16 +8423,333 @@ impl SimWorld {
                         }
                     }
                 }
-                DeviceKind::Blizzard | DeviceKind::Electric => {
+                DeviceKind::TideCtrl => {
+                    if d_dur > 0.0 {
+                        self.devices[di].cd_left -= dt;
+                        if self.devices[di].cd_left <= 1e-6 {
+                            self.devices[di].active = false;
+                            self.devices[di].triggered = true;
+                        }
+                    }
+                }
+                DeviceKind::AudioCondtr => {
                     self.devices[di].cd_left -= dt;
                     if self.devices[di].cd_left <= 1e-6 {
-                        self.devices[di].cd_left = if d_dur > 0.0 { d_dur.max(4.0) } else { 10.0 };
+                        self.devices[di].cd_left = 20.0;
+                        let am = self.current_audio_mode();
+                        if am == 1 || am == 2 {
+                            for &auid in &dep_copy {
+                                if !self.allies[auid].spec.is_trap
+                                    && (self.allies[auid].row - d_row).abs().max((self.allies[auid].col - d_col).abs()) <= 2
+                                {
+                                    self.allies[auid].audio_buff_mode = am;
+                                    self.allies[auid].audio_buff_left = 20.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::Barrel => {
+                    // act32side Explosive Barrel: detonates when enemy approaches, deals 3500 Phys + 3s stun & strips Mateo DR
+                    let n_en_b = self.enemies.len();
+                    let trig_b = (0..n_en_b).any(|eid| {
+                        self.enemies[eid].alive
+                            && !self.enemies[eid].invisible
+                            && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 1.5
+                    });
+                    if trig_b {
+                        self.devices[di].triggered = true;
+                        self.devices[di].active = false;
+                        for eid in 0..n_en_b {
+                            if !self.enemies[eid].alive || self.enemies[eid].invisible {
+                                continue;
+                            }
+                            if (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.2 {
+                                self.enemies[eid].barrel_dr_stripped = true;
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let d_b = calc_damage(3500.0, DamageType::Physical, e_def, e_res);
+                                self.damage_enemy(eid, d_b, DamageType::Physical, None);
+                                if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                                    self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(3.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::PrismRay | DeviceKind::PrismLink => {
+                    // act35side / act1break Refraction Prism Ray
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 1.0;
+                        let dir_p = d_dir.rem_euclid(4) as usize;
+                        const DIRS_P: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                        let (pdr, pdc) = DIRS_P[dir_p];
+                        let n_en_p = self.enemies.len();
+                        for eid in 0..n_en_p {
+                            if !self.enemies[eid].alive || self.enemies[eid].invisible || self.enemies[eid].revive_invuln > 0.0 {
+                                continue;
+                            }
+                            let drp = self.enemies[eid].row - d_row as f64;
+                            let dcp = self.enemies[eid].col - d_col as f64;
+                            let along = drp * pdr + dcp * pdc;
+                            let perp = (drp * pdc - dcp * pdr).abs();
+                            if (-0.4..=8.5).contains(&along) && perp <= 0.85 {
+                                if self.stage.enemy_specs[self.enemies[eid].spec_idx].is_crystal_gem {
+                                    self.damage_enemy(eid, 5000.0, DamageType::True, None);
+                                } else {
+                                    let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                    let d_p = calc_damage(250.0, DamageType::Arts, e_def, e_res);
+                                    self.damage_enemy(eid, d_p, DamageType::Arts, None);
+                                    self.enemies[eid].prism_debuff_left = self.enemies[eid].prism_debuff_left.max(3.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::BabelBallista => {
+                    // act33side Babel Ballista
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 8.0;
+                        let dir_b = d_dir.rem_euclid(4) as usize;
+                        const DIRS_B: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                        let (bdr, bdc) = DIRS_B[dir_b];
+                        let n_en_bb = self.enemies.len();
+                        for eid in 0..n_en_bb {
+                            if !self.enemies[eid].alive || self.enemies[eid].invisible || self.enemies[eid].revive_invuln > 0.0 {
+                                continue;
+                            }
+                            let drb = self.enemies[eid].row - d_row as f64;
+                            let dcb = self.enemies[eid].col - d_col as f64;
+                            let along = drb * bdr + dcb * bdc;
+                            let perp = (drb * bdc - dcb * bdr).abs();
+                            if (0.0..=10.0).contains(&along) && perp <= 0.65 {
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let d_bb = calc_damage(500.0, DamageType::Physical, e_def, e_res);
+                                self.damage_enemy(eid, d_bb, DamageType::Physical, None);
+                            }
+                        }
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.deployed || a.spec.is_trap || a.skill_invuln_left > 0.0 || a.devoured_by_eid >= 0 {
+                                continue;
+                            }
+                            let drb = a.row as f64 - d_row as f64;
+                            let dcb = a.col as f64 - d_col as f64;
+                            let along = drb * bdr + dcb * bdc;
+                            let perp = (drb * bdc - dcb * bdr).abs();
+                            if (0.0..=10.0).contains(&along) && perp <= 0.65 {
+                                self.apply_damage_to_ally(auid, 500.0, DamageType::Physical, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::BloodAltar => {
+                    // Ch.13 Blood Altar: periodically deals 150 Arts damage to nearby allies
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 5.0;
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                                if (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 1.6 {
+                                    self.apply_damage_to_ally(auid, 150.0, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::WaterPump => {
+                    // act31side Water Pump: cleanses polluted farm tiles in 3x3 and up to 4 tiles ahead + heals allies
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 5.0;
+                        let mut clean_pts: Vec<(i32, i32)> = Vec::with_capacity(13);
+                        for dr_w in -1..=1 {
+                            for dc_w in -1..=1 {
+                                let p = (d_row + dr_w, d_col + dc_w);
+                                self.polluted_farm.clear_cell(p.0, p.1);
+                                clean_pts.push(p);
+                            }
+                        }
+                        const DIRS_W: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+                        let (wdr, wdc) = DIRS_W[d_dir.rem_euclid(4) as usize];
+                        for step_w in 1..=4 {
+                            let p = (d_row + wdr * step_w, d_col + wdc * step_w);
+                            self.polluted_farm.clear_cell(p.0, p.1);
+                            clean_pts.push(p);
+                        }
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies && clean_pts.contains(&(a.row, a.col)) {
+                                a.hp = (a.hp + 250.0).min(a.max_hp);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::AllerdaleGuard => {
+                    // Ch.11 Allerdale's Protection: heals nearby allies every 10s
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 10.0;
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies {
+                                if (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 2.5 {
+                                    a.hp = (a.hp + 300.0).min(a.max_hp);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::MonasteryStatue => {
+                    // act26side Monastery Statue: periodic minor heal
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 10.0;
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies {
+                                if (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 2.0 {
+                                    a.hp = (a.hp + 100.0).min(a.max_hp);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::AntiDrone => {
+                    // Anti-drone jammer: damages & slows FLY enemies within 3.5 tiles every 3s
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 3.0;
+                        let n_en_ad = self.enemies.len();
+                        for eid in 0..n_en_ad {
+                            let e_ok = self.enemies[eid].alive
+                                && !self.enemies[eid].invisible
+                                && self.enemies[eid].revive_invuln <= 0.0
+                                && self.stage.enemy_specs[self.enemies[eid].spec_idx].motion == MotionMode::Fly
+                                && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 3.5;
+                            if e_ok {
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let d_ad = calc_damage(300.0, DamageType::Arts, e_def, e_res);
+                                self.damage_enemy(eid, d_ad, DamageType::Arts, None);
+                                self.enemies[eid].sluggish_left = self.enemies[eid].sluggish_left.max(2.0);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::PowerArmor => {
+                    // R-11a Power Armor: fires at nearest enemy within 2.0 tiles every 2.5s
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 2.5;
+                        let n_en_pa = self.enemies.len();
+                        let mut best_pa: Option<(f64, usize)> = None;
+                        for eid in 0..n_en_pa {
+                            if !self.enemies[eid].alive || self.enemies[eid].invisible || self.enemies[eid].revive_invuln > 0.0 {
+                                continue;
+                            }
+                            let dist = (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64);
+                            if dist <= 2.0 && best_pa.map_or(true, |(bd, _)| dist < bd) {
+                                best_pa = Some((dist, eid));
+                            }
+                        }
+                        if let Some((_, eid)) = best_pa {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let d_pa = calc_damage(400.0, DamageType::Physical, e_def, e_res);
+                            self.damage_enemy(eid, d_pa, DamageType::Physical, None);
+                        }
+                    }
+                }
+                DeviceKind::ArsenalPlatform => {
+                    // Arsenal Platform: heals nearby allies every 10s
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 10.0;
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies {
+                                if (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 1.5 {
+                                    a.hp = (a.hp + 200.0).min(a.max_hp);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::Sandstorm => {
+                    for &auid in &dep_copy {
+                        let a = &self.allies[auid];
+                        if !a.spec.is_trap
+                            && a.skill_invuln_left <= 0.0
+                            && a.devoured_by_eid < 0
+                            && !self.is_sandstorm_sheltered(a.row, a.col, d_dir)
+                        {
+                            self.apply_damage_to_ally(auid, 50.0 * dt, DamageType::True, None, 0.0, 0.0, 0.0, ElemType::None, true);
+                        }
+                    }
+                }
+                DeviceKind::Blizzard | DeviceKind::Electric => {
+                    if kind == DeviceKind::Blizzard && d_dur > 0.0 {
+                        self.devices[di].duration_left -= dt;
+                        if self.devices[di].duration_left <= 1e-6 {
+                            self.devices[di].active = false;
+                            self.devices[di].triggered = true;
+                            continue;
+                        }
+                    }
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = if kind == DeviceKind::Blizzard {
+                            10.0
+                        } else {
+                            if d_dur > 0.0 { d_dur.max(4.0) } else { 10.0 }
+                        };
                         for &auid in &dep_copy {
                             if !self.allies[auid].spec.is_trap {
                                 if kind == DeviceKind::Blizzard {
-                                    self.apply_cold_to_ally(auid, 4.0);
+                                    self.apply_cold_to_ally(auid, 4.0, None);
                                 } else {
                                     self.allies[auid].stun_left = self.allies[auid].stun_left.max(2.0);
+                                }
+                            }
+                        }
+                        if kind == DeviceKind::Blizzard {
+                            const BL_DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+                            let (wdr, wdc) = BL_DIRS[(d_dir.rem_euclid(4)) as usize];
+                            for &eid_b in &live_copy {
+                                let (un_t, frz_i, is_fly, mass_l) = {
+                                    let eb = &self.enemies[eid_b];
+                                    if !eb.alive {
+                                        continue;
+                                    }
+                                    let esp_b = &self.stage.enemy_specs[eb.spec_idx];
+                                    (esp_b.is_untargetable, esp_b.frozen_immune, esp_b.motion == MotionMode::Fly, esp_b.mass_level)
+                                };
+                                if un_t {
+                                    continue;
+                                }
+                                if !frz_i {
+                                    let eb = &mut self.enemies[eid_b];
+                                    if eb.cold_left > 0.0 {
+                                        eb.frozen_left = eb.frozen_left.max(4.0);
+                                        eb.cold_left = 0.0;
+                                    } else {
+                                        eb.cold_left = eb.cold_left.max(5.0);
+                                    }
+                                }
+                                if !is_fly {
+                                    let (er_b, ec_b) = enemy_tile_rc(self.enemies[eid_b].row, self.enemies[eid_b].col);
+                                    let on_ice_b = self.stage.cell(er_b, ec_b).map_or(false, |cl| cl.is_ice);
+                                    let wf = if self.enemies[eid_b].frozen_left > 0.0 || on_ice_b { 2 } else { 1 };
+                                    let eff_f = wf - mass_l;
+                                    if eff_f >= -1 {
+                                        let spd_bl = (4.5 + eff_f as f64 * 2.0).max(2.0);
+                                        let eb = &mut self.enemies[eid_b];
+                                        eb.shift_vx = wdc as f64 * spd_bl;
+                                        eb.shift_vy = wdr as f64 * spd_bl;
+                                        eb.unbalance_left = eb.unbalance_left.max(0.7);
+                                        eb.shift_is_pull = false;
+                                    }
                                 }
                             }
                         }
@@ -6523,18 +8760,649 @@ impl SimWorld {
                         self.devices[di].cd_left = (self.devices[di].cd_left - dt).max(0.0);
                     }
                 }
+                DeviceKind::Fireworks => {
+                    if self.has_carnival_env && self.t >= self.carnival_start_t {
+                        self.devices[di].cd_left -= dt;
+                        if self.devices[di].cd_left <= 1e-6 {
+                            self.devices[di].cd_left = 10.0;
+                            for &eid in &live_copy {
+                                let e = &self.enemies[eid];
+                                if e.alive && !e.invisible && e.revive_invuln <= 0.0
+                                    && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 1.55
+                                {
+                                    let (_, _, tres, _, _) = self.enemy_eff_stats(eid);
+                                    let dmg = calc_damage(150.0, DamageType::Arts, 0.0, tres);
+                                    self.damage_enemy(eid, dmg, DamageType::Arts, None);
+                                    let sp_er = self.stage.enemy_specs[self.enemies[eid].spec_idx].ep_resistance;
+                                    let e_buildup = 75.0 * (1.0 - (sp_er / 100.0).clamp(0.0, 0.95));
+                                    let en = &mut self.enemies[eid];
+                                    if en.elem_type_active == ElemType::Burn || en.elem_gauge <= 0.0 {
+                                        en.elem_type_active = ElemType::Burn;
+                                        en.elem_gauge += e_buildup;
+                                        if en.elem_gauge >= 1000.0 {
+                                            en.elem_gauge = 0.0;
+                                            en.burn_res_debuff_left = 10.0;
+                                            self.apply_enemy_hp_loss(eid, 1200.0, 1.0, false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::SteamFountain => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 10.0;
+                        for &(dr, dc) in &[(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            self.paint_steam_tile(d_row + dr, d_col + dc, 1);
+                        }
+                    }
+                }
+                DeviceKind::SteamBottle => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].triggered = true;
+                        self.devices[di].active = false;
+                        for dr in -1..=1 {
+                            for dc in -1..=1 {
+                                self.paint_steam_tile(d_row + dr, d_col + dc, 1);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::FateLauncher => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 18.0;
+                        self.trigger_fate_puck(d_row, d_col, d_dir);
+                    }
+                }
+                DeviceKind::SleepStatue => {
+                    if !self.sleep_statue_awoken[di] {
+                        let near_ally = dep_copy.iter().any(|&auid| {
+                            let a = &self.allies[auid];
+                            !a.spec.is_trap && (a.row - d_row).abs() <= 1 && (a.col - d_col).abs() <= 1
+                        });
+                        if near_ally || self.t >= 25.0 {
+                            self.sleep_statue_awoken[di] = true;
+                            self.dp = (self.dp + 5.0).min(self.max_dp);
+                            self.char_limit_bonus += 1;
+                        }
+                    }
+                }
+                DeviceKind::SleepHealer => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 3.0;
+                        let mut best_u: Option<(f64, usize)> = None;
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies && a.hp < a.max_hp
+                                && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 2.5
+                            {
+                                let r = a.hp / a.max_hp.max(1.0);
+                                if best_u.map_or(true, |b| r < b.0) {
+                                    best_u = Some((r, auid));
+                                }
+                            }
+                        }
+                        if let Some((_, hu)) = best_u {
+                            let a = &mut self.allies[hu];
+                            a.hp = (a.hp + 300.0).min(a.max_hp);
+                        }
+                    }
+                }
+                DeviceKind::MinerTunnel => {
+                    self.miner_spawn_cds[di] -= dt;
+                    if self.miner_spawn_cds[di] <= 1e-6 {
+                        self.miner_spawn_cds[di] = 15.0;
+                        let alive_for_t = self.miners.iter().filter(|m| m.alive && m.tunnel_idx == di).count();
+                        if alive_for_t < 3 {
+                            let ridx = self.stage.mcreep_route_idx;
+                            let (sc, sr) = ridx
+                                .and_then(|ri| self.stage.routes.get(ri))
+                                .and_then(|rt| rt.steps.first())
+                                .map_or((d_col as f64, d_row as f64), |s0| (s0.col, s0.row));
+                            self.miners.push(MinerUnit {
+                                tunnel_idx: di,
+                                route_idx: ridx,
+                                step_idx: 0,
+                                col: sc,
+                                row: sr,
+                                hp: 3000.0,
+                                max_hp: 3000.0,
+                                atk: 500.0,
+                                def: 150.0,
+                                atk_cd: 0.0,
+                                engaged_eid: None,
+                                alive: true,
+                            });
+                        }
+                    }
+                }
+                DeviceKind::PolluteFacility => {
+                    for &auid in &dep_copy {
+                        let a = &self.allies[auid];
+                        if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                            && (a.row - d_row).abs() + (a.col - d_col).abs() <= 2
+                        {
+                            self.apply_damage_to_ally(auid, 40.0 * dt, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, true);
+                        }
+                    }
+                }
+                DeviceKind::IceCrystal => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 15.0;
+                        for &auid in &dep_copy {
+                            if !self.allies[auid].spec.is_trap
+                                && (self.allies[auid].row - d_row).abs().max((self.allies[auid].col - d_col).abs()) <= 1
+                            {
+                                self.apply_cold_to_ally(auid, 10.0, None);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::Valve => {
+                    // act31side Blocking Valve: activates after 3s arm, cleanses nearby polluted farmland + heals allies
+                    if self.devices[di].arm_left > 0.0 {
+                        self.devices[di].arm_left -= dt;
+                        continue;
+                    }
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 5.0;
+                        for dr_v in -1..=1 {
+                            for dc_v in -1..=1 {
+                                self.polluted_farm.clear_cell(d_row + dr_v, d_col + dc_v);
+                            }
+                        }
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies
+                                && (a.row - d_row).abs() <= 1 && (a.col - d_col).abs() <= 1
+                            {
+                                a.hp = (a.hp + 250.0).min(a.max_hp);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::GelatoStop => {
+                    // act16side Gelato Stop: restores +1 SP every 2s to allies within 1.8 tiles
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 2.0;
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap && a.spec.sp_cost > 0.0 && !a.is_skill_active()
+                                && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 1.8
+                            {
+                                a.sp = (a.sp + 1.0).min(a.spec.sp_cost);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::EnemyFlameTower => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 30.0;
+                        const EFT_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                        let (fdr, fdc) = EFT_DIRS[d_dir.rem_euclid(4) as usize];
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                                let drf = (a.row - d_row) as f64;
+                                let dcf = (a.col - d_col) as f64;
+                                if (drf * fdr + dcf * fdc) >= 0.0 && (drf * fdc - dcf * fdr).abs() <= 0.65 {
+                                    self.apply_damage_to_ally(auid, 200.0, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::Rockfall => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 20.0;
+                        const RF_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                        let (rdr, rdc) = RF_DIRS[d_dir.rem_euclid(4) as usize];
+                        let mut best_rf: Option<(f64, usize, i32, i32)> = None;
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap && !a.spec.is_ranged && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0 {
+                                let drf = (a.row - d_row) as f64;
+                                let dcf = (a.col - d_col) as f64;
+                                let along = drf * rdr + dcf * rdc;
+                                let perp = (drf * rdc - dcf * rdr).abs();
+                                if along >= 0.0 && perp <= 0.65 && best_rf.map_or(true, |b| along < b.0) {
+                                    best_rf = Some((along, auid, a.row, a.col));
+                                }
+                            }
+                        }
+                        if let Some((_, tuid, tr, tc)) = best_rf {
+                            self.apply_damage_to_ally(tuid, 500.0, DamageType::Physical, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                            for &auid in &dep_copy {
+                                let a = &self.allies[auid];
+                                if auid != tuid && !a.spec.is_trap && a.skill_invuln_left <= 0.0
+                                    && (a.row - tr).abs() + (a.col - tc).abs() <= 1
+                                {
+                                    self.apply_damage_to_ally(auid, 250.0, DamageType::Physical, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::AirSupport => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 6.0;
+                        let mut best_as: Option<(f64, usize)> = None;
+                        for eid in 0..self.enemies.len() {
+                            if self.enemies[eid].alive && !self.enemies[eid].invisible && self.enemies[eid].revive_invuln <= 0.0 {
+                                let d_as = (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64);
+                                if d_as <= 3.5 && best_as.map_or(true, |b| d_as < b.0) {
+                                    best_as = Some((d_as, eid));
+                                }
+                            }
+                        }
+                        if let Some((_, eid)) = best_as {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let dmg_as = calc_damage(300.0, DamageType::Physical, e_def, e_res);
+                            self.damage_enemy(eid, dmg_as, DamageType::Physical, None);
+                        }
+                    }
+                }
+                DeviceKind::CorrodedTree => {
+                    for &auid in &dep_copy {
+                        let a = &self.allies[auid];
+                        if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                            && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 1.2
+                        {
+                            self.apply_damage_to_ally(auid, 10.0 * dt, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, true);
+                        }
+                    }
+                }
+                DeviceKind::RouteBeacon => {
+                    if self.devices[di].duration_left > 0.0 {
+                        let n_en_rb = self.enemies.len();
+                        for eid in 0..n_en_rb {
+                            if self.enemies[eid].alive
+                                && !self.enemies[eid].invisible
+                                && self.enemies[eid].revive_invuln <= 0.0
+                                && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.5
+                            {
+                                self.enemies[eid].slow_left = self.enemies[eid].slow_left.max(dt + 0.5);
+                                self.enemies[eid].slow_pct = self.enemies[eid].slow_pct.max(0.60);
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let dmg_rb = calc_damage(50.0 * dt, DamageType::Arts, e_def, e_res);
+                                self.damage_enemy(eid, dmg_rb, DamageType::Arts, None);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::ZinogreCharge => {
+                    const ZC_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                    let (zdr, zdc) = ZC_DIRS[d_dir.rem_euclid(4) as usize];
+                    let n_en_zc = self.enemies.len();
+                    for eid in 0..n_en_zc {
+                        if self.enemies[eid].alive
+                            && !self.enemies[eid].invisible
+                            && self.enemies[eid].revive_invuln <= 0.0
+                        {
+                            let z_fwd = (self.enemies[eid].row - d_row as f64) * zdr + (self.enemies[eid].col - d_col as f64) * zdc;
+                            let z_lat = ((self.enemies[eid].row - d_row as f64) * zdc - (self.enemies[eid].col - d_col as f64) * zdr).abs();
+                            if (0.0..=6.0).contains(&z_fwd) && z_lat <= 0.85 {
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let dmg_zc = calc_damage(2000.0, DamageType::Physical, e_def, e_res);
+                                self.damage_enemy(eid, dmg_zc, DamageType::Physical, None);
+                                if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                                    self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(3.0);
+                                }
+                            }
+                        }
+                    }
+                    self.devices[di].active = false;
+                }
+                DeviceKind::FirstAidBell => {
+                    let has_adj = dep_copy.iter().any(|&auid| {
+                        let a = &self.allies[auid];
+                        !a.spec.is_trap && a.devoured_by_eid < 0 && (a.row - d_row).abs() + (a.col - d_col).abs() <= 1
+                    });
+                    if has_adj {
+                        self.devices[di].cd_left -= dt;
+                        if self.devices[di].cd_left <= 1e-6 {
+                            self.devices[di].cd_left = 3.0;
+                            for &auid in &dep_copy {
+                                let a = &mut self.allies[auid];
+                                if !a.spec.is_trap && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 2.5 {
+                                    a.elem_gauge = (a.elem_gauge - 150.0).max(0.0);
+                                    if !a.spec.cannot_be_healed_by_allies {
+                                        a.hp = (a.hp + 80.0).min(a.max_hp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::BlazeCannon => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        let mut best_bc: Option<(f64, usize)> = None;
+                        for eid in 0..self.enemies.len() {
+                            let e = &self.enemies[eid];
+                            if e.alive
+                                && self.stage.enemy_specs[e.spec_idx].motion != MotionMode::Fly
+                                && !e.invisible
+                                && e.revive_invuln <= 0.0
+                            {
+                                let d_bc = (e.row - d_row as f64).hypot(e.col - d_col as f64);
+                                if d_bc <= 4.5 && best_bc.map_or(true, |b| d_bc < b.0) {
+                                    best_bc = Some((d_bc, eid));
+                                }
+                            }
+                        }
+                        if let Some((_, t_eid)) = best_bc {
+                            self.devices[di].cd_left = 16.0;
+                            let (tr_bc, tc_bc) = (self.enemies[t_eid].row, self.enemies[t_eid].col);
+                            for eid in 0..self.enemies.len() {
+                                let e = &self.enemies[eid];
+                                if e.alive
+                                    && self.stage.enemy_specs[e.spec_idx].motion != MotionMode::Fly
+                                    && !e.invisible
+                                    && e.revive_invuln <= 0.0
+                                    && (e.row - tr_bc).hypot(e.col - tc_bc) <= 1.2
+                                {
+                                    let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                    let dmg_bc = calc_damage(400.0, DamageType::Physical, e_def, e_res);
+                                    self.damage_enemy(eid, dmg_bc, DamageType::Physical, None);
+                                }
+                            }
+                        } else {
+                            self.devices[di].cd_left = 1.0;
+                        }
+                    }
+                }
+                DeviceKind::WasteHeatVent => {
+                    if self.devices[di].duration_left > 0.0 {
+                        self.devices[di].duration_left = (self.devices[di].duration_left - dt).max(0.0);
+                        let n_en_wh = self.enemies.len();
+                        for eid in 0..n_en_wh {
+                            let e = &self.enemies[eid];
+                            if e.alive
+                                && self.stage.enemy_specs[e.spec_idx].motion != MotionMode::Fly
+                                && !e.invisible
+                                && e.revive_invuln <= 0.0
+                                && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 2.0
+                            {
+                                self.enemies[eid].slow_left = self.enemies[eid].slow_left.max(dt + 0.5);
+                                self.enemies[eid].slow_pct = self.enemies[eid].slow_pct.max(0.70);
+                                let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                let dmg_wh = calc_damage(200.0 * dt, DamageType::Arts, e_def, e_res);
+                                self.damage_enemy(eid, dmg_wh, DamageType::Arts, None);
+                            }
+                        }
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap
+                                && !a.spec.is_ranged
+                                && a.skill_invuln_left <= 0.0
+                                && a.devoured_by_eid < 0
+                                && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 2.0
+                            {
+                                self.apply_damage_to_ally(auid, 200.0 * dt, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, true);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::EmergencyHeater => {
+                    for &auid in &dep_copy {
+                        let a = &mut self.allies[auid];
+                        if !a.spec.is_trap && (a.row - d_row).abs() <= 1 && (a.col - d_col).abs() <= 1 {
+                            a.cold_left = 0.0;
+                            a.frozen_left = 0.0;
+                        }
+                    }
+                }
+                DeviceKind::StealthDetector => {
+                    for e in &mut self.enemies {
+                        if e.alive && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 2.5 {
+                            e.invisible = false;
+                        }
+                    }
+                }
+                DeviceKind::EmpDevice => {
+                    self.devices[di].cd_left = (self.devices[di].cd_left - dt).max(0.0);
+                }
+                DeviceKind::FriendAltar => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 15.0;
+                        let n_en_fa = self.enemies.len();
+                        for eid in 0..n_en_fa {
+                            if self.enemies[eid].alive
+                                && !self.enemies[eid].invisible
+                                && self.enemies[eid].revive_invuln <= 0.0
+                                && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.5
+                            {
+                                self.damage_enemy(eid, 2000.0, DamageType::True, None);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::FriendFrost => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 15.0;
+                        let n_en_ff = self.enemies.len();
+                        for eid in 0..n_en_ff {
+                            let e = &mut self.enemies[eid];
+                            if e.alive
+                                && !e.invisible
+                                && !self.stage.enemy_specs[e.spec_idx].frozen_immune
+                                && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 2.5
+                            {
+                                if e.cold_left > 0.0 {
+                                    e.frozen_left = e.frozen_left.max(4.0);
+                                    e.cold_left = 0.0;
+                                } else {
+                                    e.cold_left = e.cold_left.max(10.0);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::SlashCard => {
+                    let n_en_sc = self.enemies.len();
+                    for eid in 0..n_en_sc {
+                        if self.enemies[eid].alive
+                            && !self.enemies[eid].invisible
+                            && self.enemies[eid].revive_invuln <= 0.0
+                            && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.0
+                        {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let dmg_sc = calc_damage(1500.0, DamageType::Physical, e_def, e_res);
+                            self.damage_enemy(eid, dmg_sc, DamageType::Physical, None);
+                        }
+                    }
+                    self.devices[di].active = false;
+                }
+                DeviceKind::BloodThrone => {
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 15.0;
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap
+                                && a.skill_invuln_left <= 0.0
+                                && a.devoured_by_eid < 0
+                                && ((a.row - d_row) as f64).hypot((a.col - d_col) as f64) <= 1.7
+                            {
+                                self.apply_damage_to_ally(auid, 200.0, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, false);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::TorrentGun => {
+                    if self.devices[di].duration_left > 0.0 {
+                        self.devices[di].duration_left = (self.devices[di].duration_left - dt).max(0.0);
+                        const TG_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                        let (tg_dr, tg_dc) = TG_DIRS[d_dir.rem_euclid(4) as usize];
+                        let n_en_tg = self.enemies.len();
+                        for eid in 0..n_en_tg {
+                            let e = &self.enemies[eid];
+                            if e.alive && !e.invisible && e.revive_invuln <= 0.0 {
+                                let tg_fwd = (e.row - d_row as f64) * tg_dr + (e.col - d_col as f64) * tg_dc;
+                                let tg_lat = ((e.row - d_row as f64) * tg_dc - (e.col - d_col as f64) * tg_dr).abs();
+                                if (0.0..=4.5).contains(&tg_fwd) && tg_lat <= 1.2 {
+                                    let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                    let dmg_tg = calc_damage(250.0 * dt, DamageType::Arts, e_def, e_res);
+                                    self.damage_enemy(eid, dmg_tg, DamageType::Arts, None);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::AirBomb => {
+                    let n_en_ab = self.enemies.len();
+                    for eid in 0..n_en_ab {
+                        if self.enemies[eid].alive
+                            && !self.enemies[eid].invisible
+                            && self.enemies[eid].revive_invuln <= 0.0
+                            && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.0
+                        {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let dmg_ab = calc_damage(500.0, DamageType::Physical, e_def, e_res);
+                            self.damage_enemy(eid, dmg_ab, DamageType::Physical, None);
+                            if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                                self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(1.5);
+                            }
+                        }
+                    }
+                    self.devices[di].active = false;
+                }
+                DeviceKind::PortalEntry => {
+                    // act29side Portal Entry: lasts 20s, relays Arts damage to enemies near active PortalExit
+                    self.devices[di].duration_left -= dt;
+                    if self.devices[di].duration_left <= 1e-6 {
+                        self.devices[di].active = false;
+                        self.devices[di].triggered = true;
+                        continue;
+                    }
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 2.0;
+                        let exit_pos = self
+                            .devices
+                            .iter()
+                            .find(|d| d.active && d.kind == DeviceKind::PortalExit)
+                            .map(|d| (d.row, d.col));
+                        if let Some((er_p, ec_p)) = exit_pos {
+                            let n_en_pe = self.enemies.len();
+                            for eid in 0..n_en_pe {
+                                if self.enemies[eid].alive
+                                    && !self.enemies[eid].invisible
+                                    && self.enemies[eid].revive_invuln <= 0.0
+                                    && (self.enemies[eid].row - er_p as f64).hypot(self.enemies[eid].col - ec_p as f64) <= 1.8
+                                {
+                                    let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                                    let dmg_pe = calc_damage(600.0, DamageType::Arts, e_def, e_res);
+                                    self.damage_enemy(eid, dmg_pe, DamageType::Arts, None);
+                                }
+                            }
+                        }
+                    }
+                }
+                DeviceKind::SpBattery => {
+                    // Portable SP Battery: restores +3 SP every 4s to allies on/adjacent
+                    self.devices[di].cd_left -= dt;
+                    if self.devices[di].cd_left <= 1e-6 {
+                        self.devices[di].cd_left = 4.0;
+                        for &auid in &dep_copy {
+                            let a = &mut self.allies[auid];
+                            if !a.spec.is_trap
+                                && a.spec.sp_cost > 0.0
+                                && !a.is_skill_active()
+                                && (a.row - d_row).abs() + (a.col - d_col).abs() <= 1
+                            {
+                                a.sp = (a.sp + 3.0).min(a.spec.sp_cost);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::OriginiumBarrel => {
+                    // Originium explosive barrel: detonates if an enemy walks right next to it
+                    let trig_ob = self.enemies.iter().any(|e| {
+                        e.alive && !e.invisible && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 0.9
+                    });
+                    if trig_ob {
+                        self.detonate_originium_barrel(di);
+                    }
+                }
+                DeviceKind::PrtsWeak => {
+                    // PRTS Weak Panel: when active via skill (duration_left > 0), shreds enemy DEF/RES by 50% within 2.5 tiles
+                    if self.devices[di].duration_left > 0.0 {
+                        self.devices[di].duration_left -= dt;
+                        let n_en_pw = self.enemies.len();
+                        for eid in 0..n_en_pw {
+                            let e = &mut self.enemies[eid];
+                            if e.alive && !e.invisible && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 2.5 {
+                                e.shred_left = e.shred_left.max(0.5);
+                                e.def_shred_pct = e.def_shred_pct.max(0.5);
+                                e.res_shred_pct = e.res_shred_pct.max(0.5);
+                            }
+                        }
+                    }
+                }
+                DeviceKind::Rubble | DeviceKind::Reinforce | DeviceKind::StageObject | DeviceKind::Peon | DeviceKind::TianzhuPillar | DeviceKind::MireCtrl | DeviceKind::GiantMushroom | DeviceKind::AirflowBlower => {}
                 DeviceKind::Crate
                 | DeviceKind::Pillar
                 | DeviceKind::Supply
                 | DeviceKind::GravityCtrl
                 | DeviceKind::Shelter
                 | DeviceKind::Camera
-                | DeviceKind::Fireworks
                 | DeviceKind::SaintsHand
                 | DeviceKind::Turngear
                 | DeviceKind::BridgeRepair
                 | DeviceKind::Waterproof
                 | DeviceKind::AvalancheTrig
+                | DeviceKind::AvalancheLock
+                | DeviceKind::AvalancheShield
+                | DeviceKind::AvalancheStatue
+                | DeviceKind::AvalanchePlat
+                | DeviceKind::TerrainDmgCtrl
+                | DeviceKind::LrCtrl
+                | DeviceKind::LrCore
+                | DeviceKind::FateBumper
+                | DeviceKind::SleepCtrl
+                | DeviceKind::NeonLamp
+                | DeviceKind::CreepCtrl
+                | DeviceKind::CandleLamp
+                | DeviceKind::MagicStart
+                | DeviceKind::MagicTurn
+                | DeviceKind::MagicCircle
+                | DeviceKind::Canoe
+                | DeviceKind::WaterCannon
+                | DeviceKind::YinyangInverter
+                | DeviceKind::NpcShieldguard
+                | DeviceKind::FountainBasin
+                | DeviceKind::PortalExit
+                | DeviceKind::MujicaShadow
+                | DeviceKind::ForestTree
+                | DeviceKind::StageProp
+                | DeviceKind::PrintType
+                | DeviceKind::BombOutset
+                | DeviceKind::SeaShell
+                | DeviceKind::VendettaCtrl
+                | DeviceKind::Flint
+                | DeviceKind::ExplosiveCharge
+                | DeviceKind::FlashBomb
+                | DeviceKind::CarvingKnife
+                | DeviceKind::CommandTerminal
+                | DeviceKind::PrisonDevice
+                | DeviceKind::OriginiumBomb
+                | DeviceKind::FlameTower
+                | DeviceKind::CookingPot
                 | DeviceKind::Other => {}
             }
         }
@@ -6559,8 +9427,9 @@ impl SimWorld {
                 let mut hit: Vec<usize> = Vec::new();
                 while sr >= 0 && sr < rows && sc >= 0 && sc < cols {
                     self.cleaned_creep.set(sr, sc);
+                    self.active_creep.clear_cell(sr, sc);
                     let live_copy = self.live_eids.clone();
-                    for eid in live_copy {
+                    for &eid in &live_copy {
                         if hit.contains(&eid) {
                             continue;
                         }
@@ -6588,7 +9457,7 @@ impl SimWorld {
                 self.broken_woodrd.retain(|&(wr, wc)| wr != r0 || wc != c0);
                 true
             }
-            DeviceKind::Waterproof => {
+            DeviceKind::Waterproof | DeviceKind::Canoe => {
                 self.waterproof_tiles.set(r0, c0);
                 for a in &mut self.allies {
                     if a.deployed && a.row == r0 && a.col == c0 && a.spec.tile_aspd_bonus < 0.0 {
@@ -6597,63 +9466,635 @@ impl SimWorld {
                 }
                 false
             }
+            DeviceKind::YinyangInverter => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
+                for &eid_i in &self.live_eids {
+                    let e = &mut self.enemies[eid_i];
+                    if e.alive && e.yin_yang >= 0 && (e.row - r0 as f64).hypot(e.col - c0 as f64) <= 2.5 {
+                        e.yin_yang = 1 - e.yin_yang;
+                    }
+                }
+                false
+            }
+            DeviceKind::SteamBottle => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
+                for dr in -1..=1 {
+                    for dc in -1..=1 {
+                        self.paint_steam_tile(r0 + dr, c0 + dc, 1);
+                    }
+                }
+                false
+            }
             DeviceKind::AvalancheTrig => {
                 self.devices[di].triggered = true;
                 self.devices[di].active = false;
+                self.trigger_avalanche_lane(r0, c0, dir);
+                false
+            }
+            DeviceKind::AvalancheLock => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].duration = 30.0;
+                false
+            }
+            DeviceKind::AvalancheShield => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].duration = 9999.0;
+                false
+            }
+            DeviceKind::PortalEntry => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].duration = 20.0;
+                self.devices[di].duration_left = 20.0;
+                self.devices[di].cd_left = 1.0;
+                false
+            }
+            DeviceKind::Valve => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].arm_left = 3.0;
+                self.devices[di].cd_left = 0.5;
+                false
+            }
+            DeviceKind::Flint => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
+                for a in &mut self.allies {
+                    if a.deployed && !a.spec.is_trap && (a.row - r0).abs().max((a.col - c0).abs()) <= 1 {
+                        a.cold_left = 0.0;
+                        a.frozen_left = 0.0;
+                    }
+                }
+                let n_en_fl = self.enemies.len();
+                for eid in 0..n_en_fl {
+                    if self.enemies[eid].alive
+                        && !self.enemies[eid].invisible
+                        && (self.enemies[eid].row - r0 as f64).hypot(self.enemies[eid].col - c0 as f64) <= 1.8
+                    {
+                        let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                        let dmg_fl = calc_damage(1500.0, DamageType::Arts, e_def, e_res);
+                        self.damage_enemy(eid, dmg_fl, DamageType::Arts, None);
+                    }
+                }
+                false
+            }
+            DeviceKind::ExplosiveCharge => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
                 let (dr, dc) = DIR_VECS[dir as usize];
-                let (pdr, pdc) = (-dc, dr);
-                let mut sr = r0;
-                let mut sc = c0;
-                let mut hit: Vec<usize> = Vec::new();
-                while sr >= 0 && sr < rows && sc >= 0 && sc < cols {
-                    for po in -1..=1 {
-                        let zr = sr + pdr * po;
-                        let zc = sc + pdc * po;
-                        if zr < 0 || zr >= rows || zc < 0 || zc >= cols {
-                            continue;
-                        }
-                        let live_copy = self.live_eids.clone();
-                        for eid in live_copy {
-                            if hit.contains(&eid) {
-                                continue;
-                            }
-                            let e = &self.enemies[eid];
-                            if e.alive
-                                && !e.invisible
-                                && e.revive_invuln <= 0.0
-                                && (e.row - zr as f64).hypot(e.col - zc as f64) <= 0.85
-                            {
-                                hit.push(eid);
-                                let (_, tdef, tres, _, _) = self.enemy_eff_stats(eid);
-                                let dmg = calc_damage(5000.0, DamageType::Physical, tdef, tres);
-                                self.damage_enemy(eid, dmg, DamageType::Physical, None);
-                                if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
-                                    self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(10.0);
-                                }
-                            }
+                let (tr, tc) = (r0 + dr, c0 + dc);
+                let mut reroute = false;
+                for pdi in 0..self.devices.len() {
+                    if self.devices[pdi].active && self.devices[pdi].kind == DeviceKind::Pillar && self.devices[pdi].row == tr && self.devices[pdi].col == tc {
+                        if self.collapse_pillar(pdi, dr, dc, None) {
+                            reroute = true;
                         }
                     }
-                    sr += dr;
-                    sc += dc;
                 }
+                let n_en_ec = self.enemies.len();
+                for eid in 0..n_en_ec {
+                    if self.enemies[eid].alive
+                        && !self.enemies[eid].invisible
+                        && (self.enemies[eid].row - tr as f64).hypot(self.enemies[eid].col - tc as f64) <= 1.25
+                    {
+                        let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                        let dmg_ec = calc_damage(2000.0, DamageType::Physical, e_def, e_res);
+                        self.damage_enemy(eid, dmg_ec, DamageType::Physical, None);
+                    }
+                }
+                reroute
+            }
+            DeviceKind::FlashBomb => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
+                let (dr, dc) = DIR_VECS[dir as usize];
+                let (tr, tc) = (r0 + dr, c0 + dc);
+                for eid in 0..self.enemies.len() {
+                    if self.enemies[eid].alive
+                        && !self.enemies[eid].invisible
+                        && !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune
+                        && (self.enemies[eid].row - tr as f64).hypot(self.enemies[eid].col - tc as f64) <= 1.8
+                    {
+                        self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(5.0);
+                    }
+                }
+                false
+            }
+            DeviceKind::CarvingKnife => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
+                for eid in 0..self.enemies.len() {
+                    if self.enemies[eid].alive
+                        && !self.enemies[eid].invisible
+                        && (self.enemies[eid].row - r0 as f64).hypot(self.enemies[eid].col - c0 as f64) <= 1.2
+                    {
+                        self.damage_enemy(eid, 4000.0, DamageType::True, None);
+                    }
+                }
+                false
+            }
+            DeviceKind::SpBattery => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].cd_left = 4.0;
+                false
+            }
+            DeviceKind::OriginiumBarrel => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].cd_left = 0.0;
+                false
+            }
+            DeviceKind::WaterPump => {
+                self.devices[di].triggered = false;
+                self.devices[di].active = true;
+                self.devices[di].cd_left = 1.0;
+                false
+            }
+            DeviceKind::Peon | DeviceKind::StageObject | DeviceKind::Reinforce => {
+                self.devices[di].triggered = true;
+                self.devices[di].active = false;
                 false
             }
             _ => false,
         }
     }
 
-    fn find_garage_device(&self, row: i32, col: i32) -> Option<usize> {
-        if row < 0 || col < 0 {
-            return self.devices.iter().position(|d| d.active && d.kind == DeviceKind::Garage);
+    fn collapse_pillar(&mut self, pdi: usize, cdr: i32, cdc: i32, attacker_uid: Option<usize>) -> bool {
+        if !self.devices[pdi].active || self.devices[pdi].triggered {
+            return false;
         }
-        self.devices
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.active && d.kind == DeviceKind::Garage)
-            .map(|(i, d)| (((d.row - row) as f64).hypot((d.col - col) as f64), i))
-            .filter(|&(dist, _)| dist <= 2.5)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, i)| i)
+        self.devices[pdi].triggered = true;
+        self.devices[pdi].active = false;
+        self.devices[pdi].hp = 0.0;
+        let d_row = self.devices[pdi].row;
+        let d_col = self.devices[pdi].col;
+        let (t1_r, t1_c) = (d_row + cdr, d_col + cdc);
+        let (t2_r, t2_c) = (d_row + 2 * cdr, d_col + 2 * cdc);
+        let live_copy = self.live_eids.clone();
+        for eid_p in live_copy {
+            let ep = &self.enemies[eid_p];
+            if !ep.alive || ep.revive_invuln > 0.0 {
+                continue;
+            }
+            if (ep.row - t1_r as f64).hypot(ep.col - t1_c as f64) <= 0.85
+                || (ep.row - t2_r as f64).hypot(ep.col - t2_c as f64) <= 0.85
+            {
+                self.damage_enemy(eid_p, 4000.0, DamageType::True, attacker_uid);
+                if !self.stage.enemy_specs[self.enemies[eid_p].spec_idx].stun_immune {
+                    self.enemies[eid_p].stun_left = self.enemies[eid_p].stun_left.max(10.0);
+                }
+            }
+        }
+        let mut added = false;
+        for &(tr, tc) in &[(t1_r, t1_c), (t2_r, t2_c)] {
+            if tr >= 0 && tr < self.stage.rows && tc >= 0 && tc < self.stage.cols {
+                let tile_idx = (tr * self.stage.cols + tc) as usize;
+                let tile_ok = self.stage.tiles.get(tile_idx).map_or(false, |c| {
+                    !c.is_hole && !c.is_wall && !c.is_forbidden && !c.is_fly_only && !c.is_endpoint && c.buildable != BuildableType::None
+                });
+                let occ_al = self.allies.iter().any(|al_c| {
+                    al_c.deployed && !al_c.spec.is_trap && al_c.row == tr && al_c.col == tc
+                });
+                if tile_ok && !occ_al {
+                    self.devices.push(DeviceState {
+                        kind: DeviceKind::Crate,
+                        row: tr,
+                        col: tc,
+                        direction: 0,
+                        level: 1,
+                        active: true,
+                        unlock_at_sec: 0.0,
+                        unlock_wave_idx: -1,
+                        unlock_rel_sec: 0.0,
+                        cd_left: 0.0,
+                        triggered: false,
+                        charge: 0.0,
+                        arm_left: 0.0,
+                        arm_total: 0.0,
+                        value: 0.0,
+                        duration: 0.0,
+                        duration_left: 0.0,
+                        is_player_card: false,
+                        hp: 0.0,
+                        max_hp: 0.0,
+                        defense: 0.0,
+                        refund_dp: 0.0,
+                    });
+                    added = true;
+                }
+            }
+        }
+        added
+    }
+
+    fn detonate_originium_barrel(&mut self, start_di: usize) {
+        let mut queue: Vec<usize> = vec![start_di];
+        while let Some(di) = queue.pop() {
+            if !self.devices[di].active || self.devices[di].triggered {
+                continue;
+            }
+            self.devices[di].active = false;
+            self.devices[di].triggered = true;
+            let (dr0, dc0) = (self.devices[di].row as f64, self.devices[di].col as f64);
+            let n_en = self.enemies.len();
+            for eid in 0..n_en {
+                if self.enemies[eid].alive
+                    && !self.enemies[eid].invisible
+                    && (self.enemies[eid].row - dr0).hypot(self.enemies[eid].col - dc0) <= 1.8
+                {
+                    let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                    let dmg_b = calc_damage(4000.0, DamageType::Arts, e_def, e_res);
+                    self.damage_enemy(eid, dmg_b, DamageType::Arts, None);
+                }
+            }
+            for other in 0..self.devices.len() {
+                if other != di
+                    && self.devices[other].active
+                    && !self.devices[other].triggered
+                    && self.devices[other].kind == DeviceKind::OriginiumBarrel
+                    && (self.devices[other].row as f64 - dr0).hypot(self.devices[other].col as f64 - dc0) <= 2.2
+                {
+                    queue.push(other);
+                }
+            }
+        }
+    }
+
+    fn try_trigger_device_skill(&mut self, row: i32, col: i32, _dir: i32) -> DeviceSkillOutcome {
+        const SKILL_KINDS: &[DeviceKind] = &[
+            DeviceKind::Garage,
+            DeviceKind::BombOutset,
+            DeviceKind::CommandTerminal,
+            DeviceKind::MonasteryStatue,
+            DeviceKind::NeonLamp,
+            DeviceKind::LrCore,
+            DeviceKind::FateLauncher,
+            DeviceKind::PrisonDevice,
+            DeviceKind::AudioCondtr,
+            DeviceKind::FlameTower,
+            DeviceKind::CookingPot,
+            DeviceKind::OriginiumBarrel,
+            DeviceKind::OriginiumBomb,
+            DeviceKind::SleepHealer,
+            DeviceKind::PrtsWeak,
+            DeviceKind::MinerTunnel,
+            DeviceKind::ArsenalPlatform,
+            DeviceKind::RouteBeacon,
+            DeviceKind::WasteHeatVent,
+            DeviceKind::BlazeCannon,
+            DeviceKind::EmpDevice,
+            DeviceKind::TorrentGun,
+            DeviceKind::StealthDetector,
+        ];
+        let di_opt = if row >= 0 && col >= 0 {
+            self.devices
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.active && !d.triggered && SKILL_KINDS.contains(&d.kind))
+                .map(|(i, d)| (((d.row - row) as f64).hypot((d.col - col) as f64), i))
+                .filter(|&(dist, _)| dist <= 1.65)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, i)| i)
+        } else {
+            self.devices
+                .iter()
+                .position(|d| d.active && !d.triggered && SKILL_KINDS.contains(&d.kind))
+        };
+        let Some(di) = di_opt else {
+            return DeviceSkillOutcome::NotFound;
+        };
+        let (kind, d_row, d_col, d_dir, cd_left) = {
+            let d = &self.devices[di];
+            (d.kind, d.row, d.col, d.direction.rem_euclid(4), d.cd_left)
+        };
+        match kind {
+            DeviceKind::Garage => {
+                if cd_left <= 0.0 && self.dp >= 10.0 {
+                    self.trigger_garage_cart(di);
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::BombOutset => {
+                if cd_left <= 0.0 && self.dp >= 10.0 {
+                    self.dp = (self.dp - 10.0).max(0.0);
+                    self.devices[di].cd_left = 40.0;
+                    let (tr, tc) = self
+                        .devices
+                        .iter()
+                        .filter(|d| d.active && d.kind == DeviceKind::BloodAltar)
+                        .map(|d| (((d.row - d_row) as f64).hypot((d.col - d_col) as f64), d.row, d.col))
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map_or((d_row, d_col), |(_, r, c)| (r, c));
+                    let blast_r = if (tr, tc) == (d_row, d_col) { 3.0 } else { 2.5 };
+                    for eid in 0..self.enemies.len() {
+                        if self.enemies[eid].alive
+                            && (self.enemies[eid].row - tr as f64).hypot(self.enemies[eid].col - tc as f64) <= blast_r
+                        {
+                            let is_dseed = self.stage.enemy_specs[self.enemies[eid].spec_idx].enemy_id.starts_with("enemy_1367_dseed");
+                            let dmg_bo = if is_dseed { 99999.0 } else { 5000.0 };
+                            self.damage_enemy(eid, dmg_bo, DamageType::True, None);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::CommandTerminal => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 25.0;
+                    self.dp = (self.dp + 12.0).min(self.max_dp);
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::MonasteryStatue => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 25.0;
+                    for a in &mut self.allies {
+                        if a.deployed && !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies
+                            && (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 2.5
+                        {
+                            a.hp = (a.hp + 600.0).min(a.max_hp);
+                        }
+                    }
+                    for eid in 0..self.enemies.len() {
+                        if self.enemies[eid].alive && !self.enemies[eid].invisible
+                            && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.5
+                        {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let d_ms = calc_damage(600.0, DamageType::Arts, e_def, e_res);
+                            self.damage_enemy(eid, d_ms, DamageType::Arts, None);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::NeonLamp => {
+                if self.dp >= 20.0 || cd_left <= 0.0 {
+                    self.devices[di].cd_left = 999.0;
+                    for e in &mut self.enemies {
+                        if e.alive && e.dormant_left > 0.0
+                            && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 4.5
+                        {
+                            e.dormant_left = 0.0;
+                            e.dormant_awake = true;
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::LrCore => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 25.0;
+                    for eid in 0..self.enemies.len() {
+                        if self.enemies[eid].alive && !self.enemies[eid].invisible && self.enemies[eid].col <= d_col as f64 + 1.0 {
+                            self.damage_enemy(eid, 1500.0, DamageType::True, None);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::FateLauncher => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 15.0;
+                    self.trigger_fate_puck(d_row, d_col, d_dir);
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::PrisonDevice => {
+                if cd_left <= 0.0 && self.dp >= 5.0 {
+                    self.dp = (self.dp - 5.0).max(0.0);
+                    self.devices[di].cd_left = 25.0;
+                    for eid in 0..self.enemies.len() {
+                        let e = &mut self.enemies[eid];
+                        if e.alive && !e.invisible
+                            && (e.row - d_row as f64).hypot(e.col - d_col as f64) <= 2.5
+                        {
+                            if !self.stage.enemy_specs[e.spec_idx].stun_immune {
+                                e.stun_left = e.stun_left.max(2.0);
+                            }
+                            e.bind_left = e.bind_left.max(5.0);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::AudioCondtr => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 5.0;
+                    let am = self.current_audio_mode();
+                    let mode_b = if am > 0 { am } else { 1 };
+                    for a in &mut self.allies {
+                        if a.deployed && !a.spec.is_trap {
+                            a.audio_buff_mode = mode_b;
+                            a.audio_buff_left = 20.0;
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::FlameTower => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 15.0;
+                    const FT_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                    let (fdr, fdc) = FT_DIRS[d_dir as usize];
+                    for eid in 0..self.enemies.len() {
+                        if self.enemies[eid].alive && !self.enemies[eid].invisible {
+                            let drf = self.enemies[eid].row - d_row as f64;
+                            let dcf = self.enemies[eid].col - d_col as f64;
+                            let along = drf * fdr + dcf * fdc;
+                            let perp = (drf * fdc - dcf * fdr).abs();
+                            if along >= -0.4 && perp <= 0.85 {
+                                self.damage_enemy(eid, 1500.0, DamageType::True, None);
+                            }
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::CookingPot => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 30.0;
+                    for a in &mut self.allies {
+                        if a.deployed && !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies {
+                            a.hp = (a.hp + 500.0).min(a.max_hp);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::OriginiumBarrel => {
+                self.detonate_originium_barrel(di);
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::OriginiumBomb => {
+                self.devices[di].active = false;
+                self.devices[di].triggered = true;
+                for eid in 0..self.enemies.len() {
+                    if self.enemies[eid].alive && !self.enemies[eid].invisible
+                        && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.2
+                    {
+                        self.damage_enemy(eid, 4000.0, DamageType::True, None);
+                    }
+                }
+                let mut broke_rubble = false;
+                for rdi in 0..self.devices.len() {
+                    if self.devices[rdi].active && self.devices[rdi].kind == DeviceKind::Rubble
+                        && (self.devices[rdi].row - d_row).abs().max((self.devices[rdi].col - d_col).abs()) <= 1
+                    {
+                        self.devices[rdi].active = false;
+                        self.devices[rdi].triggered = true;
+                        self.devices[rdi].hp = 0.0;
+                        broke_rubble = true;
+                    }
+                }
+                if broke_rubble {
+                    self.reroute_for_crates();
+                }
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::SleepHealer => {
+                if cd_left <= 0.0 {
+                    self.devices[di].cd_left = 20.0;
+                    for a in &mut self.allies {
+                        if a.deployed && !a.spec.is_trap
+                            && (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 2.5
+                        {
+                            if !a.spec.cannot_be_healed_by_allies {
+                                a.hp = (a.hp + 500.0).min(a.max_hp);
+                            }
+                            if a.spec.sp_cost > 0.0 && !a.is_skill_active() {
+                                a.sp = (a.sp + 10.0).min(a.spec.sp_cost);
+                            }
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::PrtsWeak => {
+                if cd_left <= 0.0 && self.dp >= 10.0 {
+                    self.dp = (self.dp - 10.0).max(0.0);
+                    self.devices[di].cd_left = 30.0;
+                    self.devices[di].duration_left = 30.0;
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::MinerTunnel => {
+                let alive_for_t = self.miners.iter().filter(|m| m.alive && m.tunnel_idx == di).count();
+                if alive_for_t < 5 {
+                    let ridx = self.stage.mcreep_route_idx;
+                    let (sc, sr) = ridx
+                        .and_then(|ri| self.stage.routes.get(ri))
+                        .and_then(|rt| rt.steps.first())
+                        .map_or((d_col as f64, d_row as f64), |s0| (s0.col, s0.row));
+                    self.miners.push(MinerUnit {
+                        tunnel_idx: di,
+                        route_idx: ridx,
+                        step_idx: 0,
+                        col: sc,
+                        row: sr,
+                        hp: 3000.0,
+                        max_hp: 3000.0,
+                        atk: 500.0,
+                        def: 150.0,
+                        atk_cd: 0.0,
+                        engaged_eid: None,
+                        alive: true,
+                    });
+                }
+                self.devices[di].cd_left = 10.0;
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::ArsenalPlatform => {
+                if cd_left <= 0.0 && self.dp >= 25.0 {
+                    self.dp = (self.dp - 25.0).max(0.0);
+                    self.devices[di].cd_left = 40.0;
+                    for a in &mut self.allies {
+                        if a.deployed && !a.spec.is_trap && !a.spec.cannot_be_healed_by_allies
+                            && (a.row as f64 - d_row as f64).hypot(a.col as f64 - d_col as f64) <= 2.5
+                        {
+                            a.hp = (a.hp + 800.0).min(a.max_hp);
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::RouteBeacon => {
+                self.devices[di].duration_left = 9999.0;
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::WasteHeatVent => {
+                self.devices[di].duration_left = 10.0;
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::BlazeCannon => {
+                self.devices[di].cd_left = 0.0;
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::EmpDevice => {
+                if cd_left <= 0.0 && self.dp >= 10.0 {
+                    self.dp = (self.dp - 10.0).max(0.0);
+                    self.devices[di].cd_left = 20.0;
+                    let n_en_emp = self.enemies.len();
+                    for eid in 0..n_en_emp {
+                        if self.enemies[eid].alive
+                            && !self.enemies[eid].invisible
+                            && (self.enemies[eid].row - d_row as f64).hypot(self.enemies[eid].col - d_col as f64) <= 2.5
+                        {
+                            let (_, e_def, e_res, _, _) = self.enemy_eff_stats(eid);
+                            let dmg_emp = calc_damage(1000.0, DamageType::Arts, e_def, e_res);
+                            self.damage_enemy(eid, dmg_emp, DamageType::Arts, None);
+                            if !self.stage.enemy_specs[self.enemies[eid].spec_idx].stun_immune {
+                                self.enemies[eid].stun_left = self.enemies[eid].stun_left.max(7.0);
+                            }
+                        }
+                    }
+                    DeviceSkillOutcome::Triggered
+                } else {
+                    DeviceSkillOutcome::Waiting
+                }
+            }
+            DeviceKind::TorrentGun => {
+                self.devices[di].duration_left = 10.0;
+                DeviceSkillOutcome::Triggered
+            }
+            DeviceKind::StealthDetector => {
+                self.devices[di].duration_left = 20.0;
+                DeviceSkillOutcome::Triggered
+            }
+            _ => DeviceSkillOutcome::NotFound,
+        }
     }
 
     fn trigger_garage_cart(&mut self, gi: usize) {
@@ -6688,7 +10129,7 @@ impl SimWorld {
             cr = nr;
             cc = nc;
             let live_copy = self.live_eids.clone();
-            for eid in live_copy {
+            for &eid in &live_copy {
                 if hit.contains(&eid) {
                     continue;
                 }
@@ -6772,6 +10213,11 @@ impl SimWorld {
             }
         }
         if ends_at_goal {
+            let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+            if sp.is_norport_civilian && !self.enemies[eid].civilian_verified && self.max_dp_ceil > self.max_dp {
+                self.enemies[eid].civilian_verified = true;
+                self.max_dp = (self.max_dp + sp.civilian_max_cost_gain.max(2.0)).min(self.max_dp_ceil);
+            }
             self.enemies[eid].leaked = true;
             let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
             if !sp.not_count_in_total {
@@ -6892,7 +10338,7 @@ impl SimWorld {
                     _ => scales[0],
                 };
                 self.apply_damage_to_ally(
-                    uid, eff_atk * scale, DamageType::Arts, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false,
+                    uid, eff_atk * scale, DamageType::Arts, None, 0.0, 0.0, 0.0, ElemType::None, false,
                 );
             }
         }
@@ -6933,15 +10379,20 @@ impl SimWorld {
         let e = &self.enemies[eid];
         let esp = &self.stage.enemy_specs[e.spec_idx];
         let blk_cost = e.block_cost_override.unwrap_or(esp.block_cost);
-        if esp.motion == MotionMode::Fly || e.invisible || blk_cost <= 0 {
+        if esp.motion == MotionMode::Fly || e.invisible || blk_cost <= 0 || e.ember_hp_left > 0 {
             return false;
         }
         if esp.unblockable_on_creep {
             let (cr, cc) = enemy_tile_rc(e.row, e.col);
-            if self.stage.cell(cr, cc).map_or(false, |cl| cl.is_creep) && !self.cleaned_creep.contains(cr, cc) {
+            if self.active_creep.contains(cr, cc) && !self.cleaned_creep.contains(cr, cc) {
                 return false;
             }
         }
+        if esp.stealth_unblockable_in_dark && self.stage.mujica_light_env && !self.is_mujica_lit(e.row, e.col) {
+            return false;
+        }
+        let en_yy_blk = self.enemies[eid].yin_yang;
+        let en_same_yy = esp.block_same_yinyang_only && en_yy_blk >= 0;
         let min_x = x0.min(x1);
         let max_x = x0.max(x1);
         let min_y = y0.min(y1);
@@ -6960,6 +10411,15 @@ impl SimWorld {
                 || al.skill_invuln_left > 0.0
             {
                 continue;
+            }
+            if al.row < 0 {
+                continue;
+            }
+            if en_same_yy {
+                let ayy_b = self.ally_yinyang(auid);
+                if ayy_b >= 0 && ayy_b != en_yy_blk {
+                    continue;
+                }
             }
             let ac = al.col as f64;
             let ar = al.row as f64;
@@ -7013,6 +10473,29 @@ impl SimWorld {
 
         self.enemies[eid].col = hx;
         self.enemies[eid].row = hy;
+
+        let (eob_scale, eob_ep, eob_atk) = {
+            let sp_c = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+            (sp_c.explode_on_block_scale, sp_c.explode_on_block_ep_ratio, sp_c.atk)
+        };
+        if eob_scale > 0.0 && self.enemies[eid].silenced_left <= 0.0 {
+            let boom_d = eob_atk * eob_scale;
+            let boom_ep = eob_atk * eob_ep;
+            let dep_copy = self.deployed_uids.clone();
+            for auid in dep_copy {
+                let a = &self.allies[auid];
+                if !a.spec.is_trap && (a.row as f64 - hy).hypot(a.col as f64 - hx) <= 1.35 {
+                    self.apply_damage_to_ally(auid, boom_d, DamageType::Arts, Some(eid), 0.0, 0.0, boom_ep, ElemType::Burn, false);
+                }
+            }
+            let not_cnt = self.stage.enemy_specs[self.enemies[eid].spec_idx].not_count_in_total;
+            self.enemies[eid].hp = 0.0;
+            self.enemies[eid].alive = false;
+            if !not_cnt {
+                self.killed += 1;
+            }
+            return true;
+        }
 
         // Blink past blocker (Crownslayer)
         let blink_dist = self.stage.enemy_specs[self.enemies[eid].spec_idx].blink_dist;
@@ -7100,7 +10583,7 @@ impl SimWorld {
         let dep_copy = self.deployed_uids.clone();
 
         let mut boom_tracks: Vec<(usize, f64, f64, f64, f64, bool, Option<(f64, f64, f64)>, bool)> = Vec::new();
-        for eid in live_copy {
+        for &eid in &live_copy {
             let boom_idx: Option<usize> = {
                 let e = &self.enemies[eid];
                 let sp = &self.stage.enemy_specs[e.spec_idx];
@@ -7122,7 +10605,7 @@ impl SimWorld {
             let mut dot_ticks: Vec<f64> = Vec::new();
             let mut necrosis_tick = false;
             let mut drown_dmg_tick = 0.0;
-            let high_tide_now = self.has_tide_controller && ((self.t % 60.0) >= 35.0);
+            let (high_tide_now, high_tide_dps) = self.active_tide_info();
             {
                 let e = &mut self.enemies[eid];
                 if e.silenced_left > 0.0 { e.silenced_left = (e.silenced_left - dt).max(0.0); }
@@ -7140,20 +10623,100 @@ impl SimWorld {
                 if e.levitate_left > 0.0 { e.levitate_left = (e.levitate_left - dt).max(0.0); }
                 if e.sleep_left > 0.0 { e.sleep_left = (e.sleep_left - dt).max(0.0); }
                 if e.dormant_left > 0.0 {
-                    e.dormant_left = (e.dormant_left - dt).max(0.0);
-                    if e.dormant_left <= 1e-6 {
-                        e.dormant_awake = true;
+                    if self.stage.enemy_specs[e.spec_idx].wake_on_vision {
+                        let (er_v, ec_v) = enemy_tile_rc(e.row, e.col);
+                        let mut lit = self.devices.iter().any(|dv| {
+                            if !dv.active {
+                                return false;
+                            }
+                            if dv.kind == DeviceKind::NeonLamp {
+                                if (er_v - dv.row).abs() + (ec_v - dv.col).abs() <= 1 {
+                                    return true;
+                                }
+                                let (ldr_v, ldc_v) = [(0i32, 1i32), (1, 0), (0, -1), (-1, 0)][(dv.direction.rem_euclid(4)) as usize];
+                                (dv.row + ldr_v == er_v && dv.col + ldc_v == ec_v)
+                                    || (dv.row + ldr_v * 2 == er_v && dv.col + ldc_v * 2 == ec_v)
+                            } else if dv.kind == DeviceKind::CandleLamp {
+                                (er_v - dv.row).abs().max((ec_v - dv.col).abs()) <= 1
+                            } else {
+                                false
+                            }
+                        });
+                        if !lit {
+                            for al_v in &self.allies {
+                                if !al_v.deployed || al_v.spec.is_trap {
+                                    continue;
+                                }
+                                if (er_v - al_v.row).abs() + (ec_v - al_v.col).abs() <= 1 {
+                                    lit = true;
+                                    break;
+                                }
+                                let (fdr_v, fdc_v) = [(0i32, 1i32), (1, 0), (0, -1), (-1, 0)][(al_v.direction.rem_euclid(4)) as usize];
+                                if (al_v.row + fdr_v == er_v && al_v.col + fdc_v == ec_v)
+                                    || (al_v.row + fdr_v * 2 == er_v && al_v.col + fdc_v * 2 == ec_v)
+                                {
+                                    lit = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if lit {
+                            e.dormant_left = 0.0;
+                            e.dormant_awake = true;
+                        }
+                    }
+                    if self.stage.enemy_specs[e.spec_idx].wake_on_ally_range {
+                        let (er_w, ec_w) = enemy_tile_rc(e.row, e.col);
+                        let in_ally_rng = self.allies.iter().any(|al_w| {
+                            if !al_w.deployed || al_w.spec.is_trap {
+                                return false;
+                            }
+                            if al_w.is_skill_active() && !al_w.spec.skill_attacks_use_base_cells {
+                                al_w.skill_mask.contains(er_w, ec_w)
+                            } else {
+                                al_w.base_mask.contains(er_w, ec_w)
+                            }
+                        });
+                        if in_ally_rng {
+                            e.dormant_left = 0.0;
+                            e.dormant_awake = true;
+                        }
+                    }
+                    if e.dormant_left > 0.0 {
+                        e.dormant_left = (e.dormant_left - dt).max(0.0);
+                        if e.dormant_left <= 1e-6 {
+                            e.dormant_awake = true;
+                        }
                     }
                 }
                 if e.evade_left > 0.0 {
                     e.evade_left = (e.evade_left - dt).max(0.0);
                 }
+                {
+                    let sp_am = &self.stage.enemy_specs[e.spec_idx];
+                    if sp_am.enemy_max_ammo > 0 && sp_am.enemy_stop_to_reload && e.ammo_left <= 0 && e.silenced_left <= 0.0 {
+                        e.reload_cd = (e.reload_cd - dt).max(0.0);
+                        if e.reload_cd <= 0.0 {
+                            e.ammo_left = sp_am.enemy_max_ammo;
+                        }
+                    }
+                }
+                if e.mark_explode_left > 0.0 {
+                    e.mark_explode_left = (e.mark_explode_left - dt).max(0.0);
+                    if e.mark_explode_left <= 0.0 {
+                        e.mark_explode_scale = 0.0;
+                        e.mark_explode_uid = -1;
+                    }
+                }
                 let sp_dw = &self.stage.enemy_specs[e.spec_idx];
-                if sp_dw.drown_dps > 0.0 && e.revive_invuln <= 0.0 && sp_dw.motion != MotionMode::Fly {
+                if e.revive_invuln <= 0.0 && sp_dw.motion != MotionMode::Fly {
                     let (dr_r, dr_c) = enemy_tile_rc(e.row, e.col);
                     let on_dw = self.stage.cell(dr_r, dr_c).map_or(false, |cl| cl.is_deepwater);
                     if on_dw || high_tide_now {
-                        drown_dmg_tick = sp_dw.drown_dps * dt;
+                        let dw_dps = sp_dw.drown_dps + if high_tide_now { high_tide_dps } else { 0.0 };
+                        if dw_dps > 0.0 {
+                            drown_dmg_tick = dw_dps * dt;
+                        }
                     }
                 }
                 if e.fear_left > 0.0 { e.fear_left = (e.fear_left - dt).max(0.0); }
@@ -7209,6 +10772,13 @@ impl SimWorld {
                         e.shield_refresh_cd = sp.enemy_shield_cooldown;
                     }
                 }
+                if sp.barrier_refresh_cd > 0.0 && sp.barrier_hp > 0.0 && e.barrier_hp <= 0.0 && e.silenced_left <= 0.0 {
+                    e.barrier_refresh_timer = (e.barrier_refresh_timer - dt).max(0.0);
+                    if e.barrier_refresh_timer <= 0.0 {
+                        e.barrier_hp = sp.barrier_hp;
+                        e.barrier_refresh_timer = sp.barrier_refresh_cd;
+                    }
+                }
                 if e.move_true_dmg_left > 0.0 {
                     e.move_true_dmg_left = (e.move_true_dmg_left - dt).max(0.0);
                     if e.move_true_dmg_left <= 0.0 {
@@ -7231,6 +10801,16 @@ impl SimWorld {
             }
 
             // Reviving invulnerable phase (e.g. Patriot Phase 1->2 burning aura!)
+            if self.enemies[eid].ember_hp_left > 0 {
+                let e = &mut self.enemies[eid];
+                e.ember_timer = (e.ember_timer - dt).max(0.0);
+                if e.ember_timer <= 1e-6 {
+                    e.ember_hp_left = 0;
+                    e.revived_once = true;
+                    e.hp = e.max_hp;
+                }
+                continue;
+            }
             if self.enemies[eid].revive_invuln > 0.0 {
                 self.enemies[eid].revive_invuln = (self.enemies[eid].revive_invuln - dt).max(0.0);
                 let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
@@ -7434,6 +11014,7 @@ impl SimWorld {
                             e.stun_left = e.stun_left.max(e.shift_wall_stun_sec);
                             e.shift_wall_stun_sec = 0.0;
                         }
+                        self.apply_highland_hit(eid);
                         break;
                     }
                     if let Some(bi) = boom_idx {
@@ -7534,6 +11115,13 @@ impl SimWorld {
                     || e.sleep_left > 0.0
                     || e.fear_left > 0.0
                     || e.dormant_left > 0.0
+                    || e.ember_hp_left > 0
+                    || (self.stage.enemy_specs[e.spec_idx].p1_immobile
+                        && !e.revived_once
+                        && !(self.has_carnival_env && self.t >= self.carnival_start_t)
+                        && self.t < 45.0
+                        && (e.step_idx >= 1
+                            || self.live_routes.as_deref().unwrap_or(&self.stage.routes)[e.route_idx].steps.len() <= 2))
                     || (self.stage.enemy_specs[e.spec_idx].camera_zone_freezes
                         && self.has_camera_dev
                         && {
@@ -7564,9 +11152,126 @@ impl SimWorld {
                     }
                     continue;
                 }
+                if e.hole_timer > 0.0 && !e.hole_awake {
+                    let (hr, hc) = enemy_tile_rc(e.row, e.col);
+                    e.hole_timer = (e.hole_timer - dt).max(0.0);
+                    if e.hole_timer <= 0.0 || self.stealth_reveal.contains(hr, hc) {
+                        e.hole_awake = true;
+                        e.hole_timer = 0.0;
+                    } else {
+                        continue;
+                    }
+                }
+                if e.land_cd > 0.0 {
+                    e.land_cd = (e.land_cd - dt).max(0.0);
+                }
+                if e.is_landed {
+                    e.land_wait_left = (e.land_wait_left - dt).max(0.0);
+                    if e.land_wait_left <= 0.0 {
+                        e.is_landed = false;
+                        e.land_cd = 60.0;
+                        e.land_cnt += 1;
+                    } else {
+                        continue;
+                    }
+                } else {
+                    let sp_fl = &self.stage.enemy_specs[e.spec_idx];
+                    if sp_fl.fly_land_wait_sec > 0.0 && e.land_cd <= 0.0 && e.land_cnt < sp_fl.fly_land_max_cnt.max(1) {
+                        let (fr, fc) = enemy_tile_rc(e.row, e.col);
+                        let near_hl = self.stage.cell(fr, fc).map_or(false, |cl| cl.is_highland && cl.buildable != BuildableType::None);
+                        let routes_ref = self.live_routes.as_deref().unwrap_or(&self.stage.routes);
+                        let total_rt_d = routes_ref[e.route_idx].cum_dist_from_end.first().copied().unwrap_or(99.0);
+                        let rem_rt_d = e.remaining_steps(routes_ref);
+                        let moved_enough = total_rt_d - rem_rt_d >= 0.5;
+                        if moved_enough && (near_hl || (total_rt_d <= 6.5 && rem_rt_d <= total_rt_d * 0.55)) {
+                            e.is_landed = true;
+                            e.land_wait_left = sp_fl.fly_land_wait_sec;
+                            let (er_l, ec_l) = (e.row, e.col);
+                            for di in 0..self.devices.len() {
+                                if self.devices[di].active && self.devices[di].kind == DeviceKind::AvalancheStatue && self.avalanche_cds[di] <= 0.0 {
+                                    let (sr, sc, sdir) = (self.devices[di].row, self.devices[di].col, self.devices[di].direction.rem_euclid(4));
+                                    const LD_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                                    let (dr, dc) = LD_DIRS[sdir as usize];
+                                    let fwd = (er_l - sr as f64) * dr + (ec_l - sc as f64) * dc;
+                                    let perp = ((er_l - sr as f64) * (-dc) + (ec_l - sc as f64) * dr).abs();
+                                    if fwd >= -0.5 && perp <= 1.5 {
+                                        self.avalanche_gauges[di] += 25.0;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+                let mc_need = self.stage.enemy_specs[e.spec_idx].mcreep_block_cnt;
+                if mc_need > 0 && e.miner_blockers_cnt >= mc_need {
+                    continue;
+                }
+                let sp_mv = &self.stage.enemy_specs[e.spec_idx];
+                if sp_mv.enemy_max_ammo > 0 && sp_mv.enemy_stop_to_reload && e.ammo_left <= 0 {
+                    continue;
+                }
+            }
+
+            // Fear Core (`enemy_10128_fearpj`): proximity self-destruct on deployed ally or live MinerUnit
+            {
+                let (e_sd, e_mc, e_sil, e_inv, e_invis, er_sd, ec_sd) = {
+                    let e = &self.enemies[eid];
+                    let sp = &self.stage.enemy_specs[e.spec_idx];
+                    (sp.self_destruct_on_attack, sp.mcreep_block_cnt, e.silenced_left, e.revive_invuln, e.invisible, e.row, e.col)
+                };
+                if e_sd && e_mc > 0 && e_sil <= 0.0 && e_inv <= 0.0 && !e_invis {
+                    let near_ally = dep_copy.iter().any(|&auid| {
+                        let a = &self.allies[auid];
+                        !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                            && (a.row as f64 - er_sd).hypot(a.col as f64 - ec_sd) <= 0.95
+                    });
+                    let near_miner = self.miners.iter().any(|m| {
+                        m.alive && (m.row - er_sd).hypot(m.col - ec_sd) <= 0.95
+                    });
+                    if near_ally || near_miner {
+                        let (eff_atk_sd, _, _, _, _) = self.enemy_eff_stats(eid);
+                        for &auid in &dep_copy {
+                            let a = &self.allies[auid];
+                            if !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                                && (a.row as f64 - er_sd).hypot(a.col as f64 - ec_sd) <= 1.25
+                            {
+                                self.apply_damage_to_ally(auid, eff_atk_sd, DamageType::Arts, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                            }
+                        }
+                        for m in &mut self.miners {
+                            if m.alive && (m.row - er_sd).hypot(m.col - ec_sd) <= 1.25 {
+                                m.hp -= eff_atk_sd;
+                                if m.hp <= 0.0 {
+                                    m.alive = false;
+                                }
+                            }
+                        }
+                        let cur_hp_sd = self.enemies[eid].hp.max(1.0);
+                        self.apply_enemy_hp_loss(eid, cur_hp_sd + 10.0, 1.0, false);
+                        continue;
+                    }
+                }
+            }
+
+            // Tianzhu Beta (`enemy_1399_dhtb`): latches onto a nearby deployed ally and attacks it instead of flying straight past
+            if self.stage.enemy_specs[self.enemies[eid].spec_idx].latch_onto_ally {
+                let (er_lt, ec_lt) = (self.enemies[eid].row, self.enemies[eid].col);
+                let latch_rad = 1.6_f64.max(self.stage.enemy_specs[self.enemies[eid].spec_idx].range_radius);
+                let has_latch_tgt = dep_copy.iter().any(|&auid| {
+                    let a = &self.allies[auid];
+                    !a.spec.is_trap && a.skill_invuln_left <= 0.0 && a.devoured_by_eid < 0
+                        && (a.row as f64 - er_lt).hypot(a.col as f64 - ec_lt) <= latch_rad
+                });
+                if has_latch_tgt {
+                    continue;
+                }
             }
 
             let (_, _, _, _, eff_move_spd) = self.enemy_eff_stats(eid);
+            if eff_move_spd <= 1e-6 {
+                continue;
+            }
             let charge_spd = {
                 let e = &mut self.enemies[eid];
                 let ch_b = self.stage.enemy_specs[e.spec_idx].charge_speed_bonus;
@@ -7591,8 +11296,15 @@ impl SimWorld {
             if let Some(cl_s) = self.stage.cell(er_s, ec_s) {
                 if cl_s.is_ice {
                     spd_mult *= 1.50;
+                    if is_walk_e && !self.stage.enemy_specs[self.enemies[eid].spec_idx].frozen_immune {
+                        self.enemies[eid].cold_left = self.enemies[eid].cold_left.max(2.0);
+                    }
                 } else if is_walk_e && cl_s.tile_slow_pct > 0.0 {
                     spd_mult *= (1.0 - cl_s.tile_slow_pct).max(0.20);
+                }
+                if is_walk_e && cl_s.is_yinyang_switch && self.enemies[eid].yin_yang >= 0 && self.enemies[eid].last_yy_switch_rc != (er_s, ec_s) {
+                    self.enemies[eid].yin_yang = 1 - self.enemies[eid].yin_yang;
+                    self.enemies[eid].last_yy_switch_rc = (er_s, ec_s);
                 }
                 if is_walk_e && cl_s.quicksand_sink_sec > 0.0 {
                     let is_boss = self.stage.enemy_specs[self.enemies[eid].spec_idx].level_type == LevelType::Boss;
@@ -7626,6 +11338,53 @@ impl SimWorld {
                             spd_mult *= 1.50;
                         } else if dot < -0.3 {
                             spd_mult *= 0.50;
+                        }
+                    }
+                }
+            }
+            let (ht_mv_on, _) = self.active_tide_info();
+            if ht_mv_on && self.stage.enemy_specs[self.enemies[eid].spec_idx].motion != MotionMode::Fly {
+                spd_mult *= 0.60;
+            }
+            if self.has_fountain_dev && self.fragrance_tiles.contains(er_s, ec_s) {
+                spd_mult *= 0.80;
+            }
+            if self.stage.enemy_specs[self.enemies[eid].spec_idx].motion != MotionMode::Fly {
+                let storm_dir = self
+                    .devices
+                    .iter()
+                    .find(|d| d.kind == DeviceKind::Sandstorm && d.active && !d.triggered)
+                    .map(|d| d.direction.rem_euclid(4));
+                if let Some(sdir) = storm_dir {
+                    if !self.is_sandstorm_sheltered(er_s, ec_s, sdir) {
+                        spd_mult *= 0.60;
+                    }
+                }
+            }
+            if self.enemies[eid].step_idx + 1 < n_steps {
+                let nxt_bw = &self.routes()[rt_idx].steps[self.enemies[eid].step_idx + 1];
+                let bw_norm = (nxt_bw.row - self.enemies[eid].row).hypot(nxt_bw.col - self.enemies[eid].col);
+                if bw_norm > 1e-6 {
+                    const BW_DIRS: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+                    for dev_bw in &self.devices {
+                        if dev_bw.kind == DeviceKind::AirflowBlower && dev_bw.active && !dev_bw.triggered {
+                            let (bfdr, bfdc) = BW_DIRS[dev_bw.direction.rem_euclid(4) as usize];
+                            let e_fwd = (self.enemies[eid].row - dev_bw.row as f64) * bfdr
+                                + (self.enemies[eid].col - dev_bw.col as f64) * bfdc;
+                            let e_lat = ((self.enemies[eid].row - dev_bw.row as f64) * bfdc
+                                - (self.enemies[eid].col - dev_bw.col as f64) * bfdr)
+                                .abs();
+                            if (0.0..=3.5).contains(&e_fwd) && e_lat <= 0.65 {
+                                let e_dot = ((nxt_bw.row - self.enemies[eid].row) * bfdr
+                                    + (nxt_bw.col - self.enemies[eid].col) * bfdc)
+                                    / bw_norm;
+                                if e_dot > 0.25 {
+                                    spd_mult *= 1.50;
+                                } else if e_dot < -0.25 {
+                                    spd_mult *= 0.50;
+                                }
+                                break;
+                            }
                         }
                     }
                 }
@@ -7804,7 +11563,7 @@ impl SimWorld {
                     a.spec.base_atk
                 };
                 let mut atk = base_live_atk * a.spec.talent_crit_mult * a.spec.tile_atk_mult;
-                if self.has_carnival_env && self.t >= 20.0 {
+                if self.has_carnival_env && self.t >= self.carnival_start_t {
                     let mut fw_b = 0.0_f64;
                     for fd in &self.devices {
                         if fd.active && !fd.triggered && fd.kind == DeviceKind::Fireworks
@@ -7828,9 +11587,53 @@ impl SimWorld {
                 if prof_bonus > 0.0 {
                     atk *= 1.0 + prof_bonus;
                 }
+                if self.buffs.atk_pct[uid] > 0.0 {
+                    atk *= 1.0 + self.buffs.atk_pct[uid];
+                }
+                atk *= self.buffs.blower_atk_mult[uid];
                 atk += self.buffs.insp_atk[uid];
+                if a.spec.talent_atk_scale_base > 1.0 {
+                    let near_cnt = self
+                        .live_eids
+                        .iter()
+                        .filter(|&&eid_m| {
+                            let em = &self.enemies[eid_m];
+                            em.alive
+                                && !em.invisible
+                                && em.revive_invuln <= 0.0
+                                && (self.enemy_in_ally_mask(em, a, if use_active { &a.skill_mask } else { &a.base_mask })
+                                    || (em.row - a.row as f64).hypot(em.col - a.col as f64) <= 2.2)
+                        })
+                        .count() as i32;
+                    atk *= if near_cnt >= a.spec.talent_atk_scale_crowd_cnt {
+                        a.spec.talent_atk_scale_crowd
+                    } else {
+                        a.spec.talent_atk_scale_base
+                    };
+                }
+                if a.spec.talent_low_hp_enemy_atk_pct > 0.0 {
+                    let has_low_hp = self.live_eids.iter().any(|&eid_l| {
+                        let el = &self.enemies[eid_l];
+                        el.alive
+                            && !el.invisible
+                            && el.revive_invuln <= 0.0
+                            && el.hp < el.max_hp * 0.50
+                            && self.enemy_in_ally_mask(el, a, if use_active { &a.skill_mask } else { &a.base_mask })
+                    });
+                    if has_low_hp {
+                        atk *= 1.0 + a.spec.talent_low_hp_enemy_atk_pct;
+                    }
+                }
                 if a.necrosis_left > 0.0 {
                     atk *= 0.50;
+                }
+                if let Some(sd) = self.devices.iter().find(|d| d.kind == DeviceKind::Sandstorm && d.active && !d.triggered) {
+                    if !self.is_sandstorm_sheltered(a.row, a.col, sd.direction.rem_euclid(4)) {
+                        atk *= 0.50;
+                    }
+                }
+                if a.audio_buff_mode == 2 && a.audio_buff_left > 0.0 {
+                    atk *= 1.60;
                 }
                 let eff_act_bat = if a.infinite_on && a.spec.second_cast_bat > 0.0 {
                     a.spec.second_cast_bat
@@ -7839,6 +11642,19 @@ impl SimWorld {
                 };
                 let mut bat = if use_active { eff_act_bat } else { a.spec.base_bat };
                 let mut dyn_aspd = a.spec.tile_aspd_bonus;
+                if a.audio_buff_left > 0.0 {
+                    if a.audio_buff_mode == 1 {
+                        dyn_aspd += 50.0;
+                    } else if a.audio_buff_mode == 2 {
+                        dyn_aspd -= 10.0;
+                    }
+                }
+                if self.stage.mujica_light_env
+                    && self.stage.mujica_ally_aspd_buff != 0.0
+                    && self.is_mujica_lit(a.row as f64, a.col as f64)
+                {
+                    dyn_aspd += self.stage.mujica_ally_aspd_buff;
+                }
                 if a.spec.berserk_max_aspd > 0.0 {
                     let hp_r = (a.hp / a.max_hp.max(1.0)).clamp(a.spec.berserk_min_hp_ratio, 1.0);
                     let span = (1.0 - a.spec.berserk_min_hp_ratio).max(0.05);
@@ -7855,6 +11671,13 @@ impl SimWorld {
                 }
                 if a.aspd_debuff_left > 0.0 && a.aspd_debuff < 0.0 {
                     dyn_aspd += a.aspd_debuff;
+                }
+                if !self.black_fog_zones.is_empty() {
+                    let ar_zf = a.row as f64;
+                    let ac_zf = a.col as f64;
+                    if let Some(&(_, _, _, zf_aspd)) = self.black_fog_zones.iter().find(|&&(zr, zc, zrad, _)| (ar_zf - zr).hypot(ac_zf - zc) <= zrad) {
+                        dyn_aspd += zf_aspd;
+                    }
                 }
                 if dyn_aspd.abs() > 1e-6 {
                     bat = (bat / (1.0 + dyn_aspd / 100.0).max(0.20)).max(0.20);
@@ -8082,6 +11905,48 @@ impl SimWorld {
                     } else if a.spec.sp_type == SpType::IncreaseWhenAttack && !sk_on && a.spec.sp_cost > 0.0 {
                         a.sp = (a.sp + 1.0).min(a.spec.sp_cost * a.spec.max_charges.max(1) as f64);
                     }
+                } else {
+                    let best_m = if !self.miners.is_empty() {
+                        self.miners
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| {
+                                m.alive && m.hp < m.max_hp && cur_mask.contains(m.row.round() as i32, m.col.round() as i32)
+                            })
+                            .min_by(|(_, a), (_, b)| (a.hp / a.max_hp.max(1.0)).total_cmp(&(b.hp / b.max_hp.max(1.0))))
+                            .map(|(mi, _)| mi)
+                    } else {
+                        None
+                    };
+                    let best_f = if best_m.is_none() && self.has_fountain_dev {
+                        self.devices
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, d)| {
+                                d.active && !d.triggered && d.kind == DeviceKind::FountainBasin
+                                    && d.hp < d.max_hp && cur_mask.contains(d.row, d.col)
+                            })
+                            .min_by(|(_, a), (_, b)| (a.hp / a.max_hp.max(1.0)).total_cmp(&(b.hp / b.max_hp.max(1.0))))
+                            .map(|(di, _)| di)
+                    } else {
+                        None
+                    };
+                    if let Some(mi) = best_m {
+                        let m = &mut self.miners[mi];
+                        m.hp = (m.hp + cur_atk).min(m.max_hp);
+                        let a = &mut self.allies[uid];
+                        a.atk_cd = cur_bat;
+                        if a.spec.sp_type == SpType::IncreaseWhenAttack && !sk_on && a.spec.sp_cost > 0.0 {
+                            a.sp = (a.sp + 1.0).min(a.spec.sp_cost * a.spec.max_charges.max(1) as f64);
+                        }
+                    } else if let Some(di) = best_f {
+                        self.devices[di].hp = (self.devices[di].hp + cur_atk).min(self.devices[di].max_hp);
+                        let a = &mut self.allies[uid];
+                        a.atk_cd = cur_bat;
+                        if a.spec.sp_type == SpType::IncreaseWhenAttack && !sk_on && a.spec.sp_cost > 0.0 {
+                            a.sp = (a.sp + 1.0).min(a.spec.sp_cost * a.spec.max_charges.max(1) as f64);
+                        }
+                    }
                 }
                 continue;
             }
@@ -8114,9 +11979,15 @@ impl SimWorld {
                     continue;
                 }
                 let (er, ec) = enemy_tile_rc(e.row, e.col);
-                let eff_stealth = (esp.is_stealth && !(self.has_carnival_env && self.t >= 20.0 && esp.carnival_disables_stealth))
-                    || (esp.stealth_on_creep && self.stage.cell(er, ec).map_or(false, |cl| cl.is_creep) && !self.cleaned_creep.contains(er, ec))
-                    || (esp.stealth_on_polluted && self.stage.cell(er, ec).map_or(false, |cl| cl.is_polluted_farm));
+                let eff_stealth = (esp.hole_disguise_sec > 0.0 && !self.enemies[eid].hole_awake)
+                    || (esp.is_stealth && !(self.has_carnival_env && self.t >= self.carnival_start_t && esp.carnival_disables_stealth))
+                    || (esp.stealth_on_creep && self.active_creep.contains(er, ec) && !self.cleaned_creep.contains(er, ec))
+                    || (esp.stealth_on_polluted && if self.stage.farm_pollute_env && self.has_init_polluted_farm {
+                        self.polluted_farm.contains(er, ec)
+                    } else {
+                        self.stage.cell(er, ec).map_or(false, |cl| cl.is_polluted_farm)
+                    })
+                    || (esp.stealth_unblockable_in_dark && self.stage.mujica_light_env && !self.is_mujica_lit(e.row, e.col));
                 if eff_stealth && e.blocked_by_uid < 0 && !self.stealth_reveal.contains(er, ec) {
                     continue;
                 }
@@ -8187,58 +12058,15 @@ impl SimWorld {
                                     cdr = pair.0;
                                     cdc = pair.1;
                                 }
-                                let (t1_r, t1_c) = (d_row + cdr, d_col + cdc);
-                                let (t2_r, t2_c) = (d_row + 2 * cdr, d_col + 2 * cdc);
-                                let live_copy = self.live_eids.clone();
-                                for eid_p in live_copy {
-                                    let ep = &self.enemies[eid_p];
-                                    if !ep.alive || ep.revive_invuln > 0.0 {
-                                        continue;
-                                    }
-                                    if (ep.row - t1_r as f64).hypot(ep.col - t1_c as f64) <= 0.85
-                                        || (ep.row - t2_r as f64).hypot(ep.col - t2_c as f64) <= 0.85
-                                    {
-                                        self.damage_enemy(eid_p, 4000.0, DamageType::True, Some(uid));
-                                        if !self.stage.enemy_specs[self.enemies[eid_p].spec_idx].stun_immune {
-                                            self.enemies[eid_p].stun_left = self.enemies[eid_p].stun_left.max(10.0);
-                                        }
-                                    }
-                                }
-                                if t1_r >= 0 && t1_r < self.stage.rows && t1_c >= 0 && t1_c < self.stage.cols {
-                                    let tile_idx = (t1_r * self.stage.cols + t1_c) as usize;
-                                    let tile_ok = self.stage.tiles.get(tile_idx).map_or(false, |c| {
-                                        !c.is_hole && !c.is_wall && !c.is_forbidden && !c.is_fly_only
-                                    });
-                                    let occ_al = self.allies.iter().any(|al_c| {
-                                        al_c.deployed && !al_c.spec.is_trap && al_c.row == t1_r && al_c.col == t1_c
-                                    });
-                                    if tile_ok && !occ_al {
-                                        self.devices.push(DeviceState {
-                                            kind: DeviceKind::Crate,
-                                            row: t1_r,
-                                            col: t1_c,
-                                            direction: 0,
-                                            level: 1,
-                                            active: true,
-                                            unlock_at_sec: 0.0,
-                                            cd_left: 0.0,
-                                            triggered: false,
-                                            charge: 0.0,
-                                            arm_left: 0.0,
-                                            arm_total: 0.0,
-                                            value: 0.0,
-                                            duration: 0.0,
-                                            is_player_card: false,
-                                            hp: 0.0,
-                                            max_hp: 0.0,
-                                            defense: 0.0,
-                                        });
-                                        self.reroute_for_crates();
-                                    }
+                                // Re-enable temporarily so collapse_pillar handles both t1 & t2 rubble uniformly
+                                self.devices[di].active = true;
+                                self.devices[di].triggered = false;
+                                if self.collapse_pillar(di, cdr, cdc, Some(uid)) {
+                                    self.reroute_for_crates();
                                 }
                             }
                             DeviceKind::Supply => {
-                                self.max_dp += 5.0;
+                                self.max_dp = (self.max_dp + 5.0).min(self.max_dp_ceil);
                                 self.dp = (self.dp + 5.0).min(self.max_dp);
                             }
                             _ => {}
@@ -8418,6 +12246,7 @@ impl SimWorld {
                 }
             }
 
+            let mut ps_killed_any = false;
             for (t_idx, &teid) in hit_targets.iter().enumerate() {
                 let is_fly = self.stage.enemy_specs[self.enemies[teid].spec_idx].motion == MotionMode::Fly;
                 let mut eff_atk = cur_atk
@@ -8425,6 +12254,9 @@ impl SimWorld {
                     * funnel_mult
                     * hunter_mult
                     * if is_fly { a_spec.tile_air_atk_mult } else { 1.0 };
+                if splash_r > 0.0 && !fortress_melee && t_idx > 0 && use_active && a_spec.skill_splash_scale < 1.0 {
+                    eff_atk *= a_spec.skill_splash_scale;
+                }
                 if a_spec.is_chain_caster && t_idx > 0 {
                     eff_atk *= 0.85_f64.powi(t_idx as i32);
                 }
@@ -8525,6 +12357,13 @@ impl SimWorld {
                         tgt.fragile_pct = tgt.fragile_pct.max(a_spec.skill_fragile_pct);
                         tgt.fragile_left = tgt.fragile_left.max(4.0);
                     }
+                    if a_spec.skill_death_explode_scale > 0.0 {
+                        tgt.mark_explode_uid = uid as i32;
+                        tgt.mark_explode_left = 4.0;
+                        tgt.mark_explode_atk = cur_atk;
+                        tgt.mark_explode_scale = a_spec.skill_death_explode_scale;
+                        tgt.mark_explode_radius = a_spec.skill_death_explode_radius;
+                    }
                 }
                 if a_spec.talent_enemy_dot_dps > 0.0 && a_spec.talent_enemy_dot_dur > 0.0 {
                     let tgt = &mut self.enemies[teid];
@@ -8582,11 +12421,11 @@ impl SimWorld {
                     if self.enemies[teid].hp <= 0.0 {
                         break;
                     }
-                    self.damage_enemy(teid, per_hit_dmg, cur_dmg_t, Some(uid));
+                    self.damage_enemy_ex(teid, per_hit_dmg, cur_dmg_t, Some(uid), use_active && a_spec.skill_ignore_dodge);
                 }
                 if use_active && a_spec.skill_bonus_true_atk_scale > 0.0 && self.enemies[teid].hp > 0.0 {
                     let td_hit = eff_atk * a_spec.skill_bonus_true_atk_scale * (1.0 + self.enemies[teid].fragile_pct);
-                    self.damage_enemy(teid, td_hit, DamageType::True, Some(uid));
+                    self.damage_enemy_ex(teid, td_hit, DamageType::True, Some(uid), a_spec.skill_ignore_dodge);
                 }
                 if a_spec.is_incantation_medic && cur_dmg_t == DamageType::Arts {
                     incant_total_dmg += (hp_before - self.enemies[teid].hp.max(0.0)).max(0.0);
@@ -8631,6 +12470,9 @@ impl SimWorld {
                         let a = &mut self.allies[uid];
                         a.sp = (a.sp + a_spec.on_kill_sp).min(a.spec.sp_cost * a.spec.max_charges.max(1) as f64);
                     }
+                    if a_spec.on_skill_kill_sp > 0.0 && ps_trigger {
+                        ps_killed_any = true;
+                    }
                     self.award_ally_kill_stacks(uid);
                     if let Some(ref asp) = a_spec.auto_spawn {
                         if asp.trigger == AutoSpawnTrigger::OnKillInRange {
@@ -8661,7 +12503,83 @@ impl SimWorld {
                 }
             }
 
+            // Wave g9: Mizuki T1/S1 (`talent_low_hp_arts_scale`): bonus Arts hit on lowest-HP targetable enemy in range
+            if a_spec.talent_low_hp_arts_scale > 0.0 && !hit_targets.is_empty() {
+                let mut mz_best: Option<(usize, f64)> = None;
+                let a_mask_ref = if use_active { &self.allies[uid].skill_mask } else { &self.allies[uid].base_mask };
+                for &eid_mz in &self.live_eids {
+                    let emz = &self.enemies[eid_mz];
+                    let sp_mz = &self.stage.enemy_specs[emz.spec_idx];
+                    if emz.alive
+                        && !emz.invisible
+                        && emz.revive_invuln <= 0.0
+                        && !sp_mz.is_untargetable
+                        && self.enemy_in_ally_mask(emz, &self.allies[uid], a_mask_ref)
+                    {
+                        if mz_best.map_or(true, |(_, bhp)| emz.hp < bhp) {
+                            mz_best = Some((eid_mz, emz.hp));
+                        }
+                    }
+                }
+                if let Some((mz_eid, _)) = mz_best {
+                    let (_, _, mz_res, _, _) = self.enemy_eff_stats(mz_eid);
+                    let mz_res_eff = ((mz_res - a_spec.talent_res_ignore_flat) * (1.0 - a_spec.talent_res_ignore_pct).max(0.0)).clamp(0.0, 95.0);
+                    let mz_mult = a_spec.talent_low_hp_arts_scale * if use_active { a_spec.skill_low_hp_arts_mult } else { 1.0 };
+                    let mz_frag = 1.0 + self.enemies[mz_eid].fragile_pct + self.enemies[mz_eid].arts_fragile_pct;
+                    let mz_dmg = calc_damage(cur_atk * mz_mult, DamageType::Arts, 0.0, mz_res_eff) * mz_frag;
+                    self.damage_enemy(mz_eid, mz_dmg, DamageType::Arts, Some(uid));
+                }
+            }
+
+            // Wave g8: Lee S3 (`shift_push_other_in_range`): push all OTHER enemies in skill range away
+            if use_active && a_spec.shift_push_other_in_range && a_spec.shift_mode == ShiftMode::PushRadial {
+                let other_eids: Vec<usize> = self
+                    .live_eids
+                    .iter()
+                    .copied()
+                    .filter(|&eid_o| {
+                        if hit_targets.contains(&eid_o) {
+                            return false;
+                        }
+                        let eo = &self.enemies[eid_o];
+                        let sp_o = &self.stage.enemy_specs[eo.spec_idx];
+                        eo.alive
+                            && !sp_o.is_untargetable
+                            && !eo.invisible
+                            && eo.revive_invuln <= 0.0
+                            && self.enemy_in_ally_mask(eo, &self.allies[uid], &self.allies[uid].skill_mask)
+                    })
+                    .collect();
+                for eid_o in other_eids {
+                    self.apply_shift_impulse(uid, eid_o, w_red_global);
+                }
+            }
+
             // Skill on-hit DP (Ines S2, Cantabile, Puzzle, etc.) & Trait flat lifesteal (Musha / Reaper)
+            if cur_targets > hit_targets.len() as i32 || splash_r > 0.0 {
+                let sd_opt = self.devices.iter().enumerate().find_map(|(di_s, ds)| {
+                    if !ds.active || ds.triggered || ds.kind != DeviceKind::Supply || ds.hp <= 0.0 {
+                        return None;
+                    }
+                    let cm = if evolved_ps || (use_active && !self.allies[uid].spec.skill_attacks_use_base_cells) {
+                        &self.allies[uid].skill_mask
+                    } else {
+                        &self.allies[uid].base_mask
+                    };
+                    if cm.contains(ds.row, ds.col) { Some(di_s) } else { None }
+                });
+                if let Some(di_s) = sd_opt {
+                    let hits_sd = if use_active { a_spec.hit_count.max(1) } else { 1 } as f64;
+                    let dmg_sd = calc_damage(cur_atk, cur_dmg_t, self.devices[di_s].defense, 0.0) * hits_sd;
+                    self.devices[di_s].hp -= dmg_sd;
+                    if self.devices[di_s].hp <= 0.0 {
+                        self.devices[di_s].triggered = true;
+                        self.devices[di_s].active = false;
+                        self.max_dp = (self.max_dp + 5.0).min(self.max_dp_ceil);
+                        self.dp = (self.dp + 5.0).min(self.max_dp);
+                    }
+                }
+            }
             if use_active && a_spec.skill_dp_on_hit > 0.0 && !hit_targets.is_empty() {
                 self.dp = (self.dp + a_spec.skill_dp_on_hit).min(self.max_dp);
             }
@@ -8733,6 +12651,9 @@ impl SimWorld {
                     } else {
                         0.0
                     };
+                    if ps_killed_any && a.spec.on_skill_kill_sp > 0.0 && a.spec.sp_cost > 0.0 {
+                        a.sp = (a.sp + a.spec.on_skill_kill_sp).min(a.spec.sp_cost * a.spec.max_charges.max(1) as f64);
+                    }
                     a.has_cast_skill = true;
                     a.skill_cast_count += 1;
                     if a.spec.dp_gen_amount > 0.0 {
@@ -8775,11 +12696,27 @@ impl SimWorld {
         let live_copy = self.live_eids.clone();
         let dep_copy = self.deployed_uids.clone();
 
-        for eid in live_copy {
+        for &eid in &live_copy {
             if !self.enemies[eid].alive || self.enemies[eid].hp > 0.0 {
                 continue;
             }
             let sp = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+
+            // Ember hit-count revive (Dublinn Flame Warriors / Guardians)
+            if sp.ember_hits > 0 && !self.enemies[eid].revived_once && !self.enemies[eid].pit_killed && self.enemies[eid].ember_hp_left == 0 {
+                let old_blk = self.enemies[eid].blocked_by_uid;
+                if old_blk >= 0 {
+                    self.allies[old_blk as usize].blocked_enemy_ids.retain(|&x| x != eid);
+                    self.enemies[eid].blocked_by_uid = -1;
+                }
+                let e_hits = sp.ember_hits;
+                let e_dur = sp.ember_duration_sec.max(1.0);
+                let e = &mut self.enemies[eid];
+                e.ember_hp_left = e_hits;
+                e.ember_timer = e_dur;
+                e.hp = 1.0;
+                continue;
+            }
 
             // Phase 2 revive
             if sp.has_phase_revive && !self.enemies[eid].no_revive && !self.enemies[eid].revived_once && !self.enemies[eid].pit_killed {
@@ -8905,13 +12842,72 @@ impl SimWorld {
                     detail: "보스 처치".to_string(),
                 });
             }
-
-            // Death explosion & freeze on death
             let boom_scale = sp.death_boom_atk_scale;
             let freeze_death = sp.freeze_on_death_sec;
+            let death_pink = sp.death_pink_steam;
+            let b_rad_sp = sp.death_boom_radius;
+            let sp_atk_d = sp.atk;
+            // Wave g10: Reed Alter S3 marked enemy death Arts AoE explosion (chain-capped at 6 waves)
+            if self.enemies[eid].mark_explode_scale > 0.0
+                && self.enemies[eid].mark_explode_left > 0.0
+                && !self.enemies[eid].pit_killed
+            {
+                let base_atk_x = self.enemies[eid].mark_explode_atk;
+                let base_sc_x = self.enemies[eid].mark_explode_scale;
+                let base_rad_x = self.enemies[eid].mark_explode_radius;
+                let mut ex_q: Vec<(f64, f64, f64, f64)> = vec![(
+                    self.enemies[eid].row,
+                    self.enemies[eid].col,
+                    base_atk_x * base_sc_x,
+                    base_rad_x,
+                )];
+                let mut ex_done: Vec<usize> = vec![eid];
+                for _ex_wave in 0..6 {
+                    if ex_q.is_empty() {
+                        break;
+                    }
+                    let mut ex_next: Vec<(f64, f64, f64, f64)> = Vec::new();
+                    for (erx, ecx, eraw, erad) in ex_q {
+                        for &ext in &live_copy {
+                            if ex_done.contains(&ext) {
+                                continue;
+                            }
+                            let (ok_x, tr_x, tc_x) = {
+                                let te = &self.enemies[ext];
+                                let tsp = &self.stage.enemy_specs[te.spec_idx];
+                                (
+                                    te.alive && te.hp > 0.0 && te.revive_invuln <= 0.0 && !tsp.is_untargetable && (te.row - erx).hypot(te.col - ecx) <= erad,
+                                    te.row,
+                                    te.col,
+                                )
+                            };
+                            if ok_x {
+                                let (_, ed_x, er_x, _, _) = self.enemy_eff_stats(ext);
+                                let frag_x = 1.0 + self.enemies[ext].fragile_pct + self.enemies[ext].arts_fragile_pct;
+                                let dmg_x = calc_damage(eraw, DamageType::Arts, ed_x, er_x) * frag_x;
+                                self.apply_enemy_hp_loss(ext, dmg_x, 1.0, false);
+                                {
+                                    let te = &mut self.enemies[ext];
+                                    te.mark_explode_left = te.mark_explode_left.max(4.0);
+                                    te.mark_explode_atk = te.mark_explode_atk.max(base_atk_x);
+                                    te.mark_explode_scale = te.mark_explode_scale.max(base_sc_x);
+                                    te.mark_explode_radius = te.mark_explode_radius.max(base_rad_x);
+                                }
+                                if self.enemies[ext].hp <= 0.0 {
+                                    ex_done.push(ext);
+                                    ex_next.push((tr_x, tc_x, self.enemies[ext].mark_explode_atk * self.enemies[ext].mark_explode_scale, self.enemies[ext].mark_explode_radius));
+                                }
+                            }
+                        }
+                    }
+                    ex_q = ex_next;
+                }
+            }
+
+            // Death explosion & freeze on death
             if (boom_scale > 0.0 || freeze_death > 0.0) && self.enemies[eid].silenced_left <= 0.0 && !self.enemies[eid].pit_killed {
-                let b_rad = (if sp.death_boom_radius > 0.0 { sp.death_boom_radius } else { 1.45 }).max(1.0) + 0.1;
-                let boom_dmg = sp.atk * boom_scale;
+                let b_rad = (if b_rad_sp > 0.0 { b_rad_sp } else { 1.45 }).max(1.0) + 0.1;
+                let boom_dmg = sp_atk_d * boom_scale;
                 let ec = self.enemies[eid].col;
                 let er = self.enemies[eid].row;
                 for &auid in &dep_copy {
@@ -8922,9 +12918,22 @@ impl SimWorld {
                             self.apply_damage_to_ally(auid, boom_dmg, DamageType::Arts, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
                         }
                         if freeze_death > 0.0 {
-                            self.apply_cold_to_ally(auid, freeze_death);
+                            self.apply_cold_to_ally(auid, freeze_death, Some(eid));
                         }
                     }
+                }
+            }
+            if death_pink && self.stage.steam_env {
+                let (pr_s, pc_s) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
+                for &(dr, dc) in &[(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    self.paint_steam_tile(pr_s + dr, pc_s + dc, 2);
+                }
+            }
+            if self.stage.enemy_specs[self.enemies[eid].spec_idx].spreads_creep_on_death && !self.enemies[eid].pit_killed {
+                let (cr_d, cc_d) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
+                if self.all_creep.contains(cr_d, cc_d) {
+                    self.active_creep.set(cr_d, cc_d);
+                    self.cleaned_creep.clear_cell(cr_d, cc_d);
                 }
             }
             if dev_auid >= 0 {
@@ -8984,7 +12993,7 @@ impl SimWorld {
         let live_copy = self.live_eids.clone();
         let dep_copy = self.deployed_uids.clone();
 
-        for eid in live_copy {
+        for &eid in &live_copy {
             {
                 let e = &self.enemies[eid];
                 if !e.alive
@@ -8997,6 +13006,7 @@ impl SimWorld {
                     || e.sleep_left > 0.0
                     || e.fear_left > 0.0
                     || e.dormant_left > 0.0
+                    || e.ember_hp_left > 0
                 {
                     continue;
                 }
@@ -9140,7 +13150,7 @@ impl SimWorld {
                                 && al.bind_left <= 0.0
                                 && (al.col as f64 - ec).hypot(al.row as f64 - er) <= b_rad
                         })
-                        .max_by_key(|&auid| (self.allies[auid].spec.taunt, self.allies[auid].deploy_order))
+                        .max_by_key(|&auid| (self.ally_eff_taunt(auid), self.allies[auid].deploy_order))
                     {
                         self.allies[bt].bound_by_eid = eid as i32;
                         self.allies[bt].bind_left = sp.bind_duration;
@@ -9164,7 +13174,7 @@ impl SimWorld {
                                 && !al.is_untargetable_ranged()
                                 && (al.col as f64 - ec).hypot(al.row as f64 - er) <= d_rad
                         })
-                        .max_by_key(|&auid| (self.allies[auid].spec.taunt, self.allies[auid].deploy_order))
+                        .max_by_key(|&auid| (self.ally_eff_taunt(auid), self.allies[auid].deploy_order))
                     {
                         let al = &mut self.allies[dt_u];
                         al.dot_burn_dps = al.dot_burn_dps.max(sp.dot_skill_dps);
@@ -9209,7 +13219,7 @@ impl SimWorld {
                                 self.allies[auid].aspd_debuff_left = self.allies[auid].aspd_debuff_left.max(aspd_dur);
                             }
                             if cold_d > 0.0 && sil_off {
-                                self.apply_cold_to_ally(auid, cold_d);
+                                self.apply_cold_to_ally(auid, cold_d, Some(eid));
                             }
                         }
                         self.enemies[eid].aoe_skill_cd = aoe_cd;
@@ -9259,7 +13269,7 @@ impl SimWorld {
                                                 && !al.is_untargetable_ranged()
                                                 && (al.col as f64 - ec).hypot(al.row as f64 - er) <= p_rad
                                         })
-                                        .max_by_key(|&auid| (self.allies[auid].spec.taunt, self.allies[auid].deploy_order))
+                                        .max_by_key(|&auid| (self.ally_eff_taunt(auid), self.allies[auid].deploy_order))
                                 } else if self.enemies[eid].blocked_by_uid >= 0
                                     && self.allies[self.enemies[eid].blocked_by_uid as usize].deployed
                                 {
@@ -9333,6 +13343,12 @@ impl SimWorld {
             }
 
             // (8b) Standard attack cycle
+            {
+                let sp_am = &self.stage.enemy_specs[sp_idx];
+                if sp_am.enemy_max_ammo > 0 && sp_am.enemy_stop_to_reload && self.enemies[eid].ammo_left <= 0 {
+                    continue;
+                }
+            }
             self.enemies[eid].atk_cd = (self.enemies[eid].atk_cd - dt).max(0.0);
             if self.enemies[eid].atk_cd > 1e-6 {
                 continue;
@@ -9371,8 +13387,8 @@ impl SimWorld {
                     .collect();
                 if !cands.is_empty() {
                     cands.sort_by(|&i, &j| {
-                        (self.allies[j].spec.taunt, self.allies[j].deploy_order)
-                            .cmp(&(self.allies[i].spec.taunt, self.allies[i].deploy_order))
+                        (self.ally_eff_taunt(j), self.allies[j].deploy_order)
+                            .cmp(&(self.ally_eff_taunt(i), self.allies[i].deploy_order))
                     });
                     target_allies = cands.into_iter().take(eff_multi_cnt).collect();
                     is_ranged_shot = true;
@@ -9463,7 +13479,7 @@ impl SimWorld {
                             self.allies[auid].def_debuff_flat_left = self.allies[auid].def_debuff_flat_left.max(10.0);
                         }
                         if sp_cold > 0.0 && sil_off {
-                            self.apply_cold_to_ally(auid, sp_cold);
+                            self.apply_cold_to_ally(auid, sp_cold, Some(eid));
                         }
                     }
                 } else {
@@ -9473,7 +13489,7 @@ impl SimWorld {
                             self.apply_damage_to_ally(auid, eff_e_atk, e_dmg_t, Some(eid), def_ign, res_ign, e_ep_per_hit, e_ep_type, false);
                         }
                         if apply_stun {
-                            self.allies[auid].stun_left = self.allies[auid].stun_left.max(sp_stun);
+                            self.apply_stun_to_ally(auid, sp_stun, Some(eid));
                         }
                         if sp_def_dn_pct > 0.0 {
                             self.allies[auid].def_debuff_pct = self.allies[auid].def_debuff_pct.max(sp_def_dn_pct);
@@ -9484,7 +13500,7 @@ impl SimWorld {
                             self.allies[auid].def_debuff_flat_left = self.allies[auid].def_debuff_flat_left.max(10.0);
                         }
                         if sp_cold > 0.0 && sil_off {
-                            self.apply_cold_to_ally(auid, sp_cold);
+                            self.apply_cold_to_ally(auid, sp_cold, Some(eid));
                         }
                     }
                     if apply_stun {
@@ -9493,6 +13509,38 @@ impl SimWorld {
                 }
 
                 self.enemies[eid].atk_cd = eff_e_bat;
+                {
+                    let sp_am = &self.stage.enemy_specs[self.enemies[eid].spec_idx];
+                    if sp_am.enemy_max_ammo > 0 && sp_am.enemy_stop_to_reload {
+                        let en_a = &mut self.enemies[eid];
+                        en_a.ammo_left = (en_a.ammo_left - 1).max(0);
+                        if en_a.ammo_left <= 0 {
+                            en_a.reload_cd = if sp_am.enemy_reload_interval > 0.0 { sp_am.enemy_reload_interval.max(1.0) } else { 8.0 };
+                        }
+                    }
+                }
+                let sa_max = self.stage.enemy_specs[self.enemies[eid].spec_idx].soul_absorb_max;
+                if sa_max == 3 && self.enemies[eid].souls_absorbed > 0 {
+                    let stacks = self.enemies[eid].souls_absorbed;
+                    self.enemies[eid].souls_absorbed = 0;
+                    let bonus_d = eff_e_atk * 0.40 * (stacks as f64);
+                    self.apply_damage_to_ally(prim, bonus_d, DamageType::Arts, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                }
+                if self.stage.enemy_specs[self.enemies[eid].spec_idx].first_hit_boom_steam && !self.enemies[eid].first_hit_boom_done {
+                    self.enemies[eid].first_hit_boom_done = true;
+                    let (pr_b, pc_b) = enemy_tile_rc(self.enemies[eid].row, self.enemies[eid].col);
+                    for auid in dep_copy.iter().copied() {
+                        let a = &self.allies[auid];
+                        if auid != prim && !a.spec.is_trap && (a.row - pr_b).abs() <= 1 && (a.col - pc_b).abs() <= 1 {
+                            self.apply_damage_to_ally(auid, eff_e_atk, DamageType::Arts, Some(eid), 0.0, 0.0, 0.0, ElemType::None, false);
+                        }
+                    }
+                    if self.stage.steam_env {
+                        for &(dr, dc) in &[(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            self.paint_steam_tile(pr_b + dr, pc_b + dc, 2);
+                        }
+                    }
+                }
                 if self.stage.enemy_specs[self.enemies[eid].spec_idx].death_spawn_consume_on_attack
                     && self.enemies[eid].death_spawn_cnt_left > 1
                 {

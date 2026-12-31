@@ -166,3 +166,52 @@ def test_copilot_difficulty_and_non_playable_unit_handling(tmp_path: Path) -> No
             skip_story_mode=True,
             verify_tiles=False,
         )
+
+
+def test_fetch_latest_commit_falls_back_to_atom_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import sync as sync_mod
+
+    sha = "e8da5de2b4534c13faa4f69a8785fc62ad2dfda9"
+    ts = "2026-12-27T07:59:18Z"
+    atom_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Recent Commits</title>
+  <entry>
+    <id>tag:github.com,2008:Grit::Commit/{sha}</id>
+    <link type="text/html" rel="alternate" href="https://github.com/ArknightsAssets/ArknightsGamedata/commit/{sha}"/>
+    <updated>{ts}</updated>
+    <title>Arknights update</title>
+  </entry>
+</feed>"""
+
+    calls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, text: str = "") -> None:
+            self.status_code = status_code
+            self.text = text
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                import requests
+
+                raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+        def json(self) -> dict:
+            raise AssertionError("Should not parse JSON on 429")
+
+    def _fake_get(url: str, headers=None, timeout=None):
+        calls.append(url)
+        if "api.github.com" in url:
+            return _FakeResp(429)
+        if url.endswith(".atom"):
+            return _FakeResp(200, atom_xml)
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(sync_mod.requests, "get", _fake_get)
+    got_sha, got_ts = sync_mod.fetch_latest_commit("ArknightsAssets/ArknightsGamedata", "master")
+    assert got_sha == sha
+    assert got_ts == ts
+    assert len(calls) == 2
+    assert calls[0].startswith("https://api.github.com/")
+    assert calls[1].endswith("/commits/master.atom")

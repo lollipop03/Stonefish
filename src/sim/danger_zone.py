@@ -337,3 +337,190 @@ def compute_stage_danger_map(
         peak_threat_raw=round(peak_threat, 2),
         peak_exposure_raw=round(peak_exposure, 2),
     )
+
+
+@dataclass(frozen=True)
+class DangerTileStance:
+    """HOLD (틀어막기) vs AVOID (피하기) tactical stance classification for one high-danger tile."""
+
+    row: int
+    col: int
+    exposure: float
+    threat: float
+    hold_score: float
+    avoid_score: float
+    stance: str  # "HOLD" | "AVOID" | "CONTESTED"
+    reason_kr: str
+
+
+@dataclass(frozen=True)
+class StageDangerStanceAnalysis:
+    """Stage-level HOLD vs AVOID policy recommendation over high-exposure deployable tiles."""
+
+    stage_id: str
+    recommended_stance: str  # "HOLD" | "AVOID" | "CONTESTED" | "NEUTRAL"
+    high_danger_tiles: frozenset[tuple[int, int]]
+    hold_tiles: frozenset[tuple[int, int]]
+    avoid_tiles: frozenset[tuple[int, int]]
+    contested_tiles: frozenset[tuple[int, int]]
+    tile_stances: tuple[DangerTileStance, ...]
+    summary_kr: str
+
+
+def classify_stage_danger_stance(
+    stage: StageProfile,
+    danger_map: StageDangerMap | None = None,
+    *,
+    level_json: dict[str, Any] | None = None,
+    exposure_threshold: float = 0.55,
+) -> StageDangerStanceAnalysis:
+    """Classify high-danger deployable tiles into `HOLD` (틀어막기), `AVOID` (피하기), or `CONTESTED`.
+
+    Grounded in zootplus empirical occupancy (hazard tiles avoided 95.1%, non-hazard contested):
+      - `AVOID` is favored on environmental hazard tiles, AoE/death-boom/unblockable threats,
+        and when safe fallback melee tiles + safe ranged overlook exist.
+      - `HOLD` is favored on scarce bottlenecks with high enemy threat, few safe melee fallbacks,
+        or defensive/camouflage runes (`MITIGATION_TILES` / `CAMOUFLAGE_TILES`).
+      - `CONTESTED` tiles are resolved empirically by Dual-Niche evolutionary search.
+    """
+    dmap = danger_map if danger_map is not None else compute_stage_danger_map(stage, level_json=level_json)
+    grid = stage.tile_grid
+    rows, cols = dmap.rows, dmap.cols
+    if rows == 0 or cols == 0 or not grid:
+        return StageDangerStanceAnalysis(
+            stage_id=stage.stage_id,
+            recommended_stance="NEUTRAL",
+            high_danger_tiles=frozenset(),
+            hold_tiles=frozenset(),
+            avoid_tiles=frozenset(),
+            contested_tiles=frozenset(),
+            tile_stances=(),
+            summary_kr="고위험 배치 타일 없음 (일반 전술 탐색)",
+        )
+
+    safe_melee: list[tuple[int, int]] = []
+    safe_ranged: list[tuple[int, int]] = []
+    for r in range(rows):
+        for c in range(cols):
+            bt = grid[r][c].buildable_type
+            ex = dmap.exposure_at(r, c)
+            if ex < 0.45:
+                if bt in ("MELEE", "ALL"):
+                    safe_melee.append((r, c))
+                if bt in ("RANGED", "ALL"):
+                    safe_ranged.append((r, c))
+
+    # Stage enemy AoE / death-boom / unblockable pressure
+    aoe_boom_pressure = 0.0
+    if stage.enemies.entries:
+        tot_w = 0.0
+        bad_w = 0.0
+        for e in stage.enemies.entries:
+            w = float(max(1, e.count)) * (2.5 if e.level_type == "BOSS" else (1.5 if e.level_type == "ELITE" else 1.0))
+            tot_w += w
+            if (
+                e.splash_radius > 0.0
+                or e.aoe_skill_radius > 0.0
+                or e.death_boom_atk_scale > 0.0
+                or e.block_cost == 0
+                or e.blink_dist > 0.0
+            ):
+                bad_w += w
+        aoe_boom_pressure = bad_w / max(1.0, tot_w)
+
+    low_fallback_bonus = 0.30 if len(safe_melee) <= 3 else (0.12 if len(safe_melee) <= 6 else 0.0)
+    high_fallback_avoid = 0.20 if len(safe_melee) >= 6 else 0.0
+
+    tile_stances: list[DangerTileStance] = []
+    hold_set: set[tuple[int, int]] = set()
+    avoid_set: set[tuple[int, int]] = set()
+    contested_set: set[tuple[int, int]] = set()
+    all_high: set[tuple[int, int]] = set()
+
+    for r in range(rows):
+        for c in range(cols):
+            cell = grid[r][c]
+            if cell.buildable_type == "NONE":
+                continue
+            ex = dmap.exposure_at(r, c)
+            if ex < exposure_threshold:
+                continue
+            th = dmap.threat_at(r, c)
+            all_high.add((r, c))
+
+            is_hazard = cell.tile_key in HAZARD_TILE_KEYS
+            is_mitigated = cell.tile_key in MITIGATION_TILES or cell.tile_key in CAMOUFLAGE_TILES
+            has_safe_overlook = any(abs(r - rr) + abs(c - rc) <= 3 for rr, rc in safe_ranged)
+
+            hold_sc = (
+                0.35 * th
+                + low_fallback_bonus
+                + (0.35 if is_mitigated else 0.0)
+                + (0.10 if cell.buildable_type == "RANGED" and not is_hazard else 0.0)
+            )
+            avoid_sc = (
+                0.28 * ex
+                + (0.48 if is_hazard else 0.0)
+                + 0.25 * aoe_boom_pressure
+                + high_fallback_avoid
+                + (0.14 if has_safe_overlook else 0.0)
+            )
+
+            diff = hold_sc - avoid_sc
+            if diff >= 0.18:
+                stance = "HOLD"
+                hold_set.add((r, c))
+                reason = "대체 저지선 부족·완화 룬/핵심 병목으로 정면 틀어막기 유리"
+            elif diff <= -0.18:
+                stance = "AVOID"
+                avoid_set.add((r, c))
+                reason = (
+                    "환경 위험 장판(회피 권장)"
+                    if is_hazard
+                    else "광역/자폭 위험 + 안전 대체선·원거리 사격각 존재로 회피 유리"
+                )
+            else:
+                stance = "CONTESTED"
+                contested_set.add((r, c))
+                reason = "틀어막기·피하기 모두 가능 (진화탐색 이중 분파로 실전 판별)"
+
+            tile_stances.append(
+                DangerTileStance(
+                    row=r,
+                    col=c,
+                    exposure=round(ex, 3),
+                    threat=round(th, 3),
+                    hold_score=round(hold_sc, 3),
+                    avoid_score=round(avoid_sc, 3),
+                    stance=stance,
+                    reason_kr=reason,
+                )
+            )
+
+    if not all_high:
+        rec_stance = "NEUTRAL"
+        summary = "고위험 배치 타일 없음 (일반 전술 탐색)"
+    elif len(avoid_set) > len(hold_set) + len(contested_set):
+        rec_stance = "AVOID"
+        summary = f"고위험 {len(all_high)}칸 중 회피 권장 {len(avoid_set)}칸 → 피하기(AVOID) 우선 + 이중 분파 검증"
+    elif len(hold_set) > len(avoid_set) + len(contested_set):
+        rec_stance = "HOLD"
+        summary = f"고위험 {len(all_high)}칸 중 병목 유지 {len(hold_set)}칸 → 틀어막기(HOLD) 우선 + 이중 분파 검증"
+    else:
+        rec_stance = "CONTESTED"
+        summary = (
+            f"고위험 {len(all_high)}칸 (HOLD {len(hold_set)} / AVOID {len(avoid_set)} / 경합 {len(contested_set)}) "
+            "→ 진화탐색 이중 분파(틀어막기 vs 피하기)로 최적 전략 판별"
+        )
+
+    return StageDangerStanceAnalysis(
+        stage_id=stage.stage_id,
+        recommended_stance=rec_stance,
+        high_danger_tiles=frozenset(all_high),
+        hold_tiles=frozenset(hold_set),
+        avoid_tiles=frozenset(avoid_set),
+        contested_tiles=frozenset(contested_set),
+        tile_stances=tuple(tile_stances),
+        summary_kr=summary,
+    )
+

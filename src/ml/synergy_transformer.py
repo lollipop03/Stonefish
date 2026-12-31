@@ -49,8 +49,22 @@ from src.sim.map_patterns import (
     MapPatternCodebook,
     MapPatternReconstruction,
 )
+from src.sim.relational_patterns import (
+    GLOBAL_TOPO_DIM,
+    MAX_REL_PATTERN_TOKENS,
+    OP_GEO_DIM,
+    REL_GEO_MATCH_DIM,
+    REL_PATTERN_TOKEN_DIM,
+    OperatorGeoProfile,
+    StageRelationalSummary,
+    build_global_topology_token,
+    build_relational_pattern_tokens,
+    compute_rel_geo_match,
+    extract_operator_geo_profile,
+    extract_stage_relational_summary,
+)
 from src.core.ranges import get_loadout_range_offsets, project_range_to_grid
-from src.core.roster import EffectiveOperatorSpec, UserRoster, resolve_operator_spec
+from src.core.roster import EffectiveOperatorSpec, UserRoster, resolve_operator_spec, roster_from_clear_squad
 from src.ml.squad_transformer import (
     CAP_AXIS_KR,
     CAP_AXIS_NAMES,
@@ -664,13 +678,17 @@ class DirectionalSynergyTransformer(nn.Module):
         super().__init__()
         self.d_model = d_model
         self.pattern_in = nn.Sequential(nn.Linear(PATTERN_TOKEN_DIM, d_model), nn.LayerNorm(d_model), nn.GELU())
+        self.rel_pattern_in = nn.Sequential(nn.Linear(REL_PATTERN_TOKEN_DIM, d_model), nn.LayerNorm(d_model), nn.GELU())
+        self.global_topo_in = nn.Sequential(nn.Linear(GLOBAL_TOPO_DIM, d_model), nn.LayerNorm(d_model), nn.GELU())
+        self.rel_ctx_scale = nn.Parameter(torch.full((1,), 0.15))
         self.enemy_in = nn.Sequential(nn.Linear(STAGE_TOKEN_DIM, d_model), nn.LayerNorm(d_model), nn.GELU())
         self.op_in = nn.Sequential(nn.Linear(OP_TOKEN_DIM, d_model), nn.LayerNorm(d_model), nn.GELU())
+        self.op_geo_in = nn.Linear(OP_GEO_DIM, d_model)
 
         self.squad_rel_layer1 = DirectionalRelAttentionLayer(d_model, n_heads, dropout)
         self.squad_rel_layer2 = DirectionalRelAttentionLayer(d_model, n_heads, dropout)
 
-        # Cross-attention: seed squad attends over [Stage Pattern Tokens + Enemy Threat Tokens]
+        # Cross-attention: seed squad attends over [3x3/4x3 Patterns + Track B Rel Patterns + Track C Global Topo + Enemies]
         self.cross_attn = nn.MultiheadAttention(d_model, n_heads, dropout=dropout, batch_first=True)
         self.cross_norm = nn.LayerNorm(d_model)
         self.next_query = nn.Parameter(torch.randn(1, 1, d_model) * 0.03)
@@ -680,18 +698,23 @@ class DirectionalSynergyTransformer(nn.Module):
         self.cand_proj = nn.Linear(d_model, d_model)
         self.pair_res_head = nn.Linear(PAIR_REL_DIM, 1)
         self.motif_slot_head = nn.Linear(MOTIF_SLOT_FEAT_DIM, 1)
+        self.rel_geo_match_head = nn.Linear(REL_GEO_MATCH_DIM, 1)
         # Auxiliary placement-motif prediction head: predicts which 3x3/4x3 motif the target op stands on
         self.aux_motif_head = nn.Sequential(
             nn.Linear(d_model * 2, d_model),
             nn.GELU(),
             nn.Linear(d_model, AUX_NUM_MOTIFS),
         )
+        nn.init.zeros_(self.op_geo_in.weight)
+        nn.init.zeros_(self.op_geo_in.bias)
         nn.init.zeros_(self.ctx_proj.weight)
         nn.init.zeros_(self.ctx_proj.bias)
         nn.init.zeros_(self.pair_res_head.weight)
         nn.init.zeros_(self.pair_res_head.bias)
         nn.init.zeros_(self.motif_slot_head.weight)
         nn.init.zeros_(self.motif_slot_head.bias)
+        nn.init.zeros_(self.rel_geo_match_head.weight)
+        nn.init.zeros_(self.rel_geo_match_head.bias)
 
     def forward(
         self,
@@ -707,15 +730,34 @@ class DirectionalSynergyTransformer(nn.Module):
         prior_scores: torch.Tensor,  # (B, C) physics + talent/trait prior
         cand_motif_feats: torch.Tensor | None = None,  # (B, C, MOTIF_SLOT_FEAT_DIM)
         *,
+        rel_pattern_tokens: torch.Tensor | None = None,  # (B, R, REL_PATTERN_TOKEN_DIM)
+        rel_pattern_mask: torch.Tensor | None = None,  # (B, R) True = pad
+        global_topo_token: torch.Tensor | None = None,  # (B, 1, GLOBAL_TOPO_DIM)
+        global_topo_mask: torch.Tensor | None = None,  # (B, 1) True = pad
+        seed_geo: torch.Tensor | None = None,  # (B, S, OP_GEO_DIM)
+        cand_geo: torch.Tensor | None = None,  # (B, C, OP_GEO_DIM)
+        cand_rel_geo_match: torch.Tensor | None = None,  # (B, C, REL_GEO_MATCH_DIM)
         return_aux_motif: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         bsz = pattern_tokens.size(0)
         h_pat = self.pattern_in(pattern_tokens)
         h_en = self.enemy_in(enemy_tokens)
-        ctx_kv = torch.cat([h_pat, h_en], dim=1)  # (B, P+E, D)
-        ctx_mask = torch.cat([pattern_mask, enemy_mask], dim=1)  # (B, P+E)
+        kv_parts = [h_pat]
+        mask_parts = [pattern_mask]
+        if rel_pattern_tokens is not None and rel_pattern_mask is not None:
+            kv_parts.append(self.rel_pattern_in(rel_pattern_tokens) * self.rel_ctx_scale)
+            mask_parts.append(rel_pattern_mask)
+        if global_topo_token is not None and global_topo_mask is not None:
+            kv_parts.append(self.global_topo_in(global_topo_token) * self.rel_ctx_scale)
+            mask_parts.append(global_topo_mask)
+        kv_parts.append(h_en)
+        mask_parts.append(enemy_mask)
+        ctx_kv = torch.cat(kv_parts, dim=1)  # (B, P(+R+1)+E, D)
+        ctx_mask = torch.cat(mask_parts, dim=1)
 
         h_seed = self.op_in(seed_tokens)
+        if seed_geo is not None:
+            h_seed = h_seed + self.op_geo_in(seed_geo)
         h_seed, attn_w = self.squad_rel_layer1(h_seed, seed_rel, key_padding_mask=seed_mask)
         h_seed, attn_w = self.squad_rel_layer2(h_seed, seed_rel, key_padding_mask=seed_mask)
 
@@ -727,13 +769,19 @@ class DirectionalSynergyTransformer(nn.Module):
         q_ctx = self.cross_norm(q_next + ca_out).squeeze(1)  # (B, D)
 
         h_cand = self.op_in(cand_tokens)  # (B, C, D)
+        if cand_geo is not None:
+            h_cand = h_cand + self.op_geo_in(cand_geo)
         dot_res = torch.bmm(self.cand_proj(h_cand), self.ctx_proj(q_ctx).unsqueeze(-1)).squeeze(-1) / math.sqrt(self.d_model)
         pair_res = self.pair_res_head(seed_to_cand_rel).squeeze(-1)
         if cand_motif_feats is not None:
             motif_res = self.motif_slot_head(cand_motif_feats).squeeze(-1)
         else:
             motif_res = 0.0
-        residual = torch.tanh(dot_res + pair_res + motif_res) * 3.0
+        if cand_rel_geo_match is not None:
+            rel_geo_res = self.rel_geo_match_head(cand_rel_geo_match).squeeze(-1)
+        else:
+            rel_geo_res = 0.0
+        residual = torch.tanh(dot_res + pair_res + motif_res + rel_geo_res) * 3.0
         out_logits = prior_scores + residual
         if return_aux_motif:
             aux_in = torch.cat([q_ctx, h_cand[:, 0, :]], dim=-1)  # (B, 2D) for positive candidate 0
@@ -852,6 +900,7 @@ class SynergyModelManager:
         model_path: Path = SYNERGY_MODEL_FILE,
         pattern_prior: PatternPlacementPriorTable | None = None,
         use_pattern_prior: bool = True,
+        use_relational_patterns: bool = False,
     ) -> None:
         self.loadout_engine = loadout_engine
         self.model_path = Path(model_path)
@@ -859,8 +908,12 @@ class SynergyModelManager:
         self.trained_samples: int = 0
         self._explicit_pattern_prior = pattern_prior
         self._use_pattern_prior = bool(use_pattern_prior)
+        self._use_relational_patterns = bool(use_relational_patterns)
         self._profiles: dict[str, OperatorSynergyProfile] = {
             lo.loadout_id: extract_synergy_profile(lo) for lo in loadout_engine.bundle.loadouts
+        }
+        self._geo_profiles: dict[str, OperatorGeoProfile] = {
+            lo.loadout_id: extract_operator_geo_profile(lo) for lo in loadout_engine.bundle.loadouts
         }
         self._by_loadout_id: dict[str, OperatorLoadout] = {
             lo.loadout_id: lo for lo in loadout_engine.bundle.loadouts
@@ -881,6 +934,13 @@ class SynergyModelManager:
             prof = extract_synergy_profile(loadout)
             self._profiles[loadout.loadout_id] = prof
         return prof
+
+    def geo_profile_for(self, loadout: OperatorLoadout) -> OperatorGeoProfile:
+        gprof = self._geo_profiles.get(loadout.loadout_id)
+        if gprof is None:
+            gprof = extract_operator_geo_profile(loadout)
+            self._geo_profiles[loadout.loadout_id] = gprof
+        return gprof
 
     def save(self) -> None:
         self.model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -942,6 +1002,11 @@ class SynergyModelManager:
         recon = codebook.reconstruct_map(stage) if codebook is not None else None
         ctx = build_stage_physics_context(stage)
         pat_tokens, pat_mask = build_pattern_tokens(recon)
+        rel_summary = (
+            extract_stage_relational_summary(stage) if self._use_relational_patterns else None
+        )
+        rel_pat_tokens, rel_pat_mask = build_relational_pattern_tokens(rel_summary)
+        g_topo_token, g_topo_mask = build_global_topology_token(rel_summary)
 
         seed_char_ids = {lo.operator.char_id for lo in seed_loadouts}
         seed_specs = [resolve_operator_spec(lo.operator, active_roster) for lo in seed_loadouts]
@@ -950,6 +1015,7 @@ class SynergyModelManager:
             for lo, sp in zip(seed_loadouts, seed_specs)
         ]
         seed_profs = [self.profile_for(lo) for lo in seed_loadouts]
+        seed_geos = [self.geo_profile_for(lo) for lo in seed_loadouts]
         seed_names = [lo.operator.name for lo in seed_loadouts]
         place_map = dict(seed_placements or {})
 
@@ -958,13 +1024,17 @@ class SynergyModelManager:
         # Build seed tokens & pairwise seed->seed directional/distance relation matrix
         n_seed = max(1, len(seed_loadouts))
         seed_tok_arr = np.zeros((n_seed, OP_TOKEN_DIM), dtype=np.float32)
+        seed_geo_arr = np.zeros((n_seed, OP_GEO_DIM), dtype=np.float32)
         seed_rel_arr = np.zeros((n_seed, n_seed, PAIR_REL_DIM), dtype=np.float32)
         seed_mask_arr = np.zeros((n_seed,), dtype=bool)
 
         if seed_loadouts:
-            for i, (lo_i, cap_i, prof_i) in enumerate(zip(seed_loadouts, seed_caps, seed_profs)):
+            for i, (lo_i, cap_i, prof_i, geo_i) in enumerate(
+                zip(seed_loadouts, seed_caps, seed_profs, seed_geos)
+            ):
                 seed_tok_arr[i, :CAP_DIM] = cap_i
                 seed_tok_arr[i, CAP_DIM:] = prof_i.summary_vec
+                seed_geo_arr[i] = geo_i.geo_vec
                 for j, (lo_j, cap_j, prof_j) in enumerate(zip(seed_loadouts, seed_caps, seed_profs)):
                     if i == j:
                         continue
@@ -987,8 +1057,10 @@ class SynergyModelManager:
         cands: list[OperatorLoadout] = []
         cand_specs: list[EffectiveOperatorSpec] = []
         cand_tok_list: list[np.ndarray] = []
+        cand_geo_list: list[np.ndarray] = []
         cand_rel_list: list[np.ndarray] = []
         cand_motif_list: list[np.ndarray] = []
+        cand_rel_match_list: list[np.ndarray] = []
         prior_list: list[float] = []
         decomp_list: list[tuple[float, float, float, float, str, list[str], str]] = []
 
@@ -1014,6 +1086,7 @@ class SynergyModelManager:
 
             cap_c = compute_loadout_stage_capabilities(lo, stage, sp)
             prof_c = self.profile_for(lo)
+            geo_c = self.geo_profile_for(lo)
 
             pair_rels: list[np.ndarray] = []
             pair_reasons: list[list[str]] = []
@@ -1048,7 +1121,23 @@ class SynergyModelManager:
                 if pat_aff.reason_kr:
                     reasons = ([pat_aff.reason_kr] + reasons)[:3]
 
-            prior_total = 1.60 * gap_sc + 1.00 * tal_sc + 0.65 * sp_sc + 0.70 * pat_pl_sc
+            rel_match_vec, rel_reasons = compute_rel_geo_match(rel_summary, geo_c)
+            rel_prior_boost = float(
+                0.18 * rel_match_vec[0]
+                + 0.14 * rel_match_vec[1]
+                + 0.18 * rel_match_vec[2]
+                + 0.05 * rel_match_vec[3]
+            )
+            if rel_reasons:
+                reasons = (rel_reasons[:1] + reasons)[:3]
+
+            prior_total = (
+                1.60 * gap_sc
+                + 1.00 * tal_sc
+                + 0.65 * sp_sc
+                + 0.70 * pat_pl_sc
+                + rel_prior_boost
+            )
 
             tok = np.concatenate([cap_c, prof_c.summary_vec]).astype(np.float32)
             mean_rel = (
@@ -1060,8 +1149,10 @@ class SynergyModelManager:
             cands.append(lo)
             cand_specs.append(sp)
             cand_tok_list.append(tok)
+            cand_geo_list.append(geo_c.geo_vec)
             cand_rel_list.append(mean_rel)
             cand_motif_list.append(motif_feat)
+            cand_rel_match_list.append(rel_match_vec)
             prior_list.append(prior_total)
             decomp_list.append((gap_sc, tal_sc, sp_sc, pat_pl_sc, rec_motif_name, reasons, best_partner))
 
@@ -1070,6 +1161,17 @@ class SynergyModelManager:
 
         self.model.eval()
         with torch.no_grad():
+            extra_kw: dict[str, torch.Tensor] = {}
+            if self._use_relational_patterns:
+                extra_kw = {
+                    "rel_pattern_tokens": torch.from_numpy(rel_pat_tokens).unsqueeze(0),
+                    "rel_pattern_mask": torch.from_numpy(rel_pat_mask).unsqueeze(0),
+                    "global_topo_token": torch.from_numpy(g_topo_token).unsqueeze(0),
+                    "global_topo_mask": torch.from_numpy(g_topo_mask).unsqueeze(0),
+                    "seed_geo": torch.from_numpy(seed_geo_arr).unsqueeze(0),
+                    "cand_geo": torch.from_numpy(np.stack(cand_geo_list, axis=0)).unsqueeze(0),
+                    "cand_rel_geo_match": torch.from_numpy(np.stack(cand_rel_match_list, axis=0)).unsqueeze(0),
+                }
             scores_t, _ = self.model(
                 torch.from_numpy(pat_tokens).unsqueeze(0),
                 torch.from_numpy(pat_mask).unsqueeze(0),
@@ -1082,6 +1184,7 @@ class SynergyModelManager:
                 torch.from_numpy(np.stack(cand_rel_list, axis=0)).unsqueeze(0),
                 torch.tensor(prior_list, dtype=torch.float32).unsqueeze(0),
                 torch.from_numpy(np.stack(cand_motif_list, axis=0)).unsqueeze(0),
+                **extra_kw,
             )
             scores_np = scores_t.squeeze(0).numpy()
             probs_np = torch.softmax(scores_t.squeeze(0), dim=-1).numpy()
@@ -1140,6 +1243,7 @@ class SynergyModelManager:
         samples: list[dict] = []
         records_used = 0
         recon_cache: dict[str, MapPatternReconstruction | None] = {}
+        rel_summary_cache: dict[str, StageRelationalSummary | None] = {}
         ctx_cache: dict[str, object] = {}
         tile_idx_cache: dict[str, dict] = {}
         pat_prior_tbl = self._active_pattern_prior()
@@ -1161,13 +1265,19 @@ class SynergyModelManager:
 
             if st.stage_id not in recon_cache:
                 recon_cache[st.stage_id] = codebook.reconstruct_map(st) if codebook is not None else None
+                rel_summary_cache[st.stage_id] = (
+                    extract_stage_relational_summary(st) if self._use_relational_patterns else None
+                )
                 ctx_cache[st.stage_id] = build_stage_physics_context(st)
                 if codebook is not None:
                     tile_idx_cache[st.stage_id] = index_stage_motif_slots(codebook, st)
             recon = recon_cache[st.stage_id]
+            rel_sum = rel_summary_cache[st.stage_id]
             ctx = ctx_cache[st.stage_id]
             st_tile_idx = tile_idx_cache.get(st.stage_id)
             pat_tok, pat_mask = build_pattern_tokens(recon)
+            rel_pat_tok, rel_pat_mask = build_relational_pattern_tokens(rel_sum)
+            g_topo_tok, g_topo_mask = build_global_topology_token(rel_sum)
 
             place_map: dict[str, tuple[int, int, int]] = {
                 p.char_id: (p.row, p.col, p.direction) for p in rec.placements
@@ -1177,6 +1287,8 @@ class SynergyModelManager:
             if not neg_pool:
                 continue
 
+            rec_roster = roster_from_clear_squad(rec.squad)
+
             # Leave-one-out + subset masking expands each clear record into multiple training samples
             for target_idx in range(len(squad_los)):
                 target_lo = squad_los[target_idx]
@@ -1184,7 +1296,7 @@ class SynergyModelManager:
                 neg_idx = rng.choice(len(neg_pool), size=min(max_negatives, len(neg_pool)), replace=False)
                 cand_los = [target_lo] + [neg_pool[int(i)] for i in neg_idx]
 
-                seed_specs = [resolve_operator_spec(lo.operator, roster) for lo in seed_los]
+                seed_specs = [resolve_operator_spec(lo.operator, rec_roster) for lo in seed_los]
                 seed_caps = [compute_loadout_stage_capabilities(lo, st, sp) for lo, sp in zip(seed_los, seed_specs)]
                 seed_profs = [self.profile_for(lo) for lo in seed_los]
                 seed_names = [lo.operator.name for lo in seed_los]
@@ -1204,11 +1316,13 @@ class SynergyModelManager:
 
                 s_len = len(seed_los)
                 s_tok = np.zeros((s_len, OP_TOKEN_DIM), dtype=np.float32)
+                s_geo = np.zeros((s_len, OP_GEO_DIM), dtype=np.float32)
                 s_rel = np.zeros((s_len, s_len, PAIR_REL_DIM), dtype=np.float32)
                 s_mask = np.zeros((s_len,), dtype=bool)
                 for i in range(s_len):
                     s_tok[i, :CAP_DIM] = seed_caps[i]
                     s_tok[i, CAP_DIM:] = seed_profs[i].summary_vec
+                    s_geo[i] = self.geo_profile_for(seed_los[i]).geo_vec
                     for j in range(s_len):
                         if i == j:
                             continue
@@ -1226,13 +1340,16 @@ class SynergyModelManager:
                         s_rel[i, j] = r_ij
 
                 c_toks: list[np.ndarray] = []
+                c_geos: list[np.ndarray] = []
                 c_rels: list[np.ndarray] = []
                 c_motifs: list[np.ndarray] = []
+                c_rel_matches: list[np.ndarray] = []
                 c_priors: list[float] = []
                 for c_lo in cand_los:
-                    c_sp = resolve_operator_spec(c_lo.operator, roster)
+                    c_sp = resolve_operator_spec(c_lo.operator, rec_roster)
                     c_cap = compute_loadout_stage_capabilities(c_lo, st, c_sp)
                     c_prof = self.profile_for(c_lo)
+                    c_geo = self.geo_profile_for(c_lo)
                     prels = []
                     preas = []
                     for lo_s, cap_s, prof_s in zip(seed_los, seed_caps, seed_profs):
@@ -1244,7 +1361,7 @@ class SynergyModelManager:
                             prof_s,
                             c_prof,
                             src_place=place_map.get(lo_s.operator.char_id),
-                            dst_place=place_map.get(c_lo.operator.char_id),
+                            dst_place=None,  # Match real inference: candidates are unplaced!
                             stage=st,
                         )
                         prels.append(r_sc)
@@ -1260,23 +1377,41 @@ class SynergyModelManager:
                         )
                         pat_pl_sc = 0.45 * max(0.0, p_aff.best_score) + 0.25 * max(0.0, p_aff.top3_mean_score)
                         m_feat = p_aff.feature_vec
+                    rm_vec, _ = compute_rel_geo_match(rel_sum, c_geo)
+                    rm_prior = float(
+                        0.18 * rm_vec[0]
+                        + 0.14 * rm_vec[1]
+                        + 0.18 * rm_vec[2]
+                        + 0.05 * rm_vec[3]
+                    )
                     c_toks.append(np.concatenate([c_cap, c_prof.summary_vec]).astype(np.float32))
+                    c_geos.append(c_geo.geo_vec)
                     c_rels.append(np.mean(prels, axis=0).astype(np.float32))
                     c_motifs.append(m_feat)
-                    c_priors.append(1.60 * g_sc + 1.00 * t_sc + 0.65 * sp_sc + 0.70 * pat_pl_sc)
+                    c_rel_matches.append(rm_vec)
+                    c_priors.append(
+                        1.60 * g_sc + 1.00 * t_sc + 0.65 * sp_sc + 0.70 * pat_pl_sc + rm_prior
+                    )
 
                 samples.append(
                     {
                         "pat_tok": torch.from_numpy(pat_tok).unsqueeze(0),
                         "pat_mask": torch.from_numpy(pat_mask).unsqueeze(0),
+                        "rel_pat_tok": torch.from_numpy(rel_pat_tok).unsqueeze(0),
+                        "rel_pat_mask": torch.from_numpy(rel_pat_mask).unsqueeze(0),
+                        "g_topo_tok": torch.from_numpy(g_topo_tok).unsqueeze(0),
+                        "g_topo_mask": torch.from_numpy(g_topo_mask).unsqueeze(0),
                         "en_tok": torch.from_numpy(ctx.stage_tokens).unsqueeze(0),
                         "en_mask": torch.from_numpy(ctx.token_mask).unsqueeze(0),
                         "s_tok": torch.from_numpy(s_tok).unsqueeze(0),
+                        "s_geo": torch.from_numpy(s_geo).unsqueeze(0),
                         "s_rel": torch.from_numpy(s_rel).unsqueeze(0),
                         "s_mask": torch.from_numpy(s_mask).unsqueeze(0),
                         "c_tok": torch.from_numpy(np.stack(c_toks, axis=0)).unsqueeze(0),
+                        "c_geo": torch.from_numpy(np.stack(c_geos, axis=0)).unsqueeze(0),
                         "c_rel": torch.from_numpy(np.stack(c_rels, axis=0)).unsqueeze(0),
                         "c_motif": torch.from_numpy(np.stack(c_motifs, axis=0)).unsqueeze(0),
+                        "c_rel_match": torch.from_numpy(np.stack(c_rel_matches, axis=0)).unsqueeze(0),
                         "prior": torch.tensor(c_priors, dtype=torch.float32).unsqueeze(0),
                         "target_motif_id": target_motif_id,
                         "weight": float(rec.quality_weight()),
@@ -1306,6 +1441,19 @@ class SynergyModelManager:
             for idx in perm:
                 smp = samples[int(idx)]
                 opt.zero_grad()
+                extra_kw = (
+                    {
+                        "rel_pattern_tokens": smp["rel_pat_tok"],
+                        "rel_pattern_mask": smp["rel_pat_mask"],
+                        "global_topo_token": smp["g_topo_tok"],
+                        "global_topo_mask": smp["g_topo_mask"],
+                        "seed_geo": smp["s_geo"],
+                        "cand_geo": smp["c_geo"],
+                        "cand_rel_geo_match": smp["c_rel_match"],
+                    }
+                    if self._use_relational_patterns
+                    else {}
+                )
                 logits, _, aux_motif_logits = self.model(
                     smp["pat_tok"],
                     smp["pat_mask"],
@@ -1319,6 +1467,7 @@ class SynergyModelManager:
                     smp["prior"],
                     smp["c_motif"],
                     return_aux_motif=True,
+                    **extra_kw,
                 )
                 loss = F.cross_entropy(logits, target_zero) * smp["weight"]
                 t_mid = int(smp["target_motif_id"])
@@ -1337,6 +1486,19 @@ class SynergyModelManager:
         mrr_sum = 0.0
         with torch.no_grad():
             for smp in samples:
+                extra_kw = (
+                    {
+                        "rel_pattern_tokens": smp["rel_pat_tok"],
+                        "rel_pattern_mask": smp["rel_pat_mask"],
+                        "global_topo_token": smp["g_topo_tok"],
+                        "global_topo_mask": smp["g_topo_mask"],
+                        "seed_geo": smp["s_geo"],
+                        "cand_geo": smp["c_geo"],
+                        "cand_rel_geo_match": smp["c_rel_match"],
+                    }
+                    if self._use_relational_patterns
+                    else {}
+                )
                 logits, _ = self.model(
                     smp["pat_tok"],
                     smp["pat_mask"],
@@ -1349,6 +1511,7 @@ class SynergyModelManager:
                     smp["c_rel"],
                     smp["prior"],
                     smp["c_motif"],
+                    **extra_kw,
                 )
                 ranked = torch.argsort(logits.squeeze(0), descending=True).tolist()
                 rank = ranked.index(0) + 1

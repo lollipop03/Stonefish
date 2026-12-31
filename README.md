@@ -8,14 +8,15 @@ Stonefish는 비디오게임 **명일방주(Arknights)**의 오퍼레이터 성�
 
 - [`ArknightsAssets/ArknightsGamedata`](https://github.com/ArknightsAssets/ArknightsGamedata) — 게임 데이터 테이블 (커밋 SHA 고정 선택 다운로드)
 - [`yuanyan3060/ArknightsGameResource`](https://github.com/yuanyan3060/ArknightsGameResource) — 맵·오퍼레이터/적/스킬 아이콘·초상화 리소스
-- [`ZOOT-Plus/zoot-plus-store`](https://github.com/ZOOT-Plus/zoot-plus-store) / [`zoot.plus`](https://zoot.plus) 및 모든 MAA 作业(작전) 작성자 여러분 — 클리어 기록 데이터 ([ZOOT-Plus/ZootPlusBackend#250](https://github.com/ZOOT-Plus/ZootPlusBackend/issues/250)의 허가 하에 로컬 캐시로만 활용하며 원본 파일은 재배포하지 않습니다)
+- [`ZOOT-Plus/zoot-plus-store`](https://github.com/ZOOT-Plus/zoot-plus-store) / [`zoot.plus`](https://zoot.plus) 및 모든 MAA 作业(작전) 작성자 여러분 — 클리어 기록 데이터 ([ZOOT-Plus/ZootPlusBackend#250](https://github.com/ZOOT-Plus/ZootPlusBackend/issues/250)의 허가 하에 로컬 캐시로만 활용하며 원본 파일은 재배포하지 않습니다). 학습용 데이터 제공을 흔쾌히 승인해주신 MaaAssistantArknights/Zoot-plus 프로젝트에 다시 한 번 감사드립니다.
 
 ---
 
 ## 주요 기능
 
 - **오퍼레이터 · 로드아웃 · 전투 계산기**: (오퍼레이터 × 장착 스킬) 다중 차원 벡터 기반 유사도 판별, 1:1 스탯·DPS 비교
-- **맵 뷰어 · 3D/2.5D 타일 렌더러 · 전투 시뮬레이터**: 파싱된 인게임 데이터 기반 타일/경로/기믹 시각화, 실시간 전투 시뮬레이션 및 시뮬레이터 기반 배치·퇴각·스킬 타이밍 최적화
+- **맵 뷰어 · 3D/2.5D 타일 렌더러 · 고성능 전투 시뮬레이터**: 파싱된 인게임 데이터 기반 타일/경로/기믹 시각화, Python 및 **네이티브 Rust 시뮬레이션 커널(`rust/stonefish_sim/`)** 기반 실시간 전투 시뮬레이션·배치/퇴각/스킬 타이밍 최적화, **미구현 기믹·적 특성 2단계 자동 감사(GUI Solid Warn / CLI Soft Warn)**
+- **커스텀 스테이지 랩**: 사용자 정의 벤치마크 맵 제작 및 격리 전투 시뮬레이션
 - **트랜스포머 모델 기반 편성 · 배치 · 시너지 추론**:
   - `SquadSimplexTransformer` — 스테이지 물리 게이트 기반 편성 클리어 확률·불확실성 평가
   - `SynergyTransformer` — 3×3 / 4×3 맵 패턴 코드북 + 방향·거리·재능 연쇄 기반 다음 오퍼레이터 추론
@@ -25,9 +26,6 @@ Stonefish는 비디오게임 **명일방주(Arknights)**의 오퍼레이터 성�
 - **클리어 기록 샤드 & MAA Copilot 입출력**: 제출자별 신뢰/격리 관리, SHA-256 검증 번들 교환, MAA Copilot JSON 가져오기/내보내기, 스테이지 단위 교차검증 스코어보드
 - **선택형 AutoPlay 애드온 (`addons/autoplay/`)**: 기본 본체(`src/`)는 100% 읽기 전용 **Safe Core**로 동작하며, 에뮬레이터(ADB) 제어 코드는 [`addons/autoplay/`](addons/autoplay/README.md)로 완전히 분리되어 있습니다.
 
-
-- 학습용 데이터 제공을 흔쾌히 승인해주신 MaaAssistantArknights/Zoot-plus 프로젝트에 다시 한 번 감사의 말씀을 드립니다!
-
 ---
 
 ## GUI 구성
@@ -36,7 +34,7 @@ Stonefish는 **Web / Electron 통합 GUI**(`frontend/` + `src/api/api_server.py`
 
 | 인터페이스 | 설명 | 실행 방법 |
 |---|---|---|
-| **Web / Electron 통합 GUI** | 전술 맵·시뮬레이터(3모드 진화탐색 포함), 시너지 랩, 오퍼·전투·육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터(이미지·영상·클립보드 스캔), 클리어 기록·Copilot 통합 앱 | `run_web_gui.bat` (Electron) 또는 `run_web_dev.bat` (브라우저 개발 모드) |
+| **Web / Electron 통합 GUI** | 전술 맵·시뮬레이터(3모드 진화탐색·미구현 기믹 Solid Warn 포함), 커스텀 스테이지 랩, 시너지 랩, 오퍼·전투·육성 면/점, 통합전략 IS2~6, 라이브 모니터, 로스터(이미지·영상·클립보드 스캔), 클리어 기록·Copilot 통합 앱 | `run_web_gui.bat` (Electron) 또는 `run_web_dev.bat` (브라우저 개발 모드) |
 
 ---
 
@@ -49,23 +47,19 @@ Stonefish-main/
 ├── artifacts/                      # 전처리된 오퍼레이터·로드아웃 벡터, 이름 맵, 패턴 코드북, 스코어보드
 ├── records/                        # 클리어 기록 샤드, 배치 데이터셋, 모델 체크포인트 (개인 로스터는 .gitignore)
 ├── src/
-│   ├── sync.py / config.py         # 커밋 SHA 고정 선택 다운로드 및 다중 서버(kr/cn/en/jp/tw) 전환
-│   ├── models.py / parser.py       # Pydantic 표준 스키마 및 원본 JSON 어댑터
-│   ├── combat.py / skill_overrides.py # 명일방주 피해 공식, 5종 스킬 사이클, 소환물·함정·고유 메커니즘
-│   ├── loadout.py / vectorizer.py / similarity.py / surface.py # 5축 로드아웃 벡터·유사도·육성 면/점 엔진
-│   ├── stage.py / danger_zone.py / map_patterns.py # 스테이지·기믹·위험도 맵·3×3/4×3 패턴 코드북
-│   ├── battle_sim.py               # 실시간 전투 시뮬레이터 및 배치/퇴각/스킬 타이밍 최적화
-│   ├── active_learner.py / recommender.py / evaluation.py # 최소 스펙 탐색, 추천기, 교차검증 스코어보드
-│   ├── squad_transformer.py / synergy_transformer.py / placement_transformer.py # 편성·시너지·배치 트랜스포머
-│   ├── roguelike.py / roguelike_copilot.py # 통합전략(IS2~6) 스케일링·유물 집계·드래프트 코파일럿
-│   ├── clear_records.py / copilot.py / roster.py # 클리어 기록 샤드·신뢰 관리·MAA Copilot·로스터 저장소
-│   ├── live_monitor.py / roster_scanner.py / battle_vision.py / ocr_backend.py # 읽기 전용 화면 모니터·OCR·스캐너
-│   ├── api/                        # Web / Electron GUI용 로컬 Safe REST API 서버 (stdlib ThreadingHTTPServer)
+│   ├── core/                       # sync, config, models, parser, roster, operator_names, unit_icons, geometry, ranges
+│   ├── operators/                  # combat, skill_overrides, loadout, vectorizer, similarity, surface
+│   ├── sim/                        # stage, battle_sim, native_bridge, custom_stage, danger_zone, map_patterns, tactic_evolution, gimmick_audit, sim_to_real_audit, enemy_audit, skill_audit
+│   ├── ml/                         # squad_transformer, synergy_transformer, placement_transformer, active_learner, recommender, evaluation, clear_records, copilot, zoot_ingest
+│   ├── roguelike/                  # roguelike, roguelike_copilot (통합전략 IS2~6 스케일링·유물·드래프트)
+│   ├── vision/                     # live_monitor, roster_scanner, battle_vision, battle_tracker, portrait_matcher, skill_matcher, ocr_backend
+│   ├── api/                        # Web / Electron GUI용 로컬 Safe REST API 서버 (api_server, api_http, api_serializers)
 │   └── main.py                     # 통합 CLI 진입점
+├── rust/stonefish_sim/             # PyO3 + Rayon 네이티브 Rust 전투 시뮬레이션 커널 및 RL VecEnv (선택 빌드, 미빌드 시 Python 폴백)
 ├── frontend/                       # React + TypeScript + Vite + Electron 통합 GUI (Safe Web/Electron UI)
 ├── addons/autoplay/                # [선택 애드온] ADB 기반 에뮬레이터 자동 실행기 (Safe Core와 완전 분리)
-├── docs/                           # 설계 문서 (design.md, emulator-autoplay-design.md, test-triage.md)
-├── tests/                          # 데이터 정합성·전투 시뮬·모델·API·통합전략·모니터 회귀 테스트
+├── docs/                           # 설계 문서 (design.md, emulator-autoplay-design.md, placement-transformer-v2.md, test-triage.md)
+├── tests/                          # 데이터 정합성·전투 시뮬·기믹 감사·모델·API·통합전략·모니터 회귀 테스트
 └── .github/workflows/              # tests.yml (Python pytest + Frontend tsc), sync-gamedata.yml (일일 동기화 PR)
 ```
 
@@ -81,6 +75,9 @@ pip install -r requirements-data.txt
 
 # 화면 캡처·로스터 스캐너(이미지/영상 OCR)까지 모두 사용 시
 pip install -r requirements.txt
+
+# (선택) 네이티브 Rust 전투 시뮬레이터 커널 빌드 (미빌드 시 Python 커널로 자동 폴백)
+cd rust/stonefish_sim && maturin develop --release
 ```
 
 ### 2. 게임 데이터 동기화 및 아티팩트 빌드
@@ -142,7 +139,7 @@ python -m src.main info
 python -m src.main stage-info 7-18
 python -m src.main recommend 7-18
 python -m src.main next-op 7-18 --seed 글래디아#S1 백파이프#S3 --top-k 10
-python -m src.main is-draft rogue_4 --stages ro4_b_1 --tickets WARRIOR --hope 6
+python -m src.main is-draft --stage ro4_b_1 --topic rogue_4 --ticket WARRIOR --hope 6
 python -m src.main synergy-train --epochs 25
 python -m src.main train-placement
 ```
@@ -164,6 +161,16 @@ python -m src.main model-reset
 ```
 
 > **MAA 좌표 규약**: copilot의 `location`은 공식 문서가 없어 zoot.plus 작업 3,767개 배치로 검증했습니다. `[x, y] = [열, 위에서부터의 행]`(Stonefish의 행 0 = 맵 상단)이며, 이 규약일 때 98.9%가 배치 가능 타일에 놓입니다.
+
+### 시뮬레이터 기믹 감사 · Sim-to-Real 캘리브레이션
+```bash
+# 단일 스테이지 미구현 기믹·적 특성 2단계(Solid / Soft) 조회 (강습 모드는 --cm)
+python -m src.sim.gimmick_audit 7-18
+python -m src.sim.gimmick_audit --all --soft-only
+
+# 실제 클리어 기록 기반 Sim-to-Real 재현율 벤치마크
+python -m src.sim.sim_to_real_audit --max-records 500 --dt 0.20
+```
 
 ### 테스트 및 타입체크
 ```bash

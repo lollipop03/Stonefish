@@ -1,0 +1,5387 @@
+{
+  "stages_analyzed": 1861,
+  "records_analyzed": 28569,
+  "operators_analyzed": 240,
+  "enemies_analyzed": 835,
+  "mean_explained_corr": 0.2396,
+  "top_profiles": [
+    {
+      "enemy_id": "enemy_10116_ymgtop",
+      "name": "수둔 닌자",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.3333,
+      "top_counter_ops": [
+        {
+          "char_id": "char_250_phatom",
+          "name": "팬텀",
+          "log_lift": 3.5064,
+          "ridge_beta": 0.1107,
+          "combined_score": 10.5957,
+          "pick_rate_on_enemy": 0.6,
+          "base_pick_rate": 0.0035
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 2.1975,
+          "ridge_beta": 0.0305,
+          "combined_score": 3.6638,
+          "pick_rate_on_enemy": 0.2,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_4193_lemuen",
+          "name": "르무엔",
+          "log_lift": 0.8949,
+          "ridge_beta": 0.0099,
+          "combined_score": 1.3041,
+          "pick_rate_on_enemy": 0.0535,
+          "base_pick_rate": 0.013
+        },
+        {
+          "char_id": "char_278_orchid",
+          "name": "오키드",
+          "log_lift": 0.3274,
+          "ridge_beta": 0.0043,
+          "combined_score": 0.5297,
+          "pick_rate_on_enemy": 0.0256,
+          "base_pick_rate": 0.0142
+        },
+        {
+          "char_id": "char_1041_angel2",
+          "name": "엑시아 더 뉴 커버넌트",
+          "log_lift": 0.2686,
+          "ridge_beta": 0.0034,
+          "combined_score": 0.4213,
+          "pick_rate_on_enemy": 0.0268,
+          "base_pick_rate": 0.0169
+        },
+        {
+          "char_id": "char_4195_radian",
+          "name": "라이디언",
+          "log_lift": 0.3881,
+          "ridge_beta": 0.0016,
+          "combined_score": 0.3611,
+          "pick_rate_on_enemy": 0.0098,
+          "base_pick_rate": 0.0018
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "강제이동",
+          2.923
+        ],
+        [
+          "쾌속부활",
+          2.43
+        ],
+        [
+          "실드/보호막",
+          2.076
+        ],
+        [
+          "소환/장치",
+          1.831
+        ],
+        [
+          "고지대 근거리",
+          1.23
+        ]
+      ],
+      "ability_texts": [
+        "회전 시 주변에 지속적으로 물리 대미지를 입히고, 강제 이동 후 회전 정지",
+        "<'어떤 운명'>을 튕겨냄"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10118_ymgprc",
+      "name": "미오",
+      "level_type": "ELITE",
+      "stage_count": 9,
+      "spec_explained_corr": 0.3753,
+      "top_counter_ops": [
+        {
+          "char_id": "char_250_phatom",
+          "name": "팬텀",
+          "log_lift": 2.938,
+          "ridge_beta": 0.0939,
+          "combined_score": 10.1224,
+          "pick_rate_on_enemy": 0.3333,
+          "base_pick_rate": 0.0035
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 1.6641,
+          "ridge_beta": 0.0266,
+          "combined_score": 3.5114,
+          "pick_rate_on_enemy": 0.1111,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_4087_ines",
+          "name": "이네스",
+          "log_lift": 0.965,
+          "ridge_beta": 0.0213,
+          "combined_score": 2.5305,
+          "pick_rate_on_enemy": 0.1183,
+          "base_pick_rate": 0.0358
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 0.6834,
+          "ridge_beta": 0.0211,
+          "combined_score": 2.2928,
+          "pick_rate_on_enemy": 0.1434,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 0.6877,
+          "ridge_beta": 0.0105,
+          "combined_score": 1.4138,
+          "pick_rate_on_enemy": 0.244,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 0.4221,
+          "ridge_beta": 0.0109,
+          "combined_score": 1.2402,
+          "pick_rate_on_enemy": 0.1481,
+          "base_pick_rate": 0.0919
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "강제이동",
+          2.803
+        ],
+        [
+          "쾌속부활",
+          2.308
+        ],
+        [
+          "고지대 근거리",
+          1.601
+        ],
+        [
+          "감속/정지",
+          1.562
+        ],
+        [
+          "실드/보호막",
+          1.387
+        ]
+      ],
+      "ability_texts": [
+        "공격이 2연 공격으로 변경",
+        "[서늘한 빛] 일정 횟수 공격 후 다음 공격이 더 높은 대미지를 입힘",
+        "<'어떤 운명'>을 튕겨냄"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10080_mpiced",
+      "name": "정체화된 환상 α",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.2422,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.5997,
+          "ridge_beta": 0.1045,
+          "combined_score": 9.2769,
+          "pick_rate_on_enemy": 0.6296,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_1038_whitw2",
+          "name": "라플란드 더 데카덴차",
+          "log_lift": 1.2092,
+          "ridge_beta": 0.0161,
+          "combined_score": 2.2315,
+          "pick_rate_on_enemy": 0.0799,
+          "base_pick_rate": 0.0133
+        },
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.8248,
+          "ridge_beta": 0.0162,
+          "combined_score": 1.9194,
+          "pick_rate_on_enemy": 0.3105,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_1042_phatm2",
+          "name": "트라고디아",
+          "log_lift": 1.0194,
+          "ridge_beta": 0.012,
+          "combined_score": 1.7624,
+          "pick_rate_on_enemy": 0.0567,
+          "base_pick_rate": 0.0109
+        },
+        {
+          "char_id": "char_281_popka",
+          "name": "포푸카",
+          "log_lift": 0.9695,
+          "ridge_beta": 0.0124,
+          "combined_score": 1.7556,
+          "pick_rate_on_enemy": 0.0505,
+          "base_pick_rate": 0.0099
+        },
+        {
+          "char_id": "char_123_fang",
+          "name": "팽",
+          "log_lift": 0.585,
+          "ridge_beta": 0.0126,
+          "combined_score": 1.4429,
+          "pick_rate_on_enemy": 0.1616,
+          "base_pick_rate": 0.0834
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항",
+          1.414
+        ],
+        [
+          "감속/정지",
+          1.284
+        ],
+        [
+          "마법 대미지",
+          0.871
+        ],
+        [
+          "초당 타수(연타)",
+          0.835
+        ],
+        [
+          "단일 DPS",
+          0.603
+        ]
+      ],
+      "ability_texts": [
+        "공중 유닛",
+        "등장 일정 시간 후 폭탄을 투척해 아군의 배치 구역 내 배치 코스트가 가장 높은 오퍼레이터를 봉인, 일정 시간 지속"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10119_ymgbxm",
+      "name": "스트레스 해소 기기",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.2777,
+      "top_counter_ops": [
+        {
+          "char_id": "char_250_phatom",
+          "name": "팬텀",
+          "log_lift": 3.0509,
+          "ridge_beta": 0.0745,
+          "combined_score": 8.9855,
+          "pick_rate_on_enemy": 0.375,
+          "base_pick_rate": 0.0035
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.494,
+          "ridge_beta": 0.0438,
+          "combined_score": 5.0898,
+          "pick_rate_on_enemy": 0.1372,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 1.7686,
+          "ridge_beta": 0.0164,
+          "combined_score": 2.678,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_109_fmout",
+          "name": "기타노",
+          "log_lift": 1.6622,
+          "ridge_beta": 0.0149,
+          "combined_score": 2.4683,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_121_lava",
+          "name": "라바",
+          "log_lift": 1.1151,
+          "ridge_beta": 0.012,
+          "combined_score": 1.8451,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0172
+        },
+        {
+          "char_id": "char_4193_lemuen",
+          "name": "르무엔",
+          "log_lift": 0.7023,
+          "ridge_beta": 0.0088,
+          "combined_score": 1.2767,
+          "pick_rate_on_enemy": 0.0415,
+          "base_pick_rate": 0.013
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "강제이동",
+          1.697
+        ],
+        [
+          "쾌속부활",
+          1.467
+        ],
+        [
+          "실드/보호막",
+          1.114
+        ],
+        [
+          "소환/장치",
+          1.007
+        ],
+        [
+          "고지대 근거리",
+          0.608
+        ]
+      ],
+      "ability_texts": [
+        "<'어떤 운명'>을 튕겨냄"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10167_tjgsfj_2",
+      "name": "협조·내",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.5023,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 1.8835,
+          "ridge_beta": 0.085,
+          "combined_score": 8.9037,
+          "pick_rate_on_enemy": 0.7082,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.6305,
+          "ridge_beta": 0.0432,
+          "combined_score": 5.0278,
+          "pick_rate_on_enemy": 0.3933,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 0.6119,
+          "ridge_beta": 0.0364,
+          "combined_score": 3.6697,
+          "pick_rate_on_enemy": 0.2957,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_1044_hsgma2",
+          "name": "호시구마 더 브리처",
+          "log_lift": 1.654,
+          "ridge_beta": 0.0157,
+          "combined_score": 2.6165,
+          "pick_rate_on_enemy": 0.1994,
+          "base_pick_rate": 0.026
+        },
+        {
+          "char_id": "char_4202_haruka",
+          "name": "하루카",
+          "log_lift": 1.1601,
+          "ridge_beta": 0.0161,
+          "combined_score": 2.2877,
+          "pick_rate_on_enemy": 0.1627,
+          "base_pick_rate": 0.0407
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 0.9672,
+          "ridge_beta": 0.0151,
+          "combined_score": 2.0504,
+          "pick_rate_on_enemy": 0.2663,
+          "base_pick_rate": 0.0919
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          2.393
+        ],
+        [
+          "강제이동",
+          2.186
+        ],
+        [
+          "빙결/수면/공중부양 CC",
+          1.774
+        ],
+        [
+          "감속/정지",
+          1.372
+        ],
+        [
+          "고지대 근거리",
+          1.151
+        ]
+      ],
+      "ability_texts": [
+        "첫 번째 빈 글자 칸에 진입 시 '병'자를 적음"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10166_tjgdlb_2",
+      "name": "발산·개",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.4608,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 1.8022,
+          "ridge_beta": 0.1104,
+          "combined_score": 8.437,
+          "pick_rate_on_enemy": 0.6517,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.6092,
+          "ridge_beta": 0.0604,
+          "combined_score": 5.0843,
+          "pick_rate_on_enemy": 0.3847,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_1044_hsgma2",
+          "name": "호시구마 더 브리처",
+          "log_lift": 1.7758,
+          "ridge_beta": 0.0379,
+          "combined_score": 3.7608,
+          "pick_rate_on_enemy": 0.2271,
+          "base_pick_rate": 0.026
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 1.061,
+          "ridge_beta": 0.0401,
+          "combined_score": 3.366,
+          "pick_rate_on_enemy": 0.294,
+          "base_pick_rate": 0.0919
+        },
+        {
+          "char_id": "char_4202_haruka",
+          "name": "하루카",
+          "log_lift": 1.1323,
+          "ridge_beta": 0.0233,
+          "combined_score": 2.3459,
+          "pick_rate_on_enemy": 0.1578,
+          "base_pick_rate": 0.0407
+        },
+        {
+          "char_id": "char_4182_oblvns",
+          "name": "토가와 사키코",
+          "log_lift": 0.9109,
+          "ridge_beta": 0.0141,
+          "combined_score": 1.5866,
+          "pick_rate_on_enemy": 0.1174,
+          "base_pick_rate": 0.0382
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          2.709
+        ],
+        [
+          "강제이동",
+          2.324
+        ],
+        [
+          "빙결/수면/공중부양 CC",
+          1.699
+        ],
+        [
+          "감속/정지",
+          1.577
+        ],
+        [
+          "마법 대미지",
+          1.175
+        ]
+      ],
+      "ability_texts": [
+        "활자 인장으로부터 받는 대미지 감소",
+        "글자 칸에 있을 경우, 해당 글자 칸 및 인접한 모든 글자 칸의 글자가 탁본 효과를 받지 않음"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10079_mpmage",
+      "name": "안정 상태의 살카즈 캐스터 결정",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.1716,
+      "top_counter_ops": [
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 1.5313,
+          "ridge_beta": 0.0922,
+          "combined_score": 8.3647,
+          "pick_rate_on_enemy": 0.6448,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.3882,
+          "ridge_beta": 0.0487,
+          "combined_score": 4.8842,
+          "pick_rate_on_enemy": 0.5067,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.6389,
+          "ridge_beta": 0.0324,
+          "combined_score": 3.0181,
+          "pick_rate_on_enemy": 0.348,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 0.6027,
+          "ridge_beta": 0.0311,
+          "combined_score": 2.892,
+          "pick_rate_on_enemy": 0.2929,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_1035_wisdel",
+          "name": "위셔델",
+          "log_lift": 0.6141,
+          "ridge_beta": 0.0301,
+          "combined_score": 2.8221,
+          "pick_rate_on_enemy": 0.275,
+          "base_pick_rate": 0.1419
+        },
+        {
+          "char_id": "char_117_myrrh",
+          "name": "미르",
+          "log_lift": 1.1588,
+          "ridge_beta": 0.0094,
+          "combined_score": 1.6567,
+          "pick_rate_on_enemy": 0.05,
+          "base_pick_rate": 0.0054
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 손상 회복",
+          0.624
+        ],
+        [
+          "자가 은신/위장",
+          0.536
+        ],
+        [
+          "자가 치유",
+          0.536
+        ],
+        [
+          "아군 치유",
+          0.313
+        ],
+        [
+          "마법 저항",
+          0.305
+        ]
+      ],
+      "ability_texts": [
+        "등장 일정 시간 후 아군 배치 코스트의 자연 회복을 봉인, 일정 시간 지속"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1199_sfjin",
+      "name": "센구안",
+      "level_type": "ELITE",
+      "stage_count": 11,
+      "spec_explained_corr": 0.2727,
+      "top_counter_ops": [
+        {
+          "char_id": "char_355_ethan",
+          "name": "에단",
+          "log_lift": 2.4016,
+          "ridge_beta": 0.0716,
+          "combined_score": 8.0795,
+          "pick_rate_on_enemy": 0.3562,
+          "base_pick_rate": 0.0186
+        },
+        {
+          "char_id": "char_4010_etlchi",
+          "name": "엔텔레키아",
+          "log_lift": 1.8567,
+          "ridge_beta": 0.0296,
+          "combined_score": 3.919,
+          "pick_rate_on_enemy": 0.1,
+          "base_pick_rate": 0.003
+        },
+        {
+          "char_id": "char_328_cammou",
+          "name": "클릭",
+          "log_lift": 1.3709,
+          "ridge_beta": 0.0164,
+          "combined_score": 2.4063,
+          "pick_rate_on_enemy": 0.0606,
+          "base_pick_rate": 0.0042
+        },
+        {
+          "char_id": "char_129_bluep",
+          "name": "블루포이즌",
+          "log_lift": 1.6248,
+          "ridge_beta": 0.0128,
+          "combined_score": 2.2514,
+          "pick_rate_on_enemy": 0.1051,
+          "base_pick_rate": 0.0087
+        },
+        {
+          "char_id": "char_4048_doroth",
+          "name": "도로시",
+          "log_lift": 1.7369,
+          "ridge_beta": 0.0116,
+          "combined_score": 2.2156,
+          "pick_rate_on_enemy": 0.0909,
+          "base_pick_rate": 0.0036
+        },
+        {
+          "char_id": "char_237_gravel",
+          "name": "그라벨",
+          "log_lift": 1.1264,
+          "ridge_beta": 0.0158,
+          "combined_score": 2.188,
+          "pick_rate_on_enemy": 0.1046,
+          "base_pick_rate": 0.0238
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "동시 타겟 수",
+          0.923
+        ],
+        [
+          "기절/속박 CC",
+          0.801
+        ],
+        [
+          "마법 저항",
+          0.76
+        ],
+        [
+          "광역 DPS",
+          0.579
+        ],
+        [
+          "단발 타점",
+          0.415
+        ]
+      ],
+      "ability_texts": [
+        "아군의 공격을 쉽게 받는다",
+        "처치 시 <청동 거울> 1개 생성"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10161_mnserv_2",
+      "name": "영웅의 기개",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.2704,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4202_haruka",
+          "name": "하루카",
+          "log_lift": 2.2076,
+          "ridge_beta": 0.0676,
+          "combined_score": 7.986,
+          "pick_rate_on_enemy": 0.4915,
+          "base_pick_rate": 0.0407
+        },
+        {
+          "char_id": "char_136_hsguma",
+          "name": "호시구마",
+          "log_lift": 1.3071,
+          "ridge_beta": 0.0378,
+          "combined_score": 4.5101,
+          "pick_rate_on_enemy": 0.3162,
+          "base_pick_rate": 0.0746
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.2335,
+          "ridge_beta": 0.0286,
+          "combined_score": 3.586,
+          "pick_rate_on_enemy": 0.2595,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 0.9916,
+          "ridge_beta": 0.0244,
+          "combined_score": 3.0167,
+          "pick_rate_on_enemy": 0.2732,
+          "base_pick_rate": 0.0919
+        },
+        {
+          "char_id": "char_4039_horn",
+          "name": "혼",
+          "log_lift": 1.2257,
+          "ridge_beta": 0.0182,
+          "combined_score": 2.5857,
+          "pick_rate_on_enemy": 0.1011,
+          "base_pick_rate": 0.0191
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 0.3648,
+          "ridge_beta": 0.0213,
+          "combined_score": 2.2887,
+          "pick_rate_on_enemy": 0.1822,
+          "base_pick_rate": 0.1219
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "빙결/수면/공중부양 CC",
+          1.232
+        ],
+        [
+          "최대 HP",
+          0.842
+        ],
+        [
+          "고지대 근거리",
+          0.798
+        ],
+        [
+          "강제이동",
+          0.761
+        ],
+        [
+          "저지 수",
+          0.64
+        ]
+      ],
+      "ability_texts": [
+        "몰입 상태의 영향을 받지 않음",
+        "몰입 상태가 아닌 아군 유닛의 물리 및 마법 대미지를 회피"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10196_ubba_2",
+      "name": "결사의 향유자",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.4259,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 1.8006,
+          "ridge_beta": 0.1192,
+          "combined_score": 7.9696,
+          "pick_rate_on_enemy": 0.6506,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.6966,
+          "ridge_beta": 0.0638,
+          "combined_score": 4.6801,
+          "pick_rate_on_enemy": 0.3104,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_284_spot",
+          "name": "스팟",
+          "log_lift": 1.4731,
+          "ridge_beta": 0.0567,
+          "combined_score": 4.139,
+          "pick_rate_on_enemy": 0.2899,
+          "base_pick_rate": 0.0549
+        },
+        {
+          "char_id": "char_1051_headb2",
+          "name": "지마 더 레이징 타이드",
+          "log_lift": 1.4215,
+          "ridge_beta": 0.0144,
+          "combined_score": 1.6454,
+          "pick_rate_on_enemy": 0.0808,
+          "base_pick_rate": 0.0081
+        },
+        {
+          "char_id": "char_500_noirc",
+          "name": "느와르 코르네",
+          "log_lift": 0.5707,
+          "ridge_beta": 0.0157,
+          "combined_score": 1.2375,
+          "pick_rate_on_enemy": 0.1042,
+          "base_pick_rate": 0.0524
+        },
+        {
+          "char_id": "char_1045_svash2",
+          "name": "실버애쉬 더 레인프로스트",
+          "log_lift": 0.7516,
+          "ridge_beta": 0.0109,
+          "combined_score": 1.0648,
+          "pick_rate_on_enemy": 0.1058,
+          "base_pick_rate": 0.042
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          2.545
+        ],
+        [
+          "빙결/수면/공중부양 CC",
+          1.686
+        ],
+        [
+          "마법 저항",
+          1.652
+        ],
+        [
+          "동시 타겟 수",
+          1.547
+        ],
+        [
+          "감속/정지",
+          1.204
+        ]
+      ],
+      "ability_texts": [
+        "경보 발동 시 이동 속도 증가, 더 넓은 범위에서 경보원 탐색",
+        "주변 적이 받는 물리 및 마법 대미지 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1201_sfzhi_2",
+      "name": "신타오",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.3309,
+      "top_counter_ops": [
+        {
+          "char_id": "char_355_ethan",
+          "name": "에단",
+          "log_lift": 2.7985,
+          "ridge_beta": 0.0663,
+          "combined_score": 7.9661,
+          "pick_rate_on_enemy": 0.537,
+          "base_pick_rate": 0.0186
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.5039,
+          "ridge_beta": 0.0407,
+          "combined_score": 4.7336,
+          "pick_rate_on_enemy": 0.2534,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_1035_wisdel",
+          "name": "위셔델",
+          "log_lift": 0.4911,
+          "ridge_beta": 0.0305,
+          "combined_score": 3.0778,
+          "pick_rate_on_enemy": 0.2414,
+          "base_pick_rate": 0.1419
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.6572,
+          "ridge_beta": 0.0224,
+          "combined_score": 2.477,
+          "pick_rate_on_enemy": 0.4282,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_437_mizuki",
+          "name": "미즈키",
+          "log_lift": 1.3039,
+          "ridge_beta": 0.0158,
+          "combined_score": 2.3693,
+          "pick_rate_on_enemy": 0.0788,
+          "base_pick_rate": 0.0105
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 1.6624,
+          "ridge_beta": 0.0127,
+          "combined_score": 2.3544,
+          "pick_rate_on_enemy": 0.1109,
+          "base_pick_rate": 0.0089
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "동시 타겟 수",
+          1.828
+        ],
+        [
+          "마법 저항",
+          1.739
+        ],
+        [
+          "기절/속박 CC",
+          0.757
+        ],
+        [
+          "광역 DPS",
+          0.729
+        ],
+        [
+          "자가 은신/위장",
+          0.623
+        ]
+      ],
+      "ability_texts": [
+        "처치 시 <홍목 문진> 15개 생성"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1199_sfjin_2",
+      "name": "옌싱",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.2711,
+      "top_counter_ops": [
+        {
+          "char_id": "char_355_ethan",
+          "name": "에단",
+          "log_lift": 2.8861,
+          "ridge_beta": 0.0702,
+          "combined_score": 7.9088,
+          "pick_rate_on_enemy": 0.5875,
+          "base_pick_rate": 0.0186
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.8936,
+          "ridge_beta": 0.0536,
+          "combined_score": 5.1103,
+          "pick_rate_on_enemy": 0.5463,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_017_huang",
+          "name": "블레이즈",
+          "log_lift": 0.5749,
+          "ridge_beta": 0.0338,
+          "combined_score": 3.2296,
+          "pick_rate_on_enemy": 0.4447,
+          "base_pick_rate": 0.2437
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 1.952,
+          "ridge_beta": 0.021,
+          "combined_score": 3.1356,
+          "pick_rate_on_enemy": 0.1532,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.3501,
+          "ridge_beta": 0.0183,
+          "combined_score": 2.485,
+          "pick_rate_on_enemy": 0.2151,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_1012_skadi2",
+          "name": "스카디 더 커럽팅 하트",
+          "log_lift": 1.0995,
+          "ridge_beta": 0.0202,
+          "combined_score": 2.4669,
+          "pick_rate_on_enemy": 0.1384,
+          "base_pick_rate": 0.0361
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "동시 타겟 수",
+          1.612
+        ],
+        [
+          "마법 저항",
+          1.037
+        ],
+        [
+          "상태이상 저항/정화",
+          0.69
+        ],
+        [
+          "고지대 근거리",
+          0.665
+        ],
+        [
+          "광역 DPS",
+          0.46
+        ]
+      ],
+      "ability_texts": [
+        "아군의 공격을 쉽게 받는다",
+        "처치 시 <황동 거울> 1개 생성"
+      ]
+    },
+    {
+      "enemy_id": "enemy_2025_syufo",
+      "name": "부유의 표류체",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.3383,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4193_lemuen",
+          "name": "르무엔",
+          "log_lift": 3.4259,
+          "ridge_beta": 0.1473,
+          "combined_score": 7.7002,
+          "pick_rate_on_enemy": 0.8459,
+          "base_pick_rate": 0.013
+        },
+        {
+          "char_id": "char_1041_angel2",
+          "name": "엑시아 더 뉴 커버넌트",
+          "log_lift": 3.0043,
+          "ridge_beta": 0.1072,
+          "combined_score": 5.8459,
+          "pick_rate_on_enemy": 0.6289,
+          "base_pick_rate": 0.0169
+        },
+        {
+          "char_id": "char_1035_wisdel",
+          "name": "위셔델",
+          "log_lift": 1.4933,
+          "ridge_beta": 0.0903,
+          "combined_score": 4.4343,
+          "pick_rate_on_enemy": 0.6836,
+          "base_pick_rate": 0.1419
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 1.051,
+          "ridge_beta": 0.0425,
+          "combined_score": 2.2515,
+          "pick_rate_on_enemy": 0.391,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_437_mizuki",
+          "name": "미즈키",
+          "log_lift": 1.8743,
+          "ridge_beta": 0.0328,
+          "combined_score": 2.2402,
+          "pick_rate_on_enemy": 0.151,
+          "base_pick_rate": 0.0105
+        },
+        {
+          "char_id": "char_4066_highmo",
+          "name": "하이모어",
+          "log_lift": 2.2286,
+          "ridge_beta": 0.0286,
+          "combined_score": 2.2306,
+          "pick_rate_on_enemy": 0.1316,
+          "base_pick_rate": 0.0008
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "초당 타수(연타)",
+          1.185
+        ],
+        [
+          "공격 사거리",
+          1.153
+        ],
+        [
+          "자가 은신/위장",
+          0.893
+        ],
+        [
+          "자가 치유",
+          0.71
+        ],
+        [
+          "단발 타점",
+          0.622
+        ]
+      ],
+      "ability_texts": [
+        "공중 부양",
+        "공격 시 추가로 침식 손상을 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10048_prtsld",
+      "name": "핏빛 요리사",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.1517,
+      "top_counter_ops": [
+        {
+          "char_id": "char_337_utage",
+          "name": "우타게",
+          "log_lift": 2.6434,
+          "ridge_beta": 0.0443,
+          "combined_score": 7.5553,
+          "pick_rate_on_enemy": 0.2074,
+          "base_pick_rate": 0.0008
+        },
+        {
+          "char_id": "char_120_hibisc",
+          "name": "히비스커스",
+          "log_lift": 1.2964,
+          "ridge_beta": 0.0478,
+          "combined_score": 6.7846,
+          "pick_rate_on_enemy": 0.2558,
+          "base_pick_rate": 0.0591
+        },
+        {
+          "char_id": "char_4042_lumen",
+          "name": "루멘",
+          "log_lift": 0.7663,
+          "ridge_beta": 0.0145,
+          "combined_score": 2.3907,
+          "pick_rate_on_enemy": 0.1233,
+          "base_pick_rate": 0.0493
+        },
+        {
+          "char_id": "char_237_gravel",
+          "name": "그라벨",
+          "log_lift": 0.947,
+          "ridge_beta": 0.0107,
+          "combined_score": 2.1014,
+          "pick_rate_on_enemy": 0.085,
+          "base_pick_rate": 0.0238
+        },
+        {
+          "char_id": "char_124_kroos",
+          "name": "크루스",
+          "log_lift": 0.4622,
+          "ridge_beta": 0.0127,
+          "combined_score": 1.9055,
+          "pick_rate_on_enemy": 0.1337,
+          "base_pick_rate": 0.0787
+        },
+        {
+          "char_id": "char_1038_whitw2",
+          "name": "라플란드 더 데카덴차",
+          "log_lift": 1.2763,
+          "ridge_beta": 0.0055,
+          "combined_score": 1.7712,
+          "pick_rate_on_enemy": 0.0865,
+          "base_pick_rate": 0.0133
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "아군 치유",
+          1.38
+        ],
+        [
+          "상태이상 저항/정화",
+          0.52
+        ],
+        [
+          "자가 치유",
+          0.486
+        ],
+        [
+          "마법 대미지",
+          0.21
+        ],
+        [
+          "방어력",
+          0.188
+        ]
+      ],
+      "ability_texts": [
+        "더 쉽게 피격됨",
+        "주변의 적과 <염괴포>가 실드 방향으로부터 받는 물리 및 마법 대미지 대폭 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1359_ekulsr_2",
+      "name": "도당 폭격수 두목",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.4496,
+      "top_counter_ops": [
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.5647,
+          "ridge_beta": 0.1198,
+          "combined_score": 7.5307,
+          "pick_rate_on_enemy": 0.5541,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_1031_slent2",
+          "name": "사일런스 더 패러디그매틱",
+          "log_lift": 2.4474,
+          "ridge_beta": 0.0398,
+          "combined_score": 3.8321,
+          "pick_rate_on_enemy": 0.1709,
+          "base_pick_rate": 0.0011
+        },
+        {
+          "char_id": "char_1012_skadi2",
+          "name": "스카디 더 커럽팅 하트",
+          "log_lift": 1.5436,
+          "ridge_beta": 0.0464,
+          "combined_score": 3.5617,
+          "pick_rate_on_enemy": 0.2241,
+          "base_pick_rate": 0.0361
+        },
+        {
+          "char_id": "char_2014_nian",
+          "name": "니엔",
+          "log_lift": 1.9264,
+          "ridge_beta": 0.0414,
+          "combined_score": 3.556,
+          "pick_rate_on_enemy": 0.1868,
+          "base_pick_rate": 0.0144
+        },
+        {
+          "char_id": "char_1014_nearl2",
+          "name": "니어 더 래디언트 나이트",
+          "log_lift": 2.1491,
+          "ridge_beta": 0.0331,
+          "combined_score": 3.2651,
+          "pick_rate_on_enemy": 0.1453,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_128_plosis",
+          "name": "프틸롭시스",
+          "log_lift": 0.9267,
+          "ridge_beta": 0.0433,
+          "combined_score": 2.9715,
+          "pick_rate_on_enemy": 0.2301,
+          "base_pick_rate": 0.082
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          2.63
+        ],
+        [
+          "방어력 감소",
+          2.25
+        ],
+        [
+          "트루 대미지",
+          1.256
+        ],
+        [
+          "동시 타겟 수",
+          0.972
+        ],
+        [
+          "상태이상 저항/정화",
+          0.761
+        ]
+      ],
+      "ability_texts": [
+        "최대 에너지: 30, 에너지가 최대 달성 시 [과부하] 상태 돌입",
+        "초기에 추가로 에너지 25 획득, 단 5초마다 1씩 감소",
+        "저지당하고 있지 않을 때 유탄을 발사하여 대상과 주변 유닛 공격",
+        "[과부하] 비교적 긴 시간 동안 공격 속도, 방어력, 마법 저항 대폭 상승"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1347_fyshp",
+      "name": "패션가 '비행사'",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.3055,
+      "top_counter_ops": [
+        {
+          "char_id": "char_250_phatom",
+          "name": "팬텀",
+          "log_lift": 2.6645,
+          "ridge_beta": 0.0773,
+          "combined_score": 7.469,
+          "pick_rate_on_enemy": 0.25,
+          "base_pick_rate": 0.0035
+        },
+        {
+          "char_id": "char_211_adnach",
+          "name": "아드나키엘",
+          "log_lift": 1.6397,
+          "ridge_beta": 0.0557,
+          "combined_score": 5.1886,
+          "pick_rate_on_enemy": 0.1427,
+          "base_pick_rate": 0.0156
+        },
+        {
+          "char_id": "char_503_rang",
+          "name": "레인저",
+          "log_lift": 1.4029,
+          "ridge_beta": 0.0492,
+          "combined_score": 4.5542,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0194
+        },
+        {
+          "char_id": "char_173_slchan",
+          "name": "클리프하트",
+          "log_lift": 2.1622,
+          "ridge_beta": 0.0147,
+          "combined_score": 2.5601,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0011
+        },
+        {
+          "char_id": "char_236_rope",
+          "name": "로프",
+          "log_lift": 2.063,
+          "ridge_beta": 0.0152,
+          "combined_score": 2.5251,
+          "pick_rate_on_enemy": 0.1429,
+          "base_pick_rate": 0.0051
+        },
+        {
+          "char_id": "char_1023_ghost2",
+          "name": "스펙터 디 언체인드",
+          "log_lift": 2.0771,
+          "ridge_beta": 0.0149,
+          "combined_score": 2.5127,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0025
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "강제이동",
+          1.636
+        ],
+        [
+          "쾌속부활",
+          1.468
+        ],
+        [
+          "대공 우선",
+          1.307
+        ],
+        [
+          "고지대 근거리",
+          1.153
+        ],
+        [
+          "실드/보호막",
+          0.756
+        ]
+      ],
+      "ability_texts": [
+        "공중 부양",
+        "패션가 '원반수'와 함께 '젠가'를 즐기며, 조합하면 원거리 공격 가능"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1240_ltgint",
+      "name": "양산형 거대 석상",
+      "level_type": "ELITE",
+      "stage_count": 10,
+      "spec_explained_corr": 0.1319,
+      "top_counter_ops": [
+        {
+          "char_id": "char_211_adnach",
+          "name": "아드나키엘",
+          "log_lift": 1.9766,
+          "ridge_beta": 0.0789,
+          "combined_score": 7.4406,
+          "pick_rate_on_enemy": 0.2059,
+          "base_pick_rate": 0.0156
+        },
+        {
+          "char_id": "char_212_ansel",
+          "name": "안셀",
+          "log_lift": 0.9291,
+          "ridge_beta": 0.0486,
+          "combined_score": 4.3345,
+          "pick_rate_on_enemy": 0.1685,
+          "base_pick_rate": 0.0575
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.2666,
+          "ridge_beta": 0.0387,
+          "combined_score": 3.905,
+          "pick_rate_on_enemy": 0.1062,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 1.2455,
+          "ridge_beta": 0.0361,
+          "combined_score": 3.6916,
+          "pick_rate_on_enemy": 0.1055,
+          "base_pick_rate": 0.0197
+        },
+        {
+          "char_id": "char_4188_confes",
+          "name": "CONFESS-47",
+          "log_lift": 1.5515,
+          "ridge_beta": 0.0065,
+          "combined_score": 1.7961,
+          "pick_rate_on_enemy": 0.0862,
+          "base_pick_rate": 0.0065
+        },
+        {
+          "char_id": "char_1045_svash2",
+          "name": "실버애쉬 더 레인프로스트",
+          "log_lift": 0.7835,
+          "ridge_beta": 0.0073,
+          "combined_score": 1.2025,
+          "pick_rate_on_enemy": 0.1098,
+          "base_pick_rate": 0.042
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "대공 우선",
+          1.066
+        ],
+        [
+          "원거리 배치",
+          0.41
+        ],
+        [
+          "빙결/수면/공중부양 CC",
+          0.353
+        ]
+      ],
+      "ability_texts": [
+        "저지 가능 수가 2 이상인 유닛만 저지 가능",
+        "리포밍 플럭스에 있으면 방어력과 마법 저항력 대폭 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1264_durgrd_2",
+      "name": "스피리츠급 웨이크어퍼",
+      "level_type": "ELITE",
+      "stage_count": 17,
+      "spec_explained_corr": 0.1569,
+      "top_counter_ops": [
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.2359,
+          "ridge_beta": 0.2061,
+          "combined_score": 7.2921,
+          "pick_rate_on_enemy": 0.6445,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_140_whitew",
+          "name": "라플란드",
+          "log_lift": 1.709,
+          "ridge_beta": 0.1096,
+          "combined_score": 4.6027,
+          "pick_rate_on_enemy": 0.5615,
+          "base_pick_rate": 0.0894
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.8775,
+          "ridge_beta": 0.1257,
+          "combined_score": 4.5323,
+          "pick_rate_on_enemy": 0.5374,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_311_mudrok",
+          "name": "머드락",
+          "log_lift": 1.2367,
+          "ridge_beta": 0.069,
+          "combined_score": 3.0091,
+          "pick_rate_on_enemy": 0.2559,
+          "base_pick_rate": 0.0637
+        },
+        {
+          "char_id": "char_179_cgbird",
+          "name": "나이팅게일",
+          "log_lift": 0.8029,
+          "ridge_beta": 0.0608,
+          "combined_score": 2.4517,
+          "pick_rate_on_enemy": 0.243,
+          "base_pick_rate": 0.1006
+        },
+        {
+          "char_id": "char_136_hsguma",
+          "name": "호시구마",
+          "log_lift": 1.173,
+          "ridge_beta": 0.0521,
+          "combined_score": 2.4369,
+          "pick_rate_on_enemy": 0.2746,
+          "base_pick_rate": 0.0746
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "침묵(특수능력 무효화)",
+          0.738
+        ],
+        [
+          "아군 치유",
+          0.516
+        ],
+        [
+          "방어력",
+          0.503
+        ],
+        [
+          "실드/보호막",
+          0.485
+        ],
+        [
+          "최대 HP",
+          0.479
+        ]
+      ],
+      "ability_texts": [
+        "최초 피격 시 일정 시간 동안 공격 속도와 이동 속도가 대폭 상승"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10077_mpbarr",
+      "name": "자동 배식기 베타 버전",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.1935,
+      "top_counter_ops": [
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 1.3444,
+          "ridge_beta": 0.0913,
+          "combined_score": 7.2472,
+          "pick_rate_on_enemy": 0.5324,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.2662,
+          "ridge_beta": 0.0736,
+          "combined_score": 5.9901,
+          "pick_rate_on_enemy": 0.4468,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.5213,
+          "ridge_beta": 0.0606,
+          "combined_score": 4.5048,
+          "pick_rate_on_enemy": 0.4795,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.02,
+          "ridge_beta": 0.0218,
+          "combined_score": 2.3037,
+          "pick_rate_on_enemy": 0.1504,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_187_ccheal",
+          "name": "가비알",
+          "log_lift": 1.3076,
+          "ridge_beta": 0.0174,
+          "combined_score": 2.2431,
+          "pick_rate_on_enemy": 0.0729,
+          "base_pick_rate": 0.0088
+        },
+        {
+          "char_id": "char_2014_nian",
+          "name": "니엔",
+          "log_lift": 0.7594,
+          "ridge_beta": 0.0125,
+          "combined_score": 1.46,
+          "pick_rate_on_enemy": 0.0478,
+          "base_pick_rate": 0.0144
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "자가 치유",
+          0.922
+        ],
+        [
+          "감속/정지",
+          0.83
+        ],
+        [
+          "마법 저항",
+          0.646
+        ],
+        [
+          "동시 타겟 수",
+          0.486
+        ],
+        [
+          "방어력",
+          0.269
+        ]
+      ],
+      "ability_texts": [
+        "일정 시간마다 <방황하는 수리 보조> 1개 소환"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1413_mmstck_2",
+      "name": "바운티 헌터 '대기사'",
+      "level_type": "ELITE",
+      "stage_count": 12,
+      "spec_explained_corr": 0.206,
+      "top_counter_ops": [
+        {
+          "char_id": "char_437_mizuki",
+          "name": "미즈키",
+          "log_lift": 2.6533,
+          "ridge_beta": 0.1138,
+          "combined_score": 7.231,
+          "pick_rate_on_enemy": 0.3467,
+          "base_pick_rate": 0.0105
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.0392,
+          "ridge_beta": 0.0864,
+          "combined_score": 4.693,
+          "pick_rate_on_enemy": 0.5268,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 1.0863,
+          "ridge_beta": 0.0746,
+          "combined_score": 4.2057,
+          "pick_rate_on_enemy": 0.4844,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.733,
+          "ridge_beta": 0.0716,
+          "combined_score": 3.7832,
+          "pick_rate_on_enemy": 0.4631,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_4087_ines",
+          "name": "이네스",
+          "log_lift": 1.2703,
+          "ridge_beta": 0.0462,
+          "combined_score": 3.0941,
+          "pick_rate_on_enemy": 0.1659,
+          "base_pick_rate": 0.0358
+        },
+        {
+          "char_id": "char_179_cgbird",
+          "name": "나이팅게일",
+          "log_lift": 0.4577,
+          "ridge_beta": 0.0528,
+          "combined_score": 2.7239,
+          "pick_rate_on_enemy": 0.1677,
+          "base_pick_rate": 0.1006
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 손상 회복",
+          0.887
+        ],
+        [
+          "마법 저항",
+          0.779
+        ],
+        [
+          "아군 치유",
+          0.645
+        ],
+        [
+          "실드/보호막",
+          0.643
+        ],
+        [
+          "자가 치유",
+          0.626
+        ]
+      ],
+      "ability_texts": [
+        "이동 시 점차 가속, 저지당한 후 첫 공격이 이동 속도에 기반하여 추가로 마법 대미지를 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1330_cbrush_2",
+      "name": "'트러블메이커' 프로토타입",
+      "level_type": "ELITE",
+      "stage_count": 11,
+      "spec_explained_corr": 0.3963,
+      "top_counter_ops": [
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.7613,
+          "ridge_beta": 0.121,
+          "combined_score": 7.2166,
+          "pick_rate_on_enemy": 0.6778,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_358_lisa",
+          "name": "스즈란",
+          "log_lift": 2.2504,
+          "ridge_beta": 0.0703,
+          "combined_score": 4.9562,
+          "pick_rate_on_enemy": 0.3664,
+          "base_pick_rate": 0.0252
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.9778,
+          "ridge_beta": 0.0596,
+          "combined_score": 3.6238,
+          "pick_rate_on_enemy": 0.5957,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_350_surtr",
+          "name": "수르트",
+          "log_lift": 1.5628,
+          "ridge_beta": 0.0327,
+          "combined_score": 2.6249,
+          "pick_rate_on_enemy": 0.2038,
+          "base_pick_rate": 0.0308
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 1.8837,
+          "ridge_beta": 0.0277,
+          "combined_score": 2.5717,
+          "pick_rate_on_enemy": 0.1421,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_140_whitew",
+          "name": "라플란드",
+          "log_lift": 0.8028,
+          "ridge_beta": 0.04,
+          "combined_score": 2.5228,
+          "pick_rate_on_enemy": 0.2179,
+          "base_pick_rate": 0.0894
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          2.65
+        ],
+        [
+          "방어력 감소",
+          2.267
+        ],
+        [
+          "마법 대미지",
+          1.234
+        ],
+        [
+          "마법 저항",
+          1.115
+        ],
+        [
+          "동시 타겟 수",
+          1.013
+        ]
+      ],
+      "ability_texts": [
+        "저지 가능 수가 3 이상인 유닛만 저지 가능",
+        "오퍼레이터를 지나갈 때 해당 대상에게 자신의 이동 속도에 비례하는 물리 대미지 부여"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1350_mgcshp_2",
+      "name": "패션가 '별똥별술사'",
+      "level_type": "ELITE",
+      "stage_count": 12,
+      "spec_explained_corr": 0.2208,
+      "top_counter_ops": [
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.3569,
+          "ridge_beta": 0.1536,
+          "combined_score": 7.1942,
+          "pick_rate_on_enemy": 0.7293,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_358_lisa",
+          "name": "스즈란",
+          "log_lift": 2.2389,
+          "ridge_beta": 0.0724,
+          "combined_score": 4.3957,
+          "pick_rate_on_enemy": 0.362,
+          "base_pick_rate": 0.0252
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.0114,
+          "ridge_beta": 0.0687,
+          "combined_score": 3.4715,
+          "pick_rate_on_enemy": 0.3123,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_179_cgbird",
+          "name": "나이팅게일",
+          "log_lift": 1.0838,
+          "ridge_beta": 0.0666,
+          "combined_score": 3.4299,
+          "pick_rate_on_enemy": 0.3267,
+          "base_pick_rate": 0.1006
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 1.007,
+          "ridge_beta": 0.0584,
+          "combined_score": 3.042,
+          "pick_rate_on_enemy": 0.3597,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_1029_yato2",
+          "name": "키린R 야토",
+          "log_lift": 2.2506,
+          "ridge_beta": 0.0377,
+          "combined_score": 2.9681,
+          "pick_rate_on_enemy": 0.1686,
+          "base_pick_rate": 0.0043
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          1.163
+        ],
+        [
+          "아군 치유",
+          1.051
+        ],
+        [
+          "방어력 감소",
+          0.977
+        ],
+        [
+          "코스트 수급",
+          0.75
+        ],
+        [
+          "동시 타겟 수",
+          0.486
+        ]
+      ],
+      "ability_texts": [
+        "분홍 증기 속에 있을 때 동시에 3개의 목표 공격"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10114_ymgsld_2",
+      "name": "절망하는 형님",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.2499,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.4281,
+          "ridge_beta": 0.0828,
+          "combined_score": 7.1865,
+          "pick_rate_on_enemy": 0.528,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.6915,
+          "ridge_beta": 0.0436,
+          "combined_score": 4.459,
+          "pick_rate_on_enemy": 0.3087,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_4087_ines",
+          "name": "이네스",
+          "log_lift": 1.5236,
+          "ridge_beta": 0.0409,
+          "combined_score": 4.1383,
+          "pick_rate_on_enemy": 0.218,
+          "base_pick_rate": 0.0358
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.4131,
+          "ridge_beta": 0.0369,
+          "combined_score": 3.0439,
+          "pick_rate_on_enemy": 0.2746,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 0.8646,
+          "ridge_beta": 0.0265,
+          "combined_score": 2.5927,
+          "pick_rate_on_enemy": 0.2389,
+          "base_pick_rate": 0.0919
+        },
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 0.6744,
+          "ridge_beta": 0.023,
+          "combined_score": 2.1962,
+          "pick_rate_on_enemy": 0.1155,
+          "base_pick_rate": 0.0515
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "감속/정지",
+          1.655
+        ],
+        [
+          "마법 저항",
+          1.104
+        ],
+        [
+          "자가 은신/위장",
+          0.868
+        ],
+        [
+          "은신 감지",
+          0.79
+        ],
+        [
+          "마법 저항 무시",
+          0.505
+        ]
+      ],
+      "ability_texts": [
+        "보호막 보유, 강제 이동 후 보호막이 사라짐",
+        "보호막이 사라지면 방어력 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1217_rescar_2",
+      "name": "패스파인더 유명 디저트 상인",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.2348,
+      "top_counter_ops": [
+        {
+          "char_id": "char_293_thorns",
+          "name": "쏜즈",
+          "log_lift": 1.1953,
+          "ridge_beta": 0.0574,
+          "combined_score": 7.0357,
+          "pick_rate_on_enemy": 0.4024,
+          "base_pick_rate": 0.1113
+        },
+        {
+          "char_id": "char_311_mudrok",
+          "name": "머드락",
+          "log_lift": 1.2606,
+          "ridge_beta": 0.0402,
+          "combined_score": 5.2823,
+          "pick_rate_on_enemy": 0.2625,
+          "base_pick_rate": 0.0637
+        },
+        {
+          "char_id": "char_140_whitew",
+          "name": "라플란드",
+          "log_lift": 0.7157,
+          "ridge_beta": 0.024,
+          "combined_score": 3.1242,
+          "pick_rate_on_enemy": 0.1985,
+          "base_pick_rate": 0.0894
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.2821,
+          "ridge_beta": 0.0226,
+          "combined_score": 2.6179,
+          "pick_rate_on_enemy": 0.3743,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 0.5337,
+          "ridge_beta": 0.0176,
+          "combined_score": 2.2937,
+          "pick_rate_on_enemy": 0.0983,
+          "base_pick_rate": 0.0515
+        },
+        {
+          "char_id": "char_179_cgbird",
+          "name": "나이팅게일",
+          "log_lift": 0.3011,
+          "ridge_beta": 0.0183,
+          "combined_score": 2.1802,
+          "pick_rate_on_enemy": 0.1412,
+          "base_pick_rate": 0.1006
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "방어력",
+          1.078
+        ],
+        [
+          "최대 HP",
+          1.007
+        ],
+        [
+          "자가 치유",
+          1.005
+        ],
+        [
+          "실드/보호막",
+          0.862
+        ],
+        [
+          "저지 수",
+          0.833
+        ]
+      ],
+      "ability_texts": [
+        "탄약 소지 시 일정 시간마다 <정교한 캔디 카트> 1대 소환. 최대 탄약: 3",
+        "자신을 저지한 유닛에게 주는 대미지 대폭 상승"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1398_dhdcr_b",
+      "name": "천주 - 갑형",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.1727,
+      "top_counter_ops": [
+        {
+          "char_id": "char_120_hibisc",
+          "name": "히비스커스",
+          "log_lift": 1.7398,
+          "ridge_beta": 0.0673,
+          "combined_score": 7.0063,
+          "pick_rate_on_enemy": 0.4069,
+          "base_pick_rate": 0.0591
+        },
+        {
+          "char_id": "char_282_catap",
+          "name": "캐터펄트",
+          "log_lift": 2.3711,
+          "ridge_beta": 0.0396,
+          "combined_score": 4.9698,
+          "pick_rate_on_enemy": 0.2,
+          "base_pick_rate": 0.0051
+        },
+        {
+          "char_id": "char_121_lava",
+          "name": "라바",
+          "log_lift": 1.8973,
+          "ridge_beta": 0.0369,
+          "combined_score": 4.434,
+          "pick_rate_on_enemy": 0.2,
+          "base_pick_rate": 0.0172
+        },
+        {
+          "char_id": "char_284_spot",
+          "name": "스팟",
+          "log_lift": 1.2155,
+          "ridge_beta": 0.0303,
+          "combined_score": 3.4264,
+          "pick_rate_on_enemy": 0.2207,
+          "base_pick_rate": 0.0549
+        },
+        {
+          "char_id": "char_2027_wang",
+          "name": "왕",
+          "log_lift": 1.299,
+          "ridge_beta": 0.0112,
+          "combined_score": 1.8015,
+          "pick_rate_on_enemy": 0.0483,
+          "base_pick_rate": 0.0023
+        },
+        {
+          "char_id": "char_1045_svash2",
+          "name": "실버애쉬 더 레인프로스트",
+          "log_lift": 0.7708,
+          "ridge_beta": 0.0109,
+          "combined_score": 1.447,
+          "pick_rate_on_enemy": 0.1082,
+          "base_pick_rate": 0.042
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "아군 치유",
+          0.645
+        ],
+        [
+          "원거리 배치",
+          0.586
+        ],
+        [
+          "공격 사거리",
+          0.487
+        ],
+        [
+          "마법 저항 무시",
+          0.401
+        ],
+        [
+          "코스트 수급",
+          0.358
+        ]
+      ],
+      "ability_texts": [
+        "초기에는 우호 유닛으로 논밭의 병해를 검사",
+        "위치한 논밭의 병해 정도가 한계치 초과 시 각성",
+        "HP가 점진적으로 감소하며, 일정량 감소할 때마다 다수의 천주 을형 사출"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1431_lrmzrd",
+      "name": "마력이 주입된 영혼의 유해",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.0995,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4064_mlynar",
+          "name": "무에나",
+          "log_lift": 2.1297,
+          "ridge_beta": 0.0936,
+          "combined_score": 7.0043,
+          "pick_rate_on_enemy": 0.42,
+          "base_pick_rate": 0.0367
+        },
+        {
+          "char_id": "char_003_kalts",
+          "name": "켈시",
+          "log_lift": 2.1096,
+          "ridge_beta": 0.0548,
+          "combined_score": 4.7134,
+          "pick_rate_on_enemy": 0.1875,
+          "base_pick_rate": 0.0096
+        },
+        {
+          "char_id": "char_355_ethan",
+          "name": "에단",
+          "log_lift": 1.6309,
+          "ridge_beta": 0.0409,
+          "combined_score": 3.5558,
+          "pick_rate_on_enemy": 0.1567,
+          "base_pick_rate": 0.0186
+        },
+        {
+          "char_id": "char_181_flower",
+          "name": "퍼퓨머",
+          "log_lift": 1.5848,
+          "ridge_beta": 0.0326,
+          "combined_score": 3.0394,
+          "pick_rate_on_enemy": 0.1429,
+          "base_pick_rate": 0.0174
+        },
+        {
+          "char_id": "char_124_kroos",
+          "name": "크루스",
+          "log_lift": 0.8722,
+          "ridge_beta": 0.0377,
+          "combined_score": 2.8316,
+          "pick_rate_on_enemy": 0.2091,
+          "base_pick_rate": 0.0787
+        },
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 1.6719,
+          "ridge_beta": 0.0214,
+          "combined_score": 2.4433,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0113
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "최대 HP",
+          0.877
+        ],
+        [
+          "트루 대미지",
+          0.854
+        ],
+        [
+          "아군 치유",
+          0.596
+        ],
+        [
+          "공격 사거리",
+          0.492
+        ],
+        [
+          "저지 수",
+          0.428
+        ]
+      ],
+      "ability_texts": [
+        "영혼의 소용돌이를 최대 3개까지 흡수해 보유",
+        "영혼의 소용돌이 보유 시, 영혼의 소용돌이를 소모해 자신 주위를 맴도는 영혼의 조각을 소환하고, 부딪히는 아군 유닛에게 높은 마법 대미지를 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10077_mpbarr_2",
+      "name": "자동 배식기 프로토타입",
+      "level_type": "ELITE",
+      "stage_count": 10,
+      "spec_explained_corr": 0.2574,
+      "top_counter_ops": [
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.0798,
+          "ridge_beta": 0.0889,
+          "combined_score": 6.9297,
+          "pick_rate_on_enemy": 0.5492,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_355_ethan",
+          "name": "에단",
+          "log_lift": 1.3809,
+          "ridge_beta": 0.0327,
+          "combined_score": 3.3357,
+          "pick_rate_on_enemy": 0.1188,
+          "base_pick_rate": 0.0186
+        },
+        {
+          "char_id": "char_245_cello",
+          "name": "비르투오사",
+          "log_lift": 1.8231,
+          "ridge_beta": 0.027,
+          "combined_score": 3.3027,
+          "pick_rate_on_enemy": 0.2644,
+          "base_pick_rate": 0.0301
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.2142,
+          "ridge_beta": 0.0327,
+          "combined_score": 3.1995,
+          "pick_rate_on_enemy": 0.1859,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.1282,
+          "ridge_beta": 0.0319,
+          "combined_score": 3.0762,
+          "pick_rate_on_enemy": 0.3873,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_284_spot",
+          "name": "스팟",
+          "log_lift": 0.8946,
+          "ridge_beta": 0.0333,
+          "combined_score": 2.9875,
+          "pick_rate_on_enemy": 0.156,
+          "base_pick_rate": 0.0549
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항",
+          0.99
+        ],
+        [
+          "아군 치유",
+          0.601
+        ],
+        [
+          "감속/정지",
+          0.534
+        ],
+        [
+          "코스트 수급",
+          0.43
+        ],
+        [
+          "원소 대미지",
+          0.4
+        ]
+      ],
+      "ability_texts": [
+        "일정 시간마다 <통제 불능 수리 보조> 1개 소환"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1341_bthtms_2",
+      "name": "바운티 헌터 훼방꾼 리더",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.2783,
+      "top_counter_ops": [
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.44,
+          "ridge_beta": 0.1386,
+          "combined_score": 6.8183,
+          "pick_rate_on_enemy": 0.7938,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_4182_oblvns",
+          "name": "토가와 사키코",
+          "log_lift": 1.5833,
+          "ridge_beta": 0.0708,
+          "combined_score": 4.064,
+          "pick_rate_on_enemy": 0.2443,
+          "base_pick_rate": 0.0382
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 0.9226,
+          "ridge_beta": 0.0761,
+          "combined_score": 3.8361,
+          "pick_rate_on_enemy": 0.3125,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_4064_mlynar",
+          "name": "무에나",
+          "log_lift": 1.5643,
+          "ridge_beta": 0.0573,
+          "combined_score": 3.4835,
+          "pick_rate_on_enemy": 0.2321,
+          "base_pick_rate": 0.0367
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 0.9962,
+          "ridge_beta": 0.0634,
+          "combined_score": 3.3516,
+          "pick_rate_on_enemy": 0.3693,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 1.0568,
+          "ridge_beta": 0.0619,
+          "combined_score": 3.3301,
+          "pick_rate_on_enemy": 0.1762,
+          "base_pick_rate": 0.0515
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          1.935
+        ],
+        [
+          "방어력 무시",
+          0.662
+        ],
+        [
+          "마법 저항",
+          0.613
+        ],
+        [
+          "아군 치유",
+          0.536
+        ],
+        [
+          "불사/버티기",
+          0.482
+        ]
+      ],
+      "ability_texts": [
+        "전장에 바로 출현",
+        "공격 시 마법 대미지 부여",
+        "전장에 있는 훼방꾼 리더 1명당 최대 배치 코스트가 일정량 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1121_lifbos_2",
+      "name": "전설의 중범죄수",
+      "level_type": "ELITE",
+      "stage_count": 8,
+      "spec_explained_corr": 0.236,
+      "top_counter_ops": [
+        {
+          "char_id": "char_147_shining",
+          "name": "샤이닝",
+          "log_lift": 1.7001,
+          "ridge_beta": 0.1021,
+          "combined_score": 6.778,
+          "pick_rate_on_enemy": 0.5342,
+          "base_pick_rate": 0.0853
+        },
+        {
+          "char_id": "char_1042_phatm2",
+          "name": "트라고디아",
+          "log_lift": 2.5411,
+          "ridge_beta": 0.0679,
+          "combined_score": 5.3976,
+          "pick_rate_on_enemy": 0.3132,
+          "base_pick_rate": 0.0109
+        },
+        {
+          "char_id": "char_124_kroos",
+          "name": "크루스",
+          "log_lift": 1.2203,
+          "ridge_beta": 0.0685,
+          "combined_score": 4.5956,
+          "pick_rate_on_enemy": 0.3024,
+          "base_pick_rate": 0.0787
+        },
+        {
+          "char_id": "char_1034_jesca2",
+          "name": "제시카 더 리버레이티드",
+          "log_lift": 2.2577,
+          "ridge_beta": 0.0322,
+          "combined_score": 3.2276,
+          "pick_rate_on_enemy": 0.1635,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.1159,
+          "ridge_beta": 0.0438,
+          "combined_score": 3.1499,
+          "pick_rate_on_enemy": 0.3483,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.1529,
+          "ridge_beta": 0.0391,
+          "combined_score": 2.9106,
+          "pick_rate_on_enemy": 0.1739,
+          "base_pick_rate": 0.0446
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          0.975
+        ],
+        [
+          "방어력 감소",
+          0.814
+        ],
+        [
+          "원소 대미지",
+          0.676
+        ],
+        [
+          "실드/보호막",
+          0.611
+        ],
+        [
+          "원거리 배치",
+          0.537
+        ]
+      ],
+      "ability_texts": [
+        "기본 구속 상태, 구속 상태 시 공격 속도 감소, 단 방어력 상승",
+        "몇 차례 공격 후 해방되며, 해방 후 공격력 상승",
+        "첫 해방 시 전장의 모든 적 해방"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1316_wdpjd",
+      "name": "무장한 밀정",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.0663,
+      "top_counter_ops": [
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 1.2952,
+          "ridge_beta": 0.0813,
+          "combined_score": 6.7636,
+          "pick_rate_on_enemy": 0.4849,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.9542,
+          "ridge_beta": 0.0603,
+          "combined_score": 5.0127,
+          "pick_rate_on_enemy": 0.3555,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_1032_excu2",
+          "name": "이그제큐터 디 엑스 포에데레",
+          "log_lift": 1.7138,
+          "ridge_beta": 0.0253,
+          "combined_score": 3.0598,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0027
+        },
+        {
+          "char_id": "char_133_mm",
+          "name": "메이",
+          "log_lift": 1.7855,
+          "ridge_beta": 0.0197,
+          "combined_score": 2.7125,
+          "pick_rate_on_enemy": 0.0944,
+          "base_pick_rate": 0.0034
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.2383,
+          "ridge_beta": 0.0349,
+          "combined_score": 2.6759,
+          "pick_rate_on_enemy": 0.2765,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_143_ghost",
+          "name": "스펙터",
+          "log_lift": 1.6728,
+          "ridge_beta": 0.0191,
+          "combined_score": 2.5855,
+          "pick_rate_on_enemy": 0.0944,
+          "base_pick_rate": 0.0055
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "자가 치유",
+          0.846
+        ],
+        [
+          "동시 타겟 수",
+          0.708
+        ],
+        [
+          "기절/속박 CC",
+          0.631
+        ],
+        [
+          "광역 DPS",
+          0.607
+        ],
+        [
+          "단일 DPS",
+          0.526
+        ]
+      ],
+      "ability_texts": [
+        "밀정"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10054_cjhot_2",
+      "name": "피오샹",
+      "level_type": "ELITE",
+      "stage_count": 12,
+      "spec_explained_corr": 0.2678,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 1.2066,
+          "ridge_beta": 0.0921,
+          "combined_score": 6.7382,
+          "pick_rate_on_enemy": 0.5482,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_245_cello",
+          "name": "비르투오사",
+          "log_lift": 1.8886,
+          "ridge_beta": 0.0483,
+          "combined_score": 4.6791,
+          "pick_rate_on_enemy": 0.2833,
+          "base_pick_rate": 0.0301
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.2164,
+          "ridge_beta": 0.0399,
+          "combined_score": 3.551,
+          "pick_rate_on_enemy": 0.2549,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.5828,
+          "ridge_beta": 0.048,
+          "combined_score": 3.4675,
+          "pick_rate_on_enemy": 0.3282,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.4164,
+          "ridge_beta": 0.0485,
+          "combined_score": 3.3481,
+          "pick_rate_on_enemy": 0.4302,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 0.8738,
+          "ridge_beta": 0.0402,
+          "combined_score": 3.2551,
+          "pick_rate_on_enemy": 0.325,
+          "base_pick_rate": 0.1269
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 대미지",
+          1.775
+        ],
+        [
+          "원소 손상 회복",
+          1.564
+        ],
+        [
+          "아군 치유",
+          1.198
+        ],
+        [
+          "공격 사거리",
+          0.823
+        ],
+        [
+          "고지대 근거리",
+          0.748
+        ]
+      ],
+      "ability_texts": [
+        "지속적으로 주위에 마법 대미지를 입히고 소각 손상을 입힘",
+        "정지 효과 면역"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1299_ymkilr_2",
+      "name": "산해중 밀사",
+      "level_type": "ELITE",
+      "stage_count": 13,
+      "spec_explained_corr": 0.3257,
+      "top_counter_ops": [
+        {
+          "char_id": "char_311_mudrok",
+          "name": "머드락",
+          "log_lift": 1.8061,
+          "ridge_beta": 0.1469,
+          "combined_score": 6.729,
+          "pick_rate_on_enemy": 0.4638,
+          "base_pick_rate": 0.0637
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.4493,
+          "ridge_beta": 0.0961,
+          "combined_score": 4.6092,
+          "pick_rate_on_enemy": 0.4921,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_147_shining",
+          "name": "샤이닝",
+          "log_lift": 1.3363,
+          "ridge_beta": 0.0931,
+          "combined_score": 4.4131,
+          "pick_rate_on_enemy": 0.3667,
+          "base_pick_rate": 0.0853
+        },
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 1.5064,
+          "ridge_beta": 0.0759,
+          "combined_score": 3.9246,
+          "pick_rate_on_enemy": 0.2848,
+          "base_pick_rate": 0.0515
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 1.0942,
+          "ridge_beta": 0.0844,
+          "combined_score": 3.9108,
+          "pick_rate_on_enemy": 0.671,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_017_huang",
+          "name": "블레이즈",
+          "log_lift": 0.8482,
+          "ridge_beta": 0.0855,
+          "combined_score": 3.7567,
+          "pick_rate_on_enemy": 0.5891,
+          "base_pick_rate": 0.2437
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          1.405
+        ],
+        [
+          "방어력 감소",
+          1.187
+        ],
+        [
+          "실드/보호막",
+          1.132
+        ],
+        [
+          "마법 저항 무시",
+          0.859
+        ],
+        [
+          "불사/버티기",
+          0.848
+        ]
+      ],
+      "ability_texts": [
+        "은신 효과 획득",
+        "은신 효과 획득. 은신이 사라진 후 다음 공격의 대미지 증가"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10097_crshd_2",
+      "name": "마음에 순응한 디자이너",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.2806,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 1.4797,
+          "ridge_beta": 0.1046,
+          "combined_score": 6.707,
+          "pick_rate_on_enemy": 0.725,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 1.0641,
+          "ridge_beta": 0.0699,
+          "combined_score": 4.5278,
+          "pick_rate_on_enemy": 0.5404,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 1.2478,
+          "ridge_beta": 0.0587,
+          "combined_score": 4.0325,
+          "pick_rate_on_enemy": 0.4792,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_1035_wisdel",
+          "name": "위셔델",
+          "log_lift": 1.1054,
+          "ridge_beta": 0.0459,
+          "combined_score": 3.2354,
+          "pick_rate_on_enemy": 0.459,
+          "base_pick_rate": 0.1419
+        },
+        {
+          "char_id": "char_4048_doroth",
+          "name": "도로시",
+          "log_lift": 2.2765,
+          "ridge_beta": 0.0284,
+          "combined_score": 3.029,
+          "pick_rate_on_enemy": 0.1667,
+          "base_pick_rate": 0.0036
+        },
+        {
+          "char_id": "char_2026_yu",
+          "name": "위",
+          "log_lift": 2.0097,
+          "ridge_beta": 0.0305,
+          "combined_score": 2.9735,
+          "pick_rate_on_enemy": 0.1872,
+          "base_pick_rate": 0.0121
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 손상 회복",
+          2.37
+        ],
+        [
+          "원소 대미지",
+          1.506
+        ],
+        [
+          "아군 치유",
+          1.076
+        ],
+        [
+          "공격 사거리",
+          0.78
+        ],
+        [
+          "실드/보호막",
+          0.659
+        ]
+      ],
+      "ability_texts": [
+        "정면에서 받는 물리 및 마법 대미지 감소",
+        "카메라를 마주 보지 못함. 카메라 존에 있을 시 몸을 돌려 카메라를 등짐",
+        "자신을 저지한 유닛에게 지속해서 신경 손상을 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1120_vofwiz_2",
+      "name": "위험한 캐스터 죄수",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.2207,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1042_phatm2",
+          "name": "트라고디아",
+          "log_lift": 2.6689,
+          "ridge_beta": 0.077,
+          "combined_score": 6.702,
+          "pick_rate_on_enemy": 0.3579,
+          "base_pick_rate": 0.0109
+        },
+        {
+          "char_id": "char_147_shining",
+          "name": "샤이닝",
+          "log_lift": 1.5568,
+          "ridge_beta": 0.0529,
+          "combined_score": 4.429,
+          "pick_rate_on_enemy": 0.4608,
+          "base_pick_rate": 0.0853
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.7904,
+          "ridge_beta": 0.0597,
+          "combined_score": 4.3769,
+          "pick_rate_on_enemy": 0.6322,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_1034_jesca2",
+          "name": "제시카 더 리버레이티드",
+          "log_lift": 2.3807,
+          "ridge_beta": 0.0414,
+          "combined_score": 4.2043,
+          "pick_rate_on_enemy": 0.1868,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 1.5947,
+          "ridge_beta": 0.0315,
+          "combined_score": 3.0657,
+          "pick_rate_on_enemy": 0.1558,
+          "base_pick_rate": 0.0197
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.0086,
+          "ridge_beta": 0.0351,
+          "combined_score": 2.9201,
+          "pick_rate_on_enemy": 0.2042,
+          "base_pick_rate": 0.065
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 대미지",
+          0.913
+        ],
+        [
+          "감속/정지",
+          0.845
+        ],
+        [
+          "기절/속박 CC",
+          0.652
+        ],
+        [
+          "고지대 근거리",
+          0.568
+        ],
+        [
+          "최대 HP",
+          0.445
+        ]
+      ],
+      "ability_texts": [
+        "전장에 있는 동안 전장의 적의 공격 속도 대폭 상승",
+        "기본적으로 구속 상태에 처해 있으며, 구속 상태에선 공격하지 않지만 방어력 상승",
+        "해방 후 동시에 2개의 목표 공격, 구속 장치를 우선으로 공격"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1328_cbjedi",
+      "name": "아크라이트 레인저",
+      "level_type": "ELITE",
+      "stage_count": 10,
+      "spec_explained_corr": 0.2414,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1051_headb2",
+          "name": "지마 더 레이징 타이드",
+          "log_lift": 2.3309,
+          "ridge_beta": 0.085,
+          "combined_score": 6.6852,
+          "pick_rate_on_enemy": 0.223,
+          "base_pick_rate": 0.0081
+        },
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 0.9044,
+          "ridge_beta": 0.0708,
+          "combined_score": 4.757,
+          "pick_rate_on_enemy": 0.2567,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_277_sqrrel",
+          "name": "쇼",
+          "log_lift": 2.1328,
+          "ridge_beta": 0.0461,
+          "combined_score": 4.3026,
+          "pick_rate_on_enemy": 0.1865,
+          "base_pick_rate": 0.0089
+        },
+        {
+          "char_id": "char_4064_mlynar",
+          "name": "무에나",
+          "log_lift": 1.2507,
+          "ridge_beta": 0.0345,
+          "combined_score": 2.9487,
+          "pick_rate_on_enemy": 0.1656,
+          "base_pick_rate": 0.0367
+        },
+        {
+          "char_id": "char_350_surtr",
+          "name": "수르트",
+          "log_lift": 1.3915,
+          "ridge_beta": 0.03,
+          "combined_score": 2.8057,
+          "pick_rate_on_enemy": 0.1693,
+          "base_pick_rate": 0.0308
+        },
+        {
+          "char_id": "char_003_kalts",
+          "name": "켈시",
+          "log_lift": 1.5213,
+          "ridge_beta": 0.0251,
+          "combined_score": 2.6236,
+          "pick_rate_on_enemy": 0.0974,
+          "base_pick_rate": 0.0096
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          2.049
+        ],
+        [
+          "강제이동",
+          1.141
+        ],
+        [
+          "최대 HP",
+          1.006
+        ],
+        [
+          "고지대 근거리",
+          0.982
+        ],
+        [
+          "방어력",
+          0.809
+        ]
+      ],
+      "ability_texts": [
+        "강제 이동이 될 경우 거리에 비례하여 HP 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1256_lyacpa",
+      "name": "R-11 돌격 기동 장갑",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.1726,
+      "top_counter_ops": [
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 2.2518,
+          "ridge_beta": 0.0494,
+          "combined_score": 6.6837,
+          "pick_rate_on_enemy": 0.235,
+          "base_pick_rate": 0.0113
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.9887,
+          "ridge_beta": 0.0445,
+          "combined_score": 5.9884,
+          "pick_rate_on_enemy": 0.2346,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_150_snakek",
+          "name": "쿠오라",
+          "log_lift": 1.77,
+          "ridge_beta": 0.0458,
+          "combined_score": 5.9474,
+          "pick_rate_on_enemy": 0.2304,
+          "base_pick_rate": 0.0268
+        },
+        {
+          "char_id": "char_2023_ling",
+          "name": "링",
+          "log_lift": 0.8382,
+          "ridge_beta": 0.0174,
+          "combined_score": 2.3874,
+          "pick_rate_on_enemy": 0.1441,
+          "base_pick_rate": 0.0538
+        },
+        {
+          "char_id": "char_222_bpipe",
+          "name": "백파이프",
+          "log_lift": 0.5552,
+          "ridge_beta": 0.0124,
+          "combined_score": 1.674,
+          "pick_rate_on_enemy": 0.0933,
+          "base_pick_rate": 0.0472
+        },
+        {
+          "char_id": "char_293_thorns",
+          "name": "쏜즈",
+          "log_lift": 0.2765,
+          "ridge_beta": 0.0143,
+          "combined_score": 1.6496,
+          "pick_rate_on_enemy": 0.1515,
+          "base_pick_rate": 0.1113
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "아군 치유",
+          0.815
+        ],
+        [
+          "방어력",
+          0.597
+        ],
+        [
+          "자가 치유",
+          0.422
+        ],
+        [
+          "저지 수",
+          0.255
+        ],
+        [
+          "원거리 배치",
+          0.246
+        ]
+      ],
+      "ability_texts": [
+        "동시에 4개의 목표 공격"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1162_magmot_2",
+      "name": "웨이브 리더 쾌속정",
+      "level_type": "ELITE",
+      "stage_count": 13,
+      "spec_explained_corr": 0.2473,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 0.7592,
+          "ridge_beta": 0.0583,
+          "combined_score": 6.6651,
+          "pick_rate_on_enemy": 0.345,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.6674,
+          "ridge_beta": 0.0267,
+          "combined_score": 3.3625,
+          "pick_rate_on_enemy": 0.5572,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 0.3563,
+          "ridge_beta": 0.0256,
+          "combined_score": 2.9516,
+          "pick_rate_on_enemy": 0.1709,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_350_surtr",
+          "name": "수르트",
+          "log_lift": 1.6275,
+          "ridge_beta": 0.0106,
+          "combined_score": 2.6512,
+          "pick_rate_on_enemy": 0.2184,
+          "base_pick_rate": 0.0308
+        },
+        {
+          "char_id": "char_017_huang",
+          "name": "블레이즈",
+          "log_lift": 0.3424,
+          "ridge_beta": 0.0222,
+          "combined_score": 2.5942,
+          "pick_rate_on_enemy": 0.3493,
+          "base_pick_rate": 0.2437
+        },
+        {
+          "char_id": "char_4145_ulpia",
+          "name": "울피아누스",
+          "log_lift": 0.377,
+          "ridge_beta": 0.0195,
+          "combined_score": 2.3466,
+          "pick_rate_on_enemy": 0.1409,
+          "base_pick_rate": 0.0919
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 손상 회복",
+          1.915
+        ],
+        [
+          "원소 대미지",
+          1.192
+        ],
+        [
+          "자가 치유",
+          1.025
+        ],
+        [
+          "실드/보호막",
+          0.837
+        ],
+        [
+          "마법 저항 무시",
+          0.756
+        ]
+      ],
+      "ability_texts": [
+        "공격 시 목표 및 주변 4칸의 모든 아군 유닛에 대미지를 입히며, 추가로 침식 손상을 입힌다",
+        "탈것이 망가져도 <웨이브 리더>는 계속 작전 수행"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10003_trwlpl_2",
+      "name": "폭주 식인꽃",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.2741,
+      "top_counter_ops": [
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 2.1906,
+          "ridge_beta": 0.1,
+          "combined_score": 6.6417,
+          "pick_rate_on_enemy": 0.5792,
+          "base_pick_rate": 0.0515
+        },
+        {
+          "char_id": "char_103_angel",
+          "name": "엑시아",
+          "log_lift": 1.3562,
+          "ridge_beta": 0.0655,
+          "combined_score": 4.305,
+          "pick_rate_on_enemy": 0.4441,
+          "base_pick_rate": 0.1033
+        },
+        {
+          "char_id": "char_128_plosis",
+          "name": "프틸롭시스",
+          "log_lift": 1.6179,
+          "ridge_beta": 0.0591,
+          "combined_score": 4.1067,
+          "pick_rate_on_enemy": 0.4743,
+          "base_pick_rate": 0.082
+        },
+        {
+          "char_id": "char_179_cgbird",
+          "name": "나이팅게일",
+          "log_lift": 1.5433,
+          "ridge_beta": 0.0453,
+          "combined_score": 3.3122,
+          "pick_rate_on_enemy": 0.5261,
+          "base_pick_rate": 0.1006
+        },
+        {
+          "char_id": "char_437_mizuki",
+          "name": "미즈키",
+          "log_lift": 2.237,
+          "ridge_beta": 0.032,
+          "combined_score": 2.9766,
+          "pick_rate_on_enemy": 0.2235,
+          "base_pick_rate": 0.0105
+        },
+        {
+          "char_id": "char_136_hsguma",
+          "name": "호시구마",
+          "log_lift": 1.2906,
+          "ridge_beta": 0.0415,
+          "combined_score": 2.9674,
+          "pick_rate_on_enemy": 0.3108,
+          "base_pick_rate": 0.0746
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          1.767
+        ],
+        [
+          "초당 타수(연타)",
+          1.271
+        ],
+        [
+          "원거리 배치",
+          0.519
+        ],
+        [
+          "공격 사거리",
+          0.491
+        ],
+        [
+          "대공 우선",
+          0.443
+        ]
+      ],
+      "ability_texts": [
+        "주변의 목표 1개를 삼킬 수 있으며, 삼킬 때마다 오랫동안 제자리에서 소화"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1090_mdsnpr",
+      "name": "머드락 소대 투척병",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.247,
+      "top_counter_ops": [
+        {
+          "char_id": "char_236_rope",
+          "name": "로프",
+          "log_lift": 2.0755,
+          "ridge_beta": 0.0451,
+          "combined_score": 6.6398,
+          "pick_rate_on_enemy": 0.1448,
+          "base_pick_rate": 0.0051
+        },
+        {
+          "char_id": "char_4048_doroth",
+          "name": "도로시",
+          "log_lift": 1.6627,
+          "ridge_beta": 0.0278,
+          "combined_score": 4.4014,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0036
+        },
+        {
+          "char_id": "char_451_robin",
+          "name": "로빈",
+          "log_lift": 1.8884,
+          "ridge_beta": 0.0225,
+          "combined_score": 4.0009,
+          "pick_rate_on_enemy": 0.0883,
+          "base_pick_rate": 0.0006
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 1.1373,
+          "ridge_beta": 0.0273,
+          "combined_score": 3.924,
+          "pick_rate_on_enemy": 0.0931,
+          "base_pick_rate": 0.0197
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 0.5622,
+          "ridge_beta": 0.0219,
+          "combined_score": 2.857,
+          "pick_rate_on_enemy": 0.2252,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_112_siege",
+          "name": "시즈",
+          "log_lift": 0.7669,
+          "ridge_beta": 0.0174,
+          "combined_score": 2.5342,
+          "pick_rate_on_enemy": 0.1012,
+          "base_pick_rate": 0.039
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "고지대 근거리",
+          1.586
+        ],
+        [
+          "강제이동",
+          1.374
+        ],
+        [
+          "소환/장치",
+          0.817
+        ],
+        [
+          "기절/속박 CC",
+          0.717
+        ],
+        [
+          "단발 타점",
+          0.443
+        ]
+      ],
+      "ability_texts": [
+        "현재 '축음기'를 쟁탈하려는 아군 유닛을 우선 공격한다."
+      ]
+    },
+    {
+      "enemy_id": "enemy_1134_diamd",
+      "name": "오리지뉴턴트",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.358,
+      "top_counter_ops": [
+        {
+          "char_id": "char_350_surtr",
+          "name": "수르트",
+          "log_lift": 2.5116,
+          "ridge_beta": 0.1079,
+          "combined_score": 6.6093,
+          "pick_rate_on_enemy": 0.55,
+          "base_pick_rate": 0.0308
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.3554,
+          "ridge_beta": 0.0738,
+          "combined_score": 4.3174,
+          "pick_rate_on_enemy": 0.4467,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 1.0321,
+          "ridge_beta": 0.0694,
+          "combined_score": 3.9243,
+          "pick_rate_on_enemy": 0.3833,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.8641,
+          "ridge_beta": 0.0679,
+          "combined_score": 3.7552,
+          "pick_rate_on_enemy": 0.53,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_171_bldsk",
+          "name": "와파린",
+          "log_lift": 2.0176,
+          "ridge_beta": 0.0539,
+          "combined_score": 3.7292,
+          "pick_rate_on_enemy": 0.2333,
+          "base_pick_rate": 0.018
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 0.7789,
+          "ridge_beta": 0.0504,
+          "combined_score": 2.864,
+          "pick_rate_on_enemy": 0.2833,
+          "base_pick_rate": 0.1219
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          1.69
+        ],
+        [
+          "마법 저항 감소",
+          1.43
+        ],
+        [
+          "방어력 감소",
+          1.208
+        ],
+        [
+          "불사/버티기",
+          0.919
+        ],
+        [
+          "마법 대미지",
+          0.816
+        ]
+      ],
+      "ability_texts": []
+    },
+    {
+      "enemy_id": "enemy_1234_dsubrl_2",
+      "name": "부영양의 소용자",
+      "level_type": "ELITE",
+      "stage_count": 11,
+      "spec_explained_corr": 0.3036,
+      "top_counter_ops": [
+        {
+          "char_id": "char_136_hsguma",
+          "name": "호시구마",
+          "log_lift": 1.9107,
+          "ridge_beta": 0.1113,
+          "combined_score": 6.5993,
+          "pick_rate_on_enemy": 0.5906,
+          "base_pick_rate": 0.0746
+        },
+        {
+          "char_id": "char_147_shining",
+          "name": "샤이닝",
+          "log_lift": 1.372,
+          "ridge_beta": 0.0744,
+          "combined_score": 4.4689,
+          "pick_rate_on_enemy": 0.3805,
+          "base_pick_rate": 0.0853
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 1.0599,
+          "ridge_beta": 0.0747,
+          "combined_score": 4.2882,
+          "pick_rate_on_enemy": 0.6479,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_449_glider",
+          "name": "허니베리",
+          "log_lift": 2.0601,
+          "ridge_beta": 0.0481,
+          "combined_score": 3.6247,
+          "pick_rate_on_enemy": 0.3034,
+          "base_pick_rate": 0.0256
+        },
+        {
+          "char_id": "char_4182_oblvns",
+          "name": "토가와 사키코",
+          "log_lift": 1.4399,
+          "ridge_beta": 0.0555,
+          "combined_score": 3.5959,
+          "pick_rate_on_enemy": 0.2097,
+          "base_pick_rate": 0.0382
+        },
+        {
+          "char_id": "char_140_whitew",
+          "name": "라플란드",
+          "log_lift": 1.7314,
+          "ridge_beta": 0.0335,
+          "combined_score": 2.7143,
+          "pick_rate_on_enemy": 0.5746,
+          "base_pick_rate": 0.0894
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          0.85
+        ],
+        [
+          "원소 손상 회복",
+          0.758
+        ],
+        [
+          "방어력",
+          0.588
+        ],
+        [
+          "방어력 무시",
+          0.551
+        ],
+        [
+          "원소 대미지",
+          0.394
+        ]
+      ],
+      "ability_texts": [
+        "지속해서 주위에 마법 대미지와 신경 손상을 입힘",
+        "저항 및 정지 효과 면역"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1232_dssalr",
+      "name": "심해의 인도자",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.3878,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 1.3126,
+          "ridge_beta": 0.0553,
+          "combined_score": 6.5863,
+          "pick_rate_on_enemy": 0.3936,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_1045_svash2",
+          "name": "실버애쉬 더 레인프로스트",
+          "log_lift": 1.1343,
+          "ridge_beta": 0.0213,
+          "combined_score": 3.0159,
+          "pick_rate_on_enemy": 0.1622,
+          "base_pick_rate": 0.042
+        },
+        {
+          "char_id": "char_4202_haruka",
+          "name": "하루카",
+          "log_lift": 0.9857,
+          "ridge_beta": 0.0195,
+          "combined_score": 2.7202,
+          "pick_rate_on_enemy": 0.1342,
+          "base_pick_rate": 0.0407
+        },
+        {
+          "char_id": "char_140_whitew",
+          "name": "라플란드",
+          "log_lift": 1.156,
+          "ridge_beta": 0.0172,
+          "combined_score": 2.6167,
+          "pick_rate_on_enemy": 0.3166,
+          "base_pick_rate": 0.0894
+        },
+        {
+          "char_id": "char_1042_phatm2",
+          "name": "트라고디아",
+          "log_lift": 1.3739,
+          "ridge_beta": 0.0155,
+          "combined_score": 2.6143,
+          "pick_rate_on_enemy": 0.0872,
+          "base_pick_rate": 0.0109
+        },
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 0.7916,
+          "ridge_beta": 0.0186,
+          "combined_score": 2.4817,
+          "pick_rate_on_enemy": 0.3569,
+          "base_pick_rate": 0.1535
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "빙결/수면/공중부양 CC",
+          2.478
+        ],
+        [
+          "마법 저항 무시",
+          2.156
+        ],
+        [
+          "마법 저항",
+          1.582
+        ],
+        [
+          "공격 사거리",
+          0.984
+        ],
+        [
+          "강제이동",
+          0.963
+        ]
+      ],
+      "ability_texts": [
+        "HP가 50% 미만 시 지나간 위치에 명흔 생성",
+        "HP가 50% 미만 시 방어력 상승, 필요 저지 수 상승"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1181_napkgt",
+      "name": "나이트 영지 방랑자",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.0813,
+      "top_counter_ops": [
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.8394,
+          "ridge_beta": 0.054,
+          "combined_score": 6.56,
+          "pick_rate_on_enemy": 0.2,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_212_ansel",
+          "name": "안셀",
+          "log_lift": 1.0873,
+          "ridge_beta": 0.0448,
+          "combined_score": 5.127,
+          "pick_rate_on_enemy": 0.2,
+          "base_pick_rate": 0.0575
+        },
+        {
+          "char_id": "char_311_mudrok",
+          "name": "머드락",
+          "log_lift": 0.5782,
+          "ridge_beta": 0.0186,
+          "combined_score": 2.2156,
+          "pick_rate_on_enemy": 0.1252,
+          "base_pick_rate": 0.0637
+        },
+        {
+          "char_id": "char_4202_haruka",
+          "name": "하루카",
+          "log_lift": 0.6028,
+          "ridge_beta": 0.0129,
+          "combined_score": 1.6907,
+          "pick_rate_on_enemy": 0.0868,
+          "base_pick_rate": 0.0407
+        },
+        {
+          "char_id": "char_213_mostma",
+          "name": "모스티마",
+          "log_lift": 1.007,
+          "ridge_beta": 0.008,
+          "combined_score": 1.5078,
+          "pick_rate_on_enemy": 0.0353,
+          "base_pick_rate": 0.0034
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.2694,
+          "ridge_beta": 0.0129,
+          "combined_score": 1.4431,
+          "pick_rate_on_enemy": 0.3693,
+          "base_pick_rate": 0.2786
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "공격 사거리",
+          0.661
+        ],
+        [
+          "아군 치유",
+          0.629
+        ],
+        [
+          "원거리 배치",
+          0.614
+        ],
+        [
+          "마법 대미지",
+          0.451
+        ],
+        [
+          "마법 저항",
+          0.437
+        ]
+      ],
+      "ability_texts": [
+        "<어둠> 속에서 대기하며 공격하지 않는다",
+        "자신의 위치에 시야가 확보되면 즉시 행동"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10166_tjgdlb",
+      "name": "발산",
+      "level_type": "ELITE",
+      "stage_count": 9,
+      "spec_explained_corr": 0.3999,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1046_sbell2",
+          "name": "프라마닉스 더 프레리타",
+          "log_lift": 1.2941,
+          "ridge_beta": 0.0665,
+          "combined_score": 6.521,
+          "pick_rate_on_enemy": 0.3861,
+          "base_pick_rate": 0.095
+        },
+        {
+          "char_id": "char_2014_nian",
+          "name": "니엔",
+          "log_lift": 1.4563,
+          "ridge_beta": 0.0336,
+          "combined_score": 3.8837,
+          "pick_rate_on_enemy": 0.1111,
+          "base_pick_rate": 0.0144
+        },
+        {
+          "char_id": "char_4182_oblvns",
+          "name": "토가와 사키코",
+          "log_lift": 1.1463,
+          "ridge_beta": 0.0246,
+          "combined_score": 2.8949,
+          "pick_rate_on_enemy": 0.1525,
+          "base_pick_rate": 0.0382
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 0.9444,
+          "ridge_beta": 0.0232,
+          "combined_score": 2.631,
+          "pick_rate_on_enemy": 0.1906,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_1044_hsgma2",
+          "name": "호시구마 더 브리처",
+          "log_lift": 1.2371,
+          "ridge_beta": 0.0155,
+          "combined_score": 2.2001,
+          "pick_rate_on_enemy": 0.1263,
+          "base_pick_rate": 0.026
+        },
+        {
+          "char_id": "char_1045_svash2",
+          "name": "실버애쉬 더 레인프로스트",
+          "log_lift": 0.6715,
+          "ridge_beta": 0.0143,
+          "combined_score": 1.6909,
+          "pick_rate_on_enemy": 0.0965,
+          "base_pick_rate": 0.042
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 무시",
+          3.18
+        ],
+        [
+          "빙결/수면/공중부양 CC",
+          1.591
+        ],
+        [
+          "강제이동",
+          1.468
+        ],
+        [
+          "마법 대미지",
+          1.286
+        ],
+        [
+          "방어력",
+          1.101
+        ]
+      ],
+      "ability_texts": [
+        "활자 인장으로부터 받는 대미지 감소",
+        "글자 칸에 있을 경우, 해당 글자 칸 및 인접한 모든 글자 칸의 글자가 탁본 효과를 받지 않음"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1388_wingnt_2",
+      "name": "'유탄포'",
+      "level_type": "ELITE",
+      "stage_count": 10,
+      "spec_explained_corr": 0.2095,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 1.0217,
+          "ridge_beta": 0.1,
+          "combined_score": 6.5072,
+          "pick_rate_on_enemy": 0.4531,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.8957,
+          "ridge_beta": 0.0507,
+          "combined_score": 3.5643,
+          "pick_rate_on_enemy": 0.4543,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_4132_ascln",
+          "name": "아스카론",
+          "log_lift": 1.1914,
+          "ridge_beta": 0.0352,
+          "combined_score": 2.877,
+          "pick_rate_on_enemy": 0.1813,
+          "base_pick_rate": 0.0446
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.7908,
+          "ridge_beta": 0.0384,
+          "combined_score": 2.7781,
+          "pick_rate_on_enemy": 0.6324,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_4064_mlynar",
+          "name": "무에나",
+          "log_lift": 1.1167,
+          "ridge_beta": 0.0315,
+          "combined_score": 2.6084,
+          "pick_rate_on_enemy": 0.143,
+          "base_pick_rate": 0.0367
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 0.7612,
+          "ridge_beta": 0.0351,
+          "combined_score": 2.57,
+          "pick_rate_on_enemy": 0.2888,
+          "base_pick_rate": 0.1269
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "원소 손상 회복",
+          1.834
+        ],
+        [
+          "아군 치유",
+          1.365
+        ],
+        [
+          "원소 대미지",
+          1.136
+        ],
+        [
+          "공격 사거리",
+          0.853
+        ],
+        [
+          "실드/보호막",
+          0.792
+        ]
+      ],
+      "ability_texts": [
+        "거대한 눈덩이를 투척해 십자 스플래시 대미지를 입힘",
+        "눈덩이 투척 후 근접 공격만 가능"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1331_cbsisy_2",
+      "name": "'교차로' 프로토타입",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.3511,
+      "top_counter_ops": [
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.8199,
+          "ridge_beta": 0.0845,
+          "combined_score": 6.4841,
+          "pick_rate_on_enemy": 0.7196,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_1012_skadi2",
+          "name": "스카디 더 커럽팅 하트",
+          "log_lift": 1.6453,
+          "ridge_beta": 0.0456,
+          "combined_score": 3.9288,
+          "pick_rate_on_enemy": 0.2497,
+          "base_pick_rate": 0.0361
+        },
+        {
+          "char_id": "char_358_lisa",
+          "name": "스즈란",
+          "log_lift": 2.2127,
+          "ridge_beta": 0.0369,
+          "combined_score": 3.7599,
+          "pick_rate_on_enemy": 0.3523,
+          "base_pick_rate": 0.0252
+        },
+        {
+          "char_id": "char_291_aglina",
+          "name": "안젤리나",
+          "log_lift": 2.2916,
+          "ridge_beta": 0.036,
+          "combined_score": 3.7539,
+          "pick_rate_on_enemy": 0.17,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_362_saga",
+          "name": "사가",
+          "log_lift": 2.1497,
+          "ridge_beta": 0.0334,
+          "combined_score": 3.4976,
+          "pick_rate_on_enemy": 0.1605,
+          "base_pick_rate": 0.0054
+        },
+        {
+          "char_id": "char_401_elysm",
+          "name": "엘리시움",
+          "log_lift": 2.0832,
+          "ridge_beta": 0.0315,
+          "combined_score": 3.3331,
+          "pick_rate_on_enemy": 0.1481,
+          "base_pick_rate": 0.0053
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          2.245
+        ],
+        [
+          "방어력 감소",
+          1.916
+        ],
+        [
+          "동시 타겟 수",
+          1.273
+        ],
+        [
+          "트루 대미지",
+          0.638
+        ],
+        [
+          "마법 저항",
+          0.606
+        ]
+      ],
+      "ability_texts": [
+        "끊임없이 움직이며 사방을 공격해 대상에게 마법 대미지를 주며, 가까울수록 더 큰 대미지 부여",
+        "주변에 위치한 <행성 파편>을 밀어낸다"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1271_nhkodo",
+      "name": "살카즈 부패의 포식자",
+      "level_type": "ELITE",
+      "stage_count": 7,
+      "spec_explained_corr": 0.2034,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4064_mlynar",
+          "name": "무에나",
+          "log_lift": 1.7537,
+          "ridge_beta": 0.0759,
+          "combined_score": 6.4475,
+          "pick_rate_on_enemy": 0.2837,
+          "base_pick_rate": 0.0367
+        },
+        {
+          "char_id": "char_103_angel",
+          "name": "엑시아",
+          "log_lift": 1.1771,
+          "ridge_beta": 0.0756,
+          "combined_score": 5.9355,
+          "pick_rate_on_enemy": 0.3688,
+          "base_pick_rate": 0.1033
+        },
+        {
+          "char_id": "char_1033_swire2",
+          "name": "스와이어 디 엘리건트 위트",
+          "log_lift": 1.7064,
+          "ridge_beta": 0.0248,
+          "combined_score": 3.0698,
+          "pick_rate_on_enemy": 0.0714,
+          "base_pick_rate": 0.0007
+        },
+        {
+          "char_id": "char_122_beagle",
+          "name": "비글",
+          "log_lift": 1.0223,
+          "ridge_beta": 0.0317,
+          "combined_score": 2.9415,
+          "pick_rate_on_enemy": 0.1483,
+          "base_pick_rate": 0.0437
+        },
+        {
+          "char_id": "char_278_orchid",
+          "name": "오키드",
+          "log_lift": 1.1883,
+          "ridge_beta": 0.0201,
+          "combined_score": 2.3218,
+          "pick_rate_on_enemy": 0.081,
+          "base_pick_rate": 0.0142
+        },
+        {
+          "char_id": "char_293_thorns",
+          "name": "쏜즈",
+          "log_lift": 0.4435,
+          "ridge_beta": 0.0225,
+          "combined_score": 1.8463,
+          "pick_rate_on_enemy": 0.1818,
+          "base_pick_rate": 0.1113
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "초당 타수(연타)",
+          1.495
+        ],
+        [
+          "대공 우선",
+          0.787
+        ],
+        [
+          "저지 수",
+          0.522
+        ],
+        [
+          "단일 DPS",
+          0.519
+        ],
+        [
+          "방어력",
+          0.47
+        ]
+      ],
+      "ability_texts": [
+        "최초로 저지당하면 저지한 유닛을 삼켜버리고, 자신의 방어력 대폭 상승, 이동 속도 감소",
+        "처치 당하면 삼켜버린 오퍼레이터 다시 복귀"
+      ]
+    },
+    {
+      "enemy_id": "enemy_10080_mpiced_2",
+      "name": "정체화된 환상 β",
+      "level_type": "ELITE",
+      "stage_count": 5,
+      "spec_explained_corr": 0.2267,
+      "top_counter_ops": [
+        {
+          "char_id": "char_245_cello",
+          "name": "비르투오사",
+          "log_lift": 2.3092,
+          "ridge_beta": 0.0521,
+          "combined_score": 6.4261,
+          "pick_rate_on_enemy": 0.4393,
+          "base_pick_rate": 0.0301
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 1.4107,
+          "ridge_beta": 0.0427,
+          "combined_score": 4.9451,
+          "pick_rate_on_enemy": 0.5186,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_474_glady",
+          "name": "글래디아",
+          "log_lift": 1.4551,
+          "ridge_beta": 0.0376,
+          "combined_score": 4.4992,
+          "pick_rate_on_enemy": 0.3276,
+          "base_pick_rate": 0.065
+        },
+        {
+          "char_id": "char_1043_leizi2",
+          "name": "레이즈 더 썬더브링어",
+          "log_lift": 1.6673,
+          "ridge_beta": 0.0151,
+          "combined_score": 2.5319,
+          "pick_rate_on_enemy": 0.0767,
+          "base_pick_rate": 0.0023
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 1.0143,
+          "ridge_beta": 0.0184,
+          "combined_score": 2.4033,
+          "pick_rate_on_enemy": 0.3625,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_2013_cerber",
+          "name": "케오베",
+          "log_lift": 1.6272,
+          "ridge_beta": 0.0106,
+          "combined_score": 2.0864,
+          "pick_rate_on_enemy": 0.0839,
+          "base_pick_rate": 0.0044
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 대미지",
+          1.231
+        ],
+        [
+          "감속/정지",
+          1.213
+        ],
+        [
+          "고지대 근거리",
+          1.099
+        ],
+        [
+          "원소 대미지",
+          1.001
+        ],
+        [
+          "마법 저항",
+          0.818
+        ]
+      ],
+      "ability_texts": [
+        "공중 유닛",
+        "등장 일정 시간 후 폭탄을 투척해 아군의 배치 구역 내 배치 코스트가 가장 높은 오퍼레이터를 봉인, 일정 시간 지속"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1235_dsbskr_2",
+      "name": "부영양의 열초자",
+      "level_type": "ELITE",
+      "stage_count": 10,
+      "spec_explained_corr": 0.1542,
+      "top_counter_ops": [
+        {
+          "char_id": "char_136_hsguma",
+          "name": "호시구마",
+          "log_lift": 1.891,
+          "ridge_beta": 0.1211,
+          "combined_score": 6.4174,
+          "pick_rate_on_enemy": 0.5789,
+          "base_pick_rate": 0.0746
+        },
+        {
+          "char_id": "char_449_glider",
+          "name": "허니베리",
+          "log_lift": 2.1321,
+          "ridge_beta": 0.0684,
+          "combined_score": 4.2631,
+          "pick_rate_on_enemy": 0.3272,
+          "base_pick_rate": 0.0256
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.8076,
+          "ridge_beta": 0.081,
+          "combined_score": 4.0159,
+          "pick_rate_on_enemy": 0.4148,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 1.016,
+          "ridge_beta": 0.071,
+          "combined_score": 3.7062,
+          "pick_rate_on_enemy": 0.3138,
+          "base_pick_rate": 0.104
+        },
+        {
+          "char_id": "char_4042_lumen",
+          "name": "루멘",
+          "log_lift": 1.43,
+          "ridge_beta": 0.0583,
+          "combined_score": 3.4013,
+          "pick_rate_on_enemy": 0.2535,
+          "base_pick_rate": 0.0493
+        },
+        {
+          "char_id": "char_4193_lemuen",
+          "name": "르무엔",
+          "log_lift": 1.8352,
+          "ridge_beta": 0.0473,
+          "combined_score": 3.1665,
+          "pick_rate_on_enemy": 0.1604,
+          "base_pick_rate": 0.013
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "마법 저항 감소",
+          1.223
+        ],
+        [
+          "방어력 감소",
+          1.029
+        ],
+        [
+          "원소 손상 회복",
+          0.933
+        ],
+        [
+          "상태이상 저항/정화",
+          0.712
+        ],
+        [
+          "아군 치유",
+          0.685
+        ]
+      ],
+      "ability_texts": [
+        "명흔 위에서 은신 효과 획득",
+        "공격이 적중할 때마다 공격력 상승, 공격을 멈추면 공격력이 빠르게 감소",
+        "자신을 저지한 유닛에게 주는 대미지 증가"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1427_lrnazg_2",
+      "name": "'부패의 영장'",
+      "level_type": "ELITE",
+      "stage_count": 6,
+      "spec_explained_corr": 0.2551,
+      "top_counter_ops": [
+        {
+          "char_id": "char_1013_chen2",
+          "name": "첸 더 홀룽데이",
+          "log_lift": 2.4082,
+          "ridge_beta": 0.0565,
+          "combined_score": 6.4136,
+          "pick_rate_on_enemy": 0.2235,
+          "base_pick_rate": 0.0065
+        },
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.7646,
+          "ridge_beta": 0.0531,
+          "combined_score": 4.7872,
+          "pick_rate_on_enemy": 0.3967,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_377_gdglow",
+          "name": "골든글로우",
+          "log_lift": 1.1822,
+          "ridge_beta": 0.0359,
+          "combined_score": 3.787,
+          "pick_rate_on_enemy": 0.2018,
+          "base_pick_rate": 0.0515
+        },
+        {
+          "char_id": "char_1016_agoat2",
+          "name": "에이야퍄들라 더 크비트 아스카",
+          "log_lift": 0.7699,
+          "ridge_beta": 0.0381,
+          "combined_score": 3.6185,
+          "pick_rate_on_enemy": 0.3489,
+          "base_pick_rate": 0.1535
+        },
+        {
+          "char_id": "char_1012_skadi2",
+          "name": "스카디 더 커럽팅 하트",
+          "log_lift": 1.2056,
+          "ridge_beta": 0.0307,
+          "combined_score": 3.4015,
+          "pick_rate_on_enemy": 0.1556,
+          "base_pick_rate": 0.0361
+        },
+        {
+          "char_id": "char_134_ifrit",
+          "name": "이프리트",
+          "log_lift": 0.7792,
+          "ridge_beta": 0.0308,
+          "combined_score": 3.0495,
+          "pick_rate_on_enemy": 0.2445,
+          "base_pick_rate": 0.104
+        }
+      ],
+      "top_spec_axes": [
+        [
+          "동시 타겟 수",
+          1.174
+        ],
+        [
+          "마법 저항 감소",
+          0.983
+        ],
+        [
+          "마법 저항 무시",
+          0.912
+        ],
+        [
+          "방어력 감소",
+          0.82
+        ],
+        [
+          "원소 손상 회복",
+          0.765
+        ]
+      ],
+      "ability_texts": [
+        "공격이 주변의 모든 유닛에게 물리 대미지를 입힘",
+        "오리지늄 오염 구역 또는 활성 오리지늄 폭풍 속에 있을 시, 자신 주변, 오리지늄 오염 구역 및 활성 오리지늄 폭풍 속에 있는 모든 아군 유닛을 공격해 물리 대미지를 입힘"
+      ]
+    }
+  ],
+  "low_explanation_enemies": [
+    {
+      "enemy_id": "enemy_1221_dzomg",
+      "name": "생귀나르의 축복",
+      "stage_count": 26,
+      "spec_explained_corr": -0.0453,
+      "top_counter_ops": [
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.6647,
+          "ridge_beta": 0.0367,
+          "combined_score": 3.8021,
+          "pick_rate_on_enemy": 0.2624,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_123_fang",
+          "name": "팽",
+          "log_lift": 0.4486,
+          "ridge_beta": 0.0298,
+          "combined_score": 2.9917,
+          "pick_rate_on_enemy": 0.1391,
+          "base_pick_rate": 0.0834
+        },
+        {
+          "char_id": "char_4088_hodrer",
+          "name": "외드레르",
+          "log_lift": 1.1642,
+          "ridge_beta": 0.0178,
+          "combined_score": 2.7551,
+          "pick_rate_on_enemy": 0.0385,
+          "base_pick_rate": 0.0017
+        },
+        {
+          "char_id": "char_4183_mortis",
+          "name": "와카바 무츠미",
+          "log_lift": 1.0573,
+          "ridge_beta": 0.0182,
+          "combined_score": 2.6753,
+          "pick_rate_on_enemy": 0.0357,
+          "base_pick_rate": 0.0026
+        }
+      ],
+      "ability_texts": [
+        "환생의 피조물 (받는 물리 및 마법 대미지 대폭 감소)",
+        "해당 적을 저지한 유닛의 저지 가능 수 +1 (최대 +6)"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1303_mhshep_2",
+      "name": "흥분한 혼비스트",
+      "stage_count": 6,
+      "spec_explained_corr": -0.0169,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4146_nymph",
+          "name": "님프",
+          "log_lift": 2.3607,
+          "ridge_beta": 0.0442,
+          "combined_score": 4.1249,
+          "pick_rate_on_enemy": 0.1667,
+          "base_pick_rate": 0.0021
+        },
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 0.9584,
+          "ridge_beta": 0.0563,
+          "combined_score": 3.8966,
+          "pick_rate_on_enemy": 0.342,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_181_flower",
+          "name": "퍼퓨머",
+          "log_lift": 1.7253,
+          "ridge_beta": 0.043,
+          "combined_score": 3.6347,
+          "pick_rate_on_enemy": 0.1667,
+          "base_pick_rate": 0.0174
+        },
+        {
+          "char_id": "char_144_red",
+          "name": "레드",
+          "log_lift": 2.0724,
+          "ridge_beta": 0.0332,
+          "combined_score": 3.2986,
+          "pick_rate_on_enemy": 0.125,
+          "base_pick_rate": 0.0026
+        }
+      ],
+      "ability_texts": [
+        "초기 휴식 상태, 피격 시 주변의 다른 혼비스트와 함께 참전 상태로 돌입"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1283_sgkill",
+      "name": "패밀리 멸살자",
+      "stage_count": 13,
+      "spec_explained_corr": 0.0135,
+      "top_counter_ops": [
+        {
+          "char_id": "char_226_hmau",
+          "name": "훔",
+          "log_lift": 1.7443,
+          "ridge_beta": 0.0379,
+          "combined_score": 4.6196,
+          "pick_rate_on_enemy": 0.0769,
+          "base_pick_rate": 0.0011
+        },
+        {
+          "char_id": "char_1043_leizi2",
+          "name": "레이즈 더 썬더브링어",
+          "log_lift": 1.6701,
+          "ridge_beta": 0.0376,
+          "combined_score": 4.5414,
+          "pick_rate_on_enemy": 0.0769,
+          "base_pick_rate": 0.0023
+        },
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 1.2512,
+          "ridge_beta": 0.0355,
+          "combined_score": 4.0457,
+          "pick_rate_on_enemy": 0.0769,
+          "base_pick_rate": 0.0113
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 0.9897,
+          "ridge_beta": 0.0227,
+          "combined_score": 2.7259,
+          "pick_rate_on_enemy": 0.0769,
+          "base_pick_rate": 0.0192
+        }
+      ],
+      "ability_texts": [
+        "퍼지 타임 상태에서 자신을 강화시킨다",
+        "은신 효과 획득"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1007_slime_2",
+      "name": "원석충 α",
+      "stage_count": 38,
+      "spec_explained_corr": 0.0219,
+      "top_counter_ops": [
+        {
+          "char_id": "char_124_kroos",
+          "name": "크루스",
+          "log_lift": 1.1131,
+          "ridge_beta": 0.0757,
+          "combined_score": 5.1162,
+          "pick_rate_on_enemy": 0.2701,
+          "base_pick_rate": 0.0787
+        },
+        {
+          "char_id": "char_123_fang",
+          "name": "팽",
+          "log_lift": 1.1195,
+          "ridge_beta": 0.0426,
+          "combined_score": 3.2367,
+          "pick_rate_on_enemy": 0.2864,
+          "base_pick_rate": 0.0834
+        },
+        {
+          "char_id": "char_121_lava",
+          "name": "라바",
+          "log_lift": 1.6978,
+          "ridge_beta": 0.0352,
+          "combined_score": 3.2286,
+          "pick_rate_on_enemy": 0.1611,
+          "base_pick_rate": 0.0172
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": -0.4787,
+          "ridge_beta": 0.062,
+          "combined_score": 3.1989,
+          "pick_rate_on_enemy": 0.1669,
+          "base_pick_rate": 0.2786
+        }
+      ],
+      "ability_texts": []
+    },
+    {
+      "enemy_id": "enemy_1042_frostd",
+      "name": "프로스트",
+      "stage_count": 10,
+      "spec_explained_corr": 0.0245,
+      "top_counter_ops": [
+        {
+          "char_id": "char_293_thorns",
+          "name": "쏜즈",
+          "log_lift": 0.9172,
+          "ridge_beta": 0.0429,
+          "combined_score": 4.0231,
+          "pick_rate_on_enemy": 0.301,
+          "base_pick_rate": 0.1113
+        },
+        {
+          "char_id": "char_4138_narant",
+          "name": "나란투야",
+          "log_lift": 0.9343,
+          "ridge_beta": 0.0305,
+          "combined_score": 3.0851,
+          "pick_rate_on_enemy": 0.1184,
+          "base_pick_rate": 0.0374
+        },
+        {
+          "char_id": "char_281_popka",
+          "name": "포푸카",
+          "log_lift": 1.2853,
+          "ridge_beta": 0.0259,
+          "combined_score": 3.0051,
+          "pick_rate_on_enemy": 0.0749,
+          "base_pick_rate": 0.0099
+        },
+        {
+          "char_id": "char_4048_doroth",
+          "name": "도로시",
+          "log_lift": 1.8193,
+          "ridge_beta": 0.0174,
+          "combined_score": 2.7818,
+          "pick_rate_on_enemy": 0.1,
+          "base_pick_rate": 0.0036
+        }
+      ],
+      "ability_texts": [
+        "공중 유닛",
+        "주위 아군 유닛의 공격 속도 대폭 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1278_sgbow",
+      "name": "패밀리 석궁병",
+      "stage_count": 12,
+      "spec_explained_corr": 0.0394,
+      "top_counter_ops": [
+        {
+          "char_id": "char_150_snakek",
+          "name": "쿠오라",
+          "log_lift": 1.1143,
+          "ridge_beta": 0.0368,
+          "combined_score": 4.3125,
+          "pick_rate_on_enemy": 0.1124,
+          "base_pick_rate": 0.0268
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.0572,
+          "ridge_beta": 0.0229,
+          "combined_score": 2.9814,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_144_red",
+          "name": "레드",
+          "log_lift": 1.168,
+          "ridge_beta": 0.0134,
+          "combined_score": 2.1918,
+          "pick_rate_on_enemy": 0.0417,
+          "base_pick_rate": 0.0026
+        },
+        {
+          "char_id": "char_148_nearl",
+          "name": "니어",
+          "log_lift": 0.9273,
+          "ridge_beta": 0.0139,
+          "combined_score": 2.0413,
+          "pick_rate_on_enemy": 0.0671,
+          "base_pick_rate": 0.0175
+        }
+      ],
+      "ability_texts": [
+        "퍼지 타임 상태에서 공격이 마법 대미지로 변경"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1263_durbus_2",
+      "name": "경기용 비치 카",
+      "stage_count": 14,
+      "spec_explained_corr": 0.0472,
+      "top_counter_ops": [
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.742,
+          "ridge_beta": 0.0977,
+          "combined_score": 4.8693,
+          "pick_rate_on_enemy": 0.6016,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.7653,
+          "ridge_beta": 0.0789,
+          "combined_score": 4.0507,
+          "pick_rate_on_enemy": 0.4787,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_147_shining",
+          "name": "샤이닝",
+          "log_lift": 0.9309,
+          "ridge_beta": 0.0732,
+          "combined_score": 3.91,
+          "pick_rate_on_enemy": 0.2395,
+          "base_pick_rate": 0.0853
+        },
+        {
+          "char_id": "char_322_lmlee",
+          "name": "리",
+          "log_lift": 1.5491,
+          "ridge_beta": 0.0376,
+          "combined_score": 2.7593,
+          "pick_rate_on_enemy": 0.0714,
+          "base_pick_rate": 0.0034
+        }
+      ],
+      "ability_texts": [
+        "저지 가능 수가 3 이상인 유닛만 저지 가능",
+        "주변의 비리더 적을 승객으로 태우고 처치되면 승객들이 하차 (최대 3명)"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1015_litamr",
+      "name": "경기갑병",
+      "stage_count": 10,
+      "spec_explained_corr": 0.0517,
+      "top_counter_ops": [
+        {
+          "char_id": "char_311_mudrok",
+          "name": "머드락",
+          "log_lift": 0.8177,
+          "ridge_beta": 0.0348,
+          "combined_score": 3.5596,
+          "pick_rate_on_enemy": 0.1632,
+          "base_pick_rate": 0.0637
+        },
+        {
+          "char_id": "char_501_durin",
+          "name": "두린",
+          "log_lift": 1.6878,
+          "ridge_beta": 0.0178,
+          "combined_score": 2.6433,
+          "pick_rate_on_enemy": 0.119,
+          "base_pick_rate": 0.0098
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 1.7119,
+          "ridge_beta": 0.0122,
+          "combined_score": 2.1763,
+          "pick_rate_on_enemy": 0.1771,
+          "base_pick_rate": 0.0197
+        },
+        {
+          "char_id": "char_123_fang",
+          "name": "팽",
+          "log_lift": 1.2377,
+          "ridge_beta": 0.0142,
+          "combined_score": 2.0373,
+          "pick_rate_on_enemy": 0.3242,
+          "base_pick_rate": 0.0834
+        }
+      ],
+      "ability_texts": []
+    },
+    {
+      "enemy_id": "enemy_1096_ccwitch",
+      "name": "티아카우 주술사",
+      "stage_count": 7,
+      "spec_explained_corr": 0.0589,
+      "top_counter_ops": [
+        {
+          "char_id": "char_212_ansel",
+          "name": "안셀",
+          "log_lift": 0.9349,
+          "ridge_beta": 0.0325,
+          "combined_score": 4.1051,
+          "pick_rate_on_enemy": 0.1696,
+          "base_pick_rate": 0.0575
+        },
+        {
+          "char_id": "char_120_hibisc",
+          "name": "히비스커스",
+          "log_lift": 0.629,
+          "ridge_beta": 0.0271,
+          "combined_score": 3.324,
+          "pick_rate_on_enemy": 0.1239,
+          "base_pick_rate": 0.0591
+        },
+        {
+          "char_id": "char_502_nblade",
+          "name": "야토",
+          "log_lift": 0.5383,
+          "ridge_beta": 0.0197,
+          "combined_score": 2.4661,
+          "pick_rate_on_enemy": 0.0791,
+          "base_pick_rate": 0.0399
+        },
+        {
+          "char_id": "char_2023_ling",
+          "name": "링",
+          "log_lift": 0.835,
+          "ridge_beta": 0.0175,
+          "combined_score": 2.4415,
+          "pick_rate_on_enemy": 0.1436,
+          "base_pick_rate": 0.0538
+        }
+      ],
+      "ability_texts": [
+        "저지당하고 있을 때 방어력 증가, 근거리 공격 시 물리 대미지를 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1314_wdnjd_2",
+      "name": "길 찾는 밀정 리더",
+      "stage_count": 9,
+      "spec_explained_corr": 0.0599,
+      "top_counter_ops": [
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.8998,
+          "ridge_beta": 0.0508,
+          "combined_score": 4.1948,
+          "pick_rate_on_enemy": 0.3359,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_202_demkni",
+          "name": "사리아",
+          "log_lift": 0.558,
+          "ridge_beta": 0.0501,
+          "combined_score": 3.8301,
+          "pick_rate_on_enemy": 0.498,
+          "base_pick_rate": 0.2786
+        },
+        {
+          "char_id": "char_172_svrash",
+          "name": "실버애쉬",
+          "log_lift": 1.0288,
+          "ridge_beta": 0.0333,
+          "combined_score": 3.1609,
+          "pick_rate_on_enemy": 0.1486,
+          "base_pick_rate": 0.0435
+        },
+        {
+          "char_id": "char_003_kalts",
+          "name": "켈시",
+          "log_lift": 1.4354,
+          "ridge_beta": 0.0265,
+          "combined_score": 3.0969,
+          "pick_rate_on_enemy": 0.0882,
+          "base_pick_rate": 0.0096
+        }
+      ],
+      "ability_texts": [
+        "밀정",
+        "정체가 탄로나면 다음 공격의 공격력 대폭 상승"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1095_ccripr_2",
+      "name": "티아카우 리퍼",
+      "stage_count": 9,
+      "spec_explained_corr": 0.0621,
+      "top_counter_ops": [
+        {
+          "char_id": "char_293_thorns",
+          "name": "쏜즈",
+          "log_lift": 0.8566,
+          "ridge_beta": 0.0384,
+          "combined_score": 4.9481,
+          "pick_rate_on_enemy": 0.2824,
+          "base_pick_rate": 0.1113
+        },
+        {
+          "char_id": "char_172_svrash",
+          "name": "실버애쉬",
+          "log_lift": 1.0974,
+          "ridge_beta": 0.0303,
+          "combined_score": 4.212,
+          "pick_rate_on_enemy": 0.1602,
+          "base_pick_rate": 0.0435
+        },
+        {
+          "char_id": "char_1026_gvial2",
+          "name": "가비알 디 인빈서블",
+          "log_lift": 1.6042,
+          "ridge_beta": 0.0199,
+          "combined_score": 3.427,
+          "pick_rate_on_enemy": 0.1788,
+          "base_pick_rate": 0.024
+        },
+        {
+          "char_id": "char_1028_texas2",
+          "name": "텍사스 디 오메르토사",
+          "log_lift": 1.8727,
+          "ridge_beta": 0.0138,
+          "combined_score": 2.9396,
+          "pick_rate_on_enemy": 0.1118,
+          "base_pick_rate": 0.0045
+        }
+      ],
+      "ability_texts": [
+        "공격할 때마다 목표의 방어력이 감소"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1316_wdpjd",
+      "name": "무장한 밀정",
+      "stage_count": 6,
+      "spec_explained_corr": 0.0663,
+      "top_counter_ops": [
+        {
+          "char_id": "char_102_texas",
+          "name": "텍사스",
+          "log_lift": 1.2952,
+          "ridge_beta": 0.0813,
+          "combined_score": 6.7636,
+          "pick_rate_on_enemy": 0.4849,
+          "base_pick_rate": 0.1219
+        },
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.9542,
+          "ridge_beta": 0.0603,
+          "combined_score": 5.0127,
+          "pick_rate_on_enemy": 0.3555,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_1032_excu2",
+          "name": "이그제큐터 디 엑스 포에데레",
+          "log_lift": 1.7138,
+          "ridge_beta": 0.0253,
+          "combined_score": 3.0598,
+          "pick_rate_on_enemy": 0.0833,
+          "base_pick_rate": 0.0027
+        },
+        {
+          "char_id": "char_133_mm",
+          "name": "메이",
+          "log_lift": 1.7855,
+          "ridge_beta": 0.0197,
+          "combined_score": 2.7125,
+          "pick_rate_on_enemy": 0.0944,
+          "base_pick_rate": 0.0034
+        }
+      ],
+      "ability_texts": [
+        "밀정"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1288_duskls",
+      "name": "더블린 불꽃 전사",
+      "stage_count": 15,
+      "spec_explained_corr": 0.0698,
+      "top_counter_ops": [
+        {
+          "char_id": "char_209_ardign",
+          "name": "카디건",
+          "log_lift": 1.0265,
+          "ridge_beta": 0.0408,
+          "combined_score": 4.1682,
+          "pick_rate_on_enemy": 0.0845,
+          "base_pick_rate": 0.0206
+        },
+        {
+          "char_id": "char_120_hibisc",
+          "name": "히비스커스",
+          "log_lift": 0.5446,
+          "ridge_beta": 0.0444,
+          "combined_score": 4.0264,
+          "pick_rate_on_enemy": 0.1127,
+          "base_pick_rate": 0.0591
+        },
+        {
+          "char_id": "char_436_whispr",
+          "name": "위스퍼레인",
+          "log_lift": 1.5347,
+          "ridge_beta": 0.0332,
+          "combined_score": 4.0116,
+          "pick_rate_on_enemy": 0.0667,
+          "base_pick_rate": 0.0026
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 0.8821,
+          "ridge_beta": 0.0359,
+          "combined_score": 3.6458,
+          "pick_rate_on_enemy": 0.0688,
+          "base_pick_rate": 0.0197
+        }
+      ],
+      "ability_texts": [
+        "불타는 갈대밭 근처에서 공격 시 추가로 소각 손상을 입힘",
+        "쓰러질 시 5회 대미지를 받아야 사라지는 <원한의 잔불>이 되며 일시적으로 은신 효과 획득, 일정 시간 후 부활"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1079_sotisp",
+      "name": "유격대 저격수",
+      "stage_count": 21,
+      "spec_explained_corr": 0.0744,
+      "top_counter_ops": [
+        {
+          "char_id": "char_151_myrtle",
+          "name": "머틀",
+          "log_lift": 0.4438,
+          "ridge_beta": 0.0611,
+          "combined_score": 5.2546,
+          "pick_rate_on_enemy": 0.2837,
+          "base_pick_rate": 0.1766
+        },
+        {
+          "char_id": "char_112_siege",
+          "name": "시즈",
+          "log_lift": 1.4855,
+          "ridge_beta": 0.0289,
+          "combined_score": 3.6245,
+          "pick_rate_on_enemy": 0.2234,
+          "base_pick_rate": 0.039
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 0.5924,
+          "ridge_beta": 0.0348,
+          "combined_score": 3.2919,
+          "pick_rate_on_enemy": 0.2204,
+          "base_pick_rate": 0.1152
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.1203,
+          "ridge_beta": 0.0357,
+          "combined_score": 2.9443,
+          "pick_rate_on_enemy": 0.2441,
+          "base_pick_rate": 0.2147
+        }
+      ],
+      "ability_texts": [
+        "강화를 받을 시 추가로 1명의 목표를 더 공격한다."
+      ]
+    },
+    {
+      "enemy_id": "enemy_1028_mocock",
+      "name": "화염병 투척병",
+      "stage_count": 22,
+      "spec_explained_corr": 0.0754,
+      "top_counter_ops": [
+        {
+          "char_id": "char_123_fang",
+          "name": "팽",
+          "log_lift": 1.4751,
+          "ridge_beta": 0.067,
+          "combined_score": 4.4241,
+          "pick_rate_on_enemy": 0.4151,
+          "base_pick_rate": 0.0834
+        },
+        {
+          "char_id": "char_122_beagle",
+          "name": "비글",
+          "log_lift": 1.6019,
+          "ridge_beta": 0.0547,
+          "combined_score": 3.8444,
+          "pick_rate_on_enemy": 0.2765,
+          "base_pick_rate": 0.0437
+        },
+        {
+          "char_id": "char_212_ansel",
+          "name": "안셀",
+          "log_lift": 1.4808,
+          "ridge_beta": 0.0506,
+          "combined_score": 3.5541,
+          "pick_rate_on_enemy": 0.3037,
+          "base_pick_rate": 0.0575
+        },
+        {
+          "char_id": "char_208_melan",
+          "name": "멜란사",
+          "log_lift": 1.8342,
+          "ridge_beta": 0.0453,
+          "combined_score": 3.4781,
+          "pick_rate_on_enemy": 0.2021,
+          "base_pick_rate": 0.0197
+        }
+      ],
+      "ability_texts": []
+    },
+    {
+      "enemy_id": "enemy_1395_dhxts_2",
+      "name": "강력한 필드무스",
+      "stage_count": 13,
+      "spec_explained_corr": 0.0766,
+      "top_counter_ops": [
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 0.9505,
+          "ridge_beta": 0.0644,
+          "combined_score": 5.3391,
+          "pick_rate_on_enemy": 0.3521,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_264_f12yin",
+          "name": "마운틴",
+          "log_lift": 0.7923,
+          "ridge_beta": 0.0429,
+          "combined_score": 3.6998,
+          "pick_rate_on_enemy": 0.3001,
+          "base_pick_rate": 0.1277
+        },
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 1.3311,
+          "ridge_beta": 0.0356,
+          "combined_score": 3.6668,
+          "pick_rate_on_enemy": 0.0846,
+          "base_pick_rate": 0.0113
+        },
+        {
+          "char_id": "char_4133_logos",
+          "name": "로고스",
+          "log_lift": 0.3515,
+          "ridge_beta": 0.039,
+          "combined_score": 3.0339,
+          "pick_rate_on_enemy": 0.17,
+          "base_pick_rate": 0.1152
+        }
+      ],
+      "ability_texts": [
+        "주변의 차단 밸브를 공격",
+        "병해에 오염된 논밭에서 은신 효과 획득"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1092_mdgint",
+      "name": "머드락의 거대 석상",
+      "stage_count": 13,
+      "spec_explained_corr": 0.0809,
+      "top_counter_ops": [
+        {
+          "char_id": "char_109_fmout",
+          "name": "기타노",
+          "log_lift": 1.664,
+          "ridge_beta": 0.0422,
+          "combined_score": 3.9673,
+          "pick_rate_on_enemy": 0.0835,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_4010_etlchi",
+          "name": "엔텔레키아",
+          "log_lift": 1.6327,
+          "ridge_beta": 0.0402,
+          "combined_score": 3.8141,
+          "pick_rate_on_enemy": 0.0769,
+          "base_pick_rate": 0.003
+        },
+        {
+          "char_id": "char_236_rope",
+          "name": "로프",
+          "log_lift": 1.4062,
+          "ridge_beta": 0.03,
+          "combined_score": 2.9951,
+          "pick_rate_on_enemy": 0.0668,
+          "base_pick_rate": 0.0051
+        },
+        {
+          "char_id": "char_451_robin",
+          "name": "로빈",
+          "log_lift": 1.5154,
+          "ridge_beta": 0.0239,
+          "combined_score": 2.6935,
+          "pick_rate_on_enemy": 0.0561,
+          "base_pick_rate": 0.0006
+        }
+      ],
+      "ability_texts": []
+    },
+    {
+      "enemy_id": "enemy_1396_dhdts_2",
+      "name": "필드무스 용사",
+      "stage_count": 7,
+      "spec_explained_corr": 0.0816,
+      "top_counter_ops": [
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 1.792,
+          "ridge_beta": 0.0452,
+          "combined_score": 4.5474,
+          "pick_rate_on_enemy": 0.1429,
+          "base_pick_rate": 0.0113
+        },
+        {
+          "char_id": "char_180_amgoat",
+          "name": "에이야퍄들라",
+          "log_lift": 0.8159,
+          "ridge_beta": 0.0551,
+          "combined_score": 4.4641,
+          "pick_rate_on_enemy": 0.5044,
+          "base_pick_rate": 0.2147
+        },
+        {
+          "char_id": "char_2025_shu",
+          "name": "슈",
+          "log_lift": 1.0982,
+          "ridge_beta": 0.0493,
+          "combined_score": 4.2867,
+          "pick_rate_on_enemy": 0.4106,
+          "base_pick_rate": 0.1269
+        },
+        {
+          "char_id": "char_4042_lumen",
+          "name": "루멘",
+          "log_lift": 1.1831,
+          "ridge_beta": 0.0408,
+          "combined_score": 3.7631,
+          "pick_rate_on_enemy": 0.1948,
+          "base_pick_rate": 0.0493
+        }
+      ],
+      "ability_texts": [
+        "저지 가능 수가 3 이상인 유닛만 저지 가능",
+        "대미지를 받으면 질주하며, 이동 속도가 일시적으로 대폭 증가",
+        "차단 밸브를 지나칠 때 밸브에 대량의 대미지를 입힘"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1424_lrboom",
+      "name": "악성 분진 원석충",
+      "stage_count": 7,
+      "spec_explained_corr": 0.082,
+      "top_counter_ops": [
+        {
+          "char_id": "char_4010_etlchi",
+          "name": "엔텔레키아",
+          "log_lift": 2.1734,
+          "ridge_beta": 0.0439,
+          "combined_score": 4.6358,
+          "pick_rate_on_enemy": 0.1429,
+          "base_pick_rate": 0.003
+        },
+        {
+          "char_id": "char_109_fmout",
+          "name": "기타노",
+          "log_lift": 1.9358,
+          "ridge_beta": 0.0347,
+          "combined_score": 3.8131,
+          "pick_rate_on_enemy": 0.1143,
+          "base_pick_rate": 0.0037
+        },
+        {
+          "char_id": "char_150_snakek",
+          "name": "쿠오라",
+          "log_lift": 1.2004,
+          "ridge_beta": 0.0375,
+          "combined_score": 3.504,
+          "pick_rate_on_enemy": 0.1238,
+          "base_pick_rate": 0.0268
+        },
+        {
+          "char_id": "char_141_nights",
+          "name": "헤이즈",
+          "log_lift": 1.8111,
+          "ridge_beta": 0.0268,
+          "combined_score": 3.1612,
+          "pick_rate_on_enemy": 0.0857,
+          "base_pick_rate": 0.0015
+        }
+      ],
+      "ability_texts": [
+        "사망 시 주변 아군 유닛에게 물리 대미지를 입히고, 오리지늄 오염 구역 생성",
+        "활성 오리지늄 폭풍에 삼켜지며 폭풍을 증폭"
+      ]
+    },
+    {
+      "enemy_id": "enemy_1251_lysyta",
+      "name": "Dor-1호 실패작",
+      "stage_count": 9,
+      "spec_explained_corr": 0.0858,
+      "top_counter_ops": [
+        {
+          "char_id": "char_108_silent",
+          "name": "사일런스",
+          "log_lift": 1.7726,
+          "ridge_beta": 0.0373,
+          "combined_score": 4.8456,
+          "pick_rate_on_enemy": 0.1398,
+          "base_pick_rate": 0.0113
+        },
+        {
+          "char_id": "char_210_stward",
+          "name": "스튜어드",
+          "log_lift": 1.573,
+          "ridge_beta": 0.0349,
+          "combined_score": 4.4592,
+          "pick_rate_on_enemy": 0.1497,
+          "base_pick_rate": 0.0192
+        },
+        {
+          "char_id": "char_150_snakek",
+          "name": "쿠오라",
+          "log_lift": 1.23,
+          "ridge_beta": 0.0283,
+          "combined_score": 3.5787,
+          "pick_rate_on_enemy": 0.128,
+          "base_pick_rate": 0.0268
+        },
+        {
+          "char_id": "char_4188_confes",
+          "name": "CONFESS-47",
+          "log_lift": 1.5476,
+          "ridge_beta": 0.0213,
+          "combined_score": 3.2009,
+          "pick_rate_on_enemy": 0.0858,
+          "base_pick_rate": 0.0065
+        }
+      ],
+      "ability_texts": [
+        "비활성화된 <R 시리즈 기동 장갑>에 부딪칠 경우 기동 장갑의 SP 일정량 회복"
+      ]
+    }
+  ]
+}

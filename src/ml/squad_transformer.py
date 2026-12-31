@@ -500,12 +500,8 @@ def compute_loadout_stage_capabilities(
     c_gimm = 0.0
     if e.stealth_count > 0 and f["cap_stealth_reveal"] >= 0.5:
         c_gimm += 0.95
-    if e.silenceable_enemy_count > 0:
-        kit_txt = (lo.skill.description if lo.skill else "") + " " + " ".join(
-            tal.description for tal in op.talents
-        )
-        if "특수 능력 무효화" in kit_txt or "침묵" in kit_txt:
-            c_gimm += 0.85
+    if e.silenceable_enemy_count > 0 and f.get("cap_silence", 0.0) >= 0.5:
+        c_gimm += 0.85
     if t.hole_tiles >= 2 and e.light_enemy_count >= 3 and f["cap_shift"] >= 0.5:
         c_gimm += 0.85
     if e.elemental_enemy_count > 0 and f["cap_elemental_heal"] >= 0.5:

@@ -13,7 +13,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +33,12 @@ from src.core.config import (
 )
 
 GITHUB_API_BASE = "https://api.github.com"
+GITHUB_WEB_BASE = "https://github.com"
 GITHUB_RAW_BASE = "https://raw.githubusercontent.com"
 USER_AGENT = "Stonefish-Gamedata-Sync/1.0"
 REQUEST_TIMEOUT_SEC = 60
+_SHA40_RE = re.compile(r"\b([0-9a-f]{40})\b", re.IGNORECASE)
+_ATOM_NS = {"a": "http://www.w3.org/2005/Atom"}
 
 
 @dataclass(frozen=True)
@@ -76,19 +82,85 @@ def compute_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _fetch_latest_commit_from_atom(repo: str, branch: str) -> tuple[str, str]:
+    """Fallback: fetch latest commit (sha, updated_iso) from GitHub's Atom feed."""
+    url = f"{GITHUB_WEB_BASE}/{repo}/commits/{branch}.atom"
+    resp = requests.get(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/atom+xml, application/xml"},
+        timeout=REQUEST_TIMEOUT_SEC,
+    )
+    resp.raise_for_status()
+    root = ET.fromstring(resp.text)
+    entry = root.find("a:entry", _ATOM_NS)
+    if entry is None:
+        raise ValueError(f"No <entry> found in Atom feed: {url}")
+
+    sha = ""
+    id_el = entry.find("a:id", _ATOM_NS)
+    if id_el is not None and id_el.text:
+        m = _SHA40_RE.search(id_el.text)
+        if m:
+            sha = m.group(1).lower()
+    if not sha:
+        for link_el in entry.findall("a:link", _ATOM_NS):
+            href = link_el.attrib.get("href", "")
+            m = re.search(r"/commit/([0-9a-f]{40})", href, re.IGNORECASE)
+            if m:
+                sha = m.group(1).lower()
+                break
+    if not sha:
+        raise ValueError(f"Could not extract commit SHA from Atom feed: {url}")
+
+    updated_el = entry.find("a:updated", _ATOM_NS)
+    committed_at = updated_el.text.strip() if (updated_el is not None and updated_el.text) else ""
+    return sha, committed_at
+
+
+def _fetch_latest_commit_from_git(repo: str, branch: str) -> tuple[str, str]:
+    """Secondary fallback: resolve branch HEAD SHA via `git ls-remote`."""
+    remote_url = f"{GITHUB_WEB_BASE}/{repo}.git"
+    ref = f"refs/heads/{branch}"
+    proc = subprocess.run(
+        ["git", "ls-remote", remote_url, ref],
+        capture_output=True,
+        text=True,
+        timeout=REQUEST_TIMEOUT_SEC,
+        check=True,
+    )
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if parts and _SHA40_RE.fullmatch(parts[0]):
+            return parts[0].lower(), ""
+    raise ValueError(f"Could not extract commit SHA from git ls-remote {remote_url} {ref}")
+
+
 def fetch_latest_commit(repo: str, branch: str) -> tuple[str, str]:
     """Return (commit_sha, committed_at_iso) for the upstream branch HEAD."""
     url = f"{GITHUB_API_BASE}/repos/{repo}/commits/{branch}"
-    resp = requests.get(url, headers=_build_headers(), timeout=REQUEST_TIMEOUT_SEC)
-    resp.raise_for_status()
-    payload = resp.json()
-    sha = payload["sha"]
-    committed_at = (
-        payload.get("commit", {}).get("committer", {}).get("date")
-        or payload.get("commit", {}).get("author", {}).get("date")
-        or ""
-    )
-    return sha, committed_at
+    try:
+        resp = requests.get(url, headers=_build_headers(), timeout=REQUEST_TIMEOUT_SEC)
+        if resp.status_code in (403, 429):
+            raise requests.HTTPError(
+                f"{resp.status_code} throttled/forbidden for {url}", response=resp
+            )
+        resp.raise_for_status()
+        payload = resp.json()
+        sha = payload["sha"]
+        committed_at = (
+            payload.get("commit", {}).get("committer", {}).get("date")
+            or payload.get("commit", {}).get("author", {}).get("date")
+            or ""
+        )
+        return sha, committed_at
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        if status not in (403, 429):
+            raise
+    try:
+        return _fetch_latest_commit_from_atom(repo, branch)
+    except Exception:
+        return _fetch_latest_commit_from_git(repo, branch)
 
 
 def build_raw_url(repo: str, commit_sha: str, file_path: str) -> str:

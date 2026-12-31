@@ -148,6 +148,7 @@ class SimRouteStep:
     wait_sec: float = 0.0
     teleport_jump: bool = False
     wait_until_play_time: float = 0.0
+    is_checkpoint: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,12 @@ class StageRuneModifiers:
     char_cost_add_rules: tuple[tuple[str, str, float], ...] = ()  # (prof_mask, buildable_mask, delta)
     char_block_rules: tuple[tuple[str, str, int], ...] = ()  # (prof_mask, buildable_mask, delta)
     char_skill_cd_rules: tuple[tuple[str, str, str, float], ...] = ()  # (prof_mask, buildable_mask, char_filter, scale)
+    char_attr_mul_rules: tuple[tuple[str, str, str, str, float], ...] = ()  # (prof_mask, buildable_mask, char_filter, attr, mul)
+    char_attr_add_rules: tuple[tuple[str, str, str, str, float], ...] = ()  # (prof_mask, buildable_mask, char_filter, attr, add)
+    global_squad_num_limit: int | None = None
+    token_cnt_deltas: tuple[tuple[str, int], ...] = ()  # (trap_or_token_id, delta)
+    ally_sp_recovery_mul: float = 1.0
+    deploy_damage_ratio: float = 0.0
     enemy_mul: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> attr -> mul
     enemy_add: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> attr -> add
     enemy_range_mul: dict[str, float] = field(default_factory=dict)
@@ -206,8 +213,71 @@ class StageRuneModifiers:
     enemy_skill_cd_mul: dict[str, float] = field(default_factory=dict)
     enemy_skill_init_cd_mul: dict[str, float] = field(default_factory=dict)
     enemy_boom_mul: float = 1.0
+    enemy_bb_add: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> field -> add
+    enemy_bb_mul: dict[str, dict[str, float]] = field(default_factory=dict)  # enemy_id ("" = all) -> field -> mul
     enemy_replace: dict[str, str] = field(default_factory=dict)  # src_enemy_id -> dst_enemy_id
     enemy_dynamic_abilities: dict[str, tuple[str, ...]] = field(default_factory=dict)  # enemy_id ("" = all) -> ability keys
+    enemy_skill_radius_mul: dict[str, float] = field(default_factory=dict)
+    # Wave g6 stage environment modifiers (`env_system_new` / `env_gbuff_new` / `cbuff_max_cost`)
+    avalanche_env: bool = False
+    avalanche_enemy_dmg: float = 5000.0
+    avalanche_char_dmg_fail: float = 5000.0
+    avalanche_char_dmg_ok: float = 750.0
+    avalanche_stun_sec: float = 10.0
+    avalanche_char_sp: float = 3.0
+    steam_env: bool = False
+    steam_ally_dmg_res: float = 0.75
+    steam_pink_ally_dps: float = 0.0
+    steam_pink_ep: float = 350.0
+    steam_pink_enemy_dmg_scale: float = 1.5
+    carnival_env: bool = False
+    fountain_env: bool = False
+    audio_phases: tuple[tuple[int, float], ...] = ()
+    # Wave g12 event environment modifiers
+    prism_env: bool = False  # act35side / act1break env_017_act35side
+    prism_enemy_aspd_debuff: float = -60.0
+    babel_env: bool = False  # act33side env_012_act33side
+    babel_stun_sec: float = 10.0
+    mujica_light_env: bool = False  # act45side env_034_act45side_light
+    mujica_light_duration: float = 75.0
+    mujica_ally_aspd_buff: float = 0.0
+    mujica_enemy_aspd_buff: float = 0.0
+    mujica_enemy_ms_buff: float = 0.0
+    print_env: bool = False  # act49side env_037_act49side_print_manager
+    print_init_cd: float = 25.0
+    print_cd: float = 40.0
+    print_enemy_dmg: float = 3000.0
+    print_ally_dmg: float = 1000.0
+    forest_env: bool = False  # act41side env_026_act41side
+    theater_env: bool = False  # act43side env_031_act43side
+    theater_speed_scale: float = 0.1
+    fate_env: bool = False
+    fate_init_score: float = 0.0
+    fate_total_score: float = 200.0
+    fate_duration: float = 35.0
+    fate_respawn_mult: float = 0.1
+    fate_sp_bonus: float = 100.0
+    fate_cost_delta: float = -99.0
+    sleep_env: bool = False
+    enemy_cancelable_def_buff: float = 0.0
+    main16_env: bool = False
+    farm_pollute_env: bool = False
+    farm_regen_hps: float = 50.0
+    farm_blight_dps: float = 20.0
+    farm_init_polluted: tuple[tuple[int, int], ...] = ()
+    dynamic_max_cost_init: float = 0.0
+    dynamic_max_cost_ceil: float = 0.0
+    # Wave g9 stage environment & tile blackboard rune modifiers
+    night_map_env: bool = False
+    magic_circuit_env: bool = False
+    magic_circuit_out_sp_ratio: float = -0.5
+    magic_circuit_in_sp_ratio: float = 0.5
+    tile_bb_mul: dict[str, dict[str, float]] = field(default_factory=dict)
+    tile_bb_add: dict[str, dict[str, float]] = field(default_factory=dict)
+    tile_bb_assign: dict[str, dict[str, float]] = field(default_factory=dict)
+    tile_bb_loc_mul: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
+    tile_bb_loc_add: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
+    tile_bb_loc_assign: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
     # Authentic `globalBuffs` (toxic mist `periodic_damage`, DP-on-kill `kill_to_add_cost`)
     global_periodic_true_dps: float = 0.0
     global_kill_dp_gain: float = 0.0
@@ -215,6 +285,10 @@ class StageRuneModifiers:
     enabled_hidden_groups: frozenset[str] = frozenset()
     disabled_hidden_groups: frozenset[str] = frozenset()
     predef_enable_overrides: dict[str, bool] = field(default_factory=dict)
+    # Automatically populated by `_parse_stage_runes` (SSOT: no separate manual list!)
+    unhandled_runes: tuple[str, ...] = ()
+    soft_unhandled_runes: tuple[str, ...] = ()
+    stub_runes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -224,6 +298,7 @@ class StageBattleSchedule:
     waves: tuple[SimWaveSpec, ...] = ()
     runes: StageRuneModifiers = field(default_factory=StageRuneModifiers)
     predef_unlock_times: dict[str, float] = field(default_factory=dict)
+    predef_unlock_wave: dict[str, tuple[int, float]] = field(default_factory=dict)
     branch_spawns: dict[str, list[SimSpawnEvent]] = field(default_factory=dict)
 
 

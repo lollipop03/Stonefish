@@ -1057,7 +1057,21 @@ def _extract_kit_profile(
         )
         else 0.0
     )
-    cap_stealth = 1.0 if _has_any("은신", "위장", "隐匿", "迷彩", "Invisibility", "Camouflage") else 0.0
+    cap_stealth = (
+        1.0
+        if _has_any(
+            "은신 효과 무효화",
+            "은신 무효화",
+            "은신 해제",
+            "은신을 해제",
+            "은신 상태의 적",
+            "은신 감지",
+            "反隐",
+            "隐匿失效",
+            "隐匿效果失效",
+        )
+        else 0.0
+    )
     cap_surv = (
         1.0
         if (
@@ -1324,22 +1338,60 @@ def _load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _merge_dict_fallback(primary: dict[str, Any], fallback: dict[str, Any], *, nested: bool = False) -> None:
+    """Merge missing keys from `fallback` into `primary` strictly via `setdefault` (never overwrites)."""
+    for k, v in fallback.items():
+        if k not in primary:
+            primary[k] = v
+        elif nested and isinstance(primary[k], dict) and isinstance(v, dict):
+            for sk, sv in v.items():
+                primary[k].setdefault(sk, sv)
+
+
+def load_merged_excel_json(
+    filename: str,
+    *,
+    data_dir: Path = DATA_DIR,
+    server: str = "kr",
+    nested: bool = False,
+    fallback_servers: tuple[str, ...] = ("cn",),
+) -> dict[str, Any]:
+    """Load an excel JSON table from `server` and fill missing entries from `fallback_servers`."""
+    excel_dir = data_dir / server / "gamedata" / "excel"
+    primary = _load_json(excel_dir / filename)
+    use_nested = nested or (filename == "uniequip_table.json")
+    for fb in fallback_servers:
+        if fb == server:
+            continue
+        fb_path = data_dir / fb / "gamedata" / "excel" / filename
+        if not fb_path.exists():
+            continue
+        try:
+            fb_data = json.loads(fb_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(primary, dict) and isinstance(fb_data, dict):
+            _merge_dict_fallback(primary, fb_data, nested=use_nested)
+    return primary
+
+
 def parse_operators_from_cache(
     *,
     data_dir: Path = DATA_DIR,
     lock_path: Path = LOCK_FILE,
     server: str | None = None,
 ) -> list[OperatorStats]:
-    """Load synced JSON tables for the configured server and return validated OperatorStats."""
+    """Load synced JSON tables for the configured server (with CN fallback) and return validated OperatorStats."""
     lock_data = load_lock(lock_path)
     target_server = server or lock_data.get("server", "kr")
-    excel_dir = data_dir / target_server / "gamedata" / "excel"
 
-    character_table = _load_json(excel_dir / "character_table.json")
-    range_table = _load_json(excel_dir / "range_table.json")
-    skill_table = _load_json(excel_dir / "skill_table.json")
-    uniequip_table = _load_json(excel_dir / "uniequip_table.json")
-    battle_equip_table = _load_json(excel_dir / "battle_equip_table.json")
+    character_table = load_merged_excel_json("character_table.json", data_dir=data_dir, server=target_server)
+    range_table = load_merged_excel_json("range_table.json", data_dir=data_dir, server=target_server)
+    skill_table = load_merged_excel_json("skill_table.json", data_dir=data_dir, server=target_server)
+    uniequip_table = load_merged_excel_json(
+        "uniequip_table.json", data_dir=data_dir, server=target_server, nested=True
+    )
+    battle_equip_table = load_merged_excel_json("battle_equip_table.json", data_dir=data_dir, server=target_server)
 
     return parse_operators_from_tables(
         character_table,

@@ -49,6 +49,15 @@ def load_range_table(
     if not path.exists():
         return {}
     raw = json.loads(path.read_text(encoding="utf-8"))
+    cn_path = data_dir / "cn" / "gamedata" / "excel" / "range_table.json"
+    if cn_path.exists() and cn_path.resolve() != path.resolve():
+        try:
+            cn_raw = json.loads(cn_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(cn_raw, dict):
+                for rid, entry in cn_raw.items():
+                    raw.setdefault(rid, entry)
+        except Exception:
+            pass
     table: dict[str, tuple[tuple[int, int], ...]] = {}
     for rid, entry in raw.items():
         if not isinstance(entry, dict):

@@ -53,6 +53,70 @@ VALID_LOADOUT_MODES: tuple[LoadoutVectorMode, ...] = (
 
 _LOADOUT_QUERY_RE = re.compile(r"^(.+?)(?:\s*#\s*|\s+)[sS](\d)$")
 
+_STEALTH_REVEAL_RE = re.compile(
+    r"은신\s*(?:효과\s*)?(?:무효화|해제|감지)|은신을\s*(?:해제|무효화)|은신\s*상태(?:의\s*적|를?\s*무효화)|"
+    r"反隐|隐匿(?:效果)?失效|使[^。\n]{0,10}隐匿失效|"
+    r"(?:reveal|disable|negate|remove|ignore)s?\s+(?:enemy\s+)?(?:invisibility|stealth)",
+    re.IGNORECASE,
+)
+_SELF_STEALTH_RE = re.compile(
+    r"은신|위장|隐匿|迷彩|invisibility|camouflage|\bstealth\b",
+    re.IGNORECASE,
+)
+_SILENCE_RE = re.compile(
+    r"특수\s*능력(?:을|이)?\s*[^.\n]{0,12}무효화|침묵|失去特殊能力|沉默|\bsilence\b",
+    re.IGNORECASE,
+)
+_STATUS_RESIST_RE = re.compile(
+    r"(?<!마법\s)(?<!마법)저항(?:\s*효과|\s*획득|\s*부여|을|이|,|\.|$)|"
+    r"상태\s*이상(?:을|의)?\s*(?:해제|회복|면역)|"
+    r"抵抗|解除[^。\n]{0,8}异常状态|status\s*resistance|remove[^.\n]{0,12}status",
+    re.IGNORECASE,
+)
+_IMMORTAL_RE = re.compile(
+    r"HP(?:가|를)?\s*(?:최소\s*)?1(?:\s*이하로|\s*유지)|퇴각하지\s*않|치명상을\s*입을\s*경우|"
+    r"대미지를\s*받지\s*않|무적|锁血|不退场|无法被击倒|无敌|cannot\s*fall\s*below\s*1",
+    re.IGNORECASE,
+)
+_SHIELD_RE = re.compile(
+    r"실드|보호막|배리어|护盾|屏障|\bshield\b|\bbarrier\b",
+    re.IGNORECASE,
+)
+_DEF_IGNORE_RE = re.compile(
+    r"방어력(?:을|의)?\s*[^.\n]{0,14}무시|无视[^。\n]{0,8}防御|ignore[^.\n]{0,12}def",
+    re.IGNORECASE,
+)
+_RES_IGNORE_RE = re.compile(
+    r"마법\s*저항(?:을|의)?\s*[^.\n]{0,14}무시|无视[^。\n]{0,8}法术抗性|ignore[^.\n]{0,12}(?:arts\s*)?res",
+    re.IGNORECASE,
+)
+
+
+def text_has_stealth_reveal(text: str) -> bool:
+    """True when operator kit text disables/reveals enemy stealth (excludes self-stealth)."""
+    return bool(text and _STEALTH_REVEAL_RE.search(text))
+
+
+def text_has_self_stealth(text: str) -> bool:
+    """True when operator kit text grants self stealth or camouflage."""
+    if not text:
+        return False
+    cleaned = _STEALTH_REVEAL_RE.sub("", text)
+    cleaned = re.sub(r"적(?:의)?\s*은신", "", cleaned)
+    return bool(_SELF_STEALTH_RE.search(cleaned))
+
+
+def text_has_silence(text: str) -> bool:
+    """True when operator kit text silences / nullifies enemy special abilities."""
+    return bool(text and _SILENCE_RE.search(text))
+
+
+def text_has_status_resist(text: str, sub_profession_id: str = "") -> bool:
+    """True when operator grants or possesses status resistance / status cleanse."""
+    if (sub_profession_id or "").lower() == "healer":
+        return True
+    return bool(text and _STATUS_RESIST_RE.search(text))
+
 
 @dataclass(frozen=True)
 class OperatorLoadout:
@@ -190,13 +254,27 @@ def build_loadout_record(
     sub_id = (op.sub_profession_id or "").lower()
     trait_bb = op.trait_blackboard or {}
 
-    cap_arts = 1.0 if (ev.damage_type == "ARTS" or _has("마법 대미지", "마법 피해")) else 0.0
-    cap_true = 1.0 if (ev.damage_type == "TRUE" or _has("트루 대미지")) else 0.0
+    cap_arts = 1.0 if (ev.damage_type == "ARTS" or _has("마법 대미지", "마법 피해", "法术伤害")) else 0.0
+    cap_true = 1.0 if (ev.damage_type == "TRUE" or _has("트루 대미지", "真实伤害")) else 0.0
     cap_elem = (
         1.0
         if (
             ev.damage_type == "ELEMENTAL"
-            or _has("원소 피해", "원소 대미지", "원소 손상", "쇠약 피해", "신경 손상", "소각 피해", "침식 피해")
+            or _has(
+                "원소 피해",
+                "원소 대미지",
+                "원소 손상",
+                "쇠약 피해",
+                "신경 손상",
+                "소각 피해",
+                "침식 피해",
+                "元素损伤",
+                "元素伤害",
+                "凋亡损伤",
+                "神经损伤",
+                "灼燃损伤",
+                "侵蚀损伤",
+            )
         )
         else 0.0
     )
@@ -228,7 +306,7 @@ def build_loadout_record(
         if (
             ev.damage_type == "HEAL"
             or hybrid_healer > 0.0
-            or _has("아군을 치료", "아군의 HP를", "아군 유닛의 HP 회복", "주변 아군 오퍼레이터의 HP 회복")
+            or _has("아군을 치료", "아군의 HP를", "아군 유닛의 HP 회복", "주변 아군 오퍼레이터의 HP 회복", "治疗友方", "恢复生命值")
         )
         else 0.0
     )
@@ -237,25 +315,47 @@ def build_loadout_record(
         if (
             ev.max_targets >= 2
             or inact.inactive_max_targets >= 2
-            or _has("범위 내 모든 적", "주위 모든 적", "주변의 모든 적", "광역", "동시에 목표", "저지하고 있는 모든 적")
+            or _has(
+                "범위 내 모든 적",
+                "주위 모든 적",
+                "주변의 모든 적",
+                "광역",
+                "동시에 목표",
+                "저지하고 있는 모든 적",
+                "群体",
+                "所有敌人",
+                "同时攻击",
+                "阻挡的所有敌人",
+            )
         )
         else 0.0
     )
+    cap_cc_stun = 1.0 if ("stun" in skill_bb or _has("기절", "晕眩", "Stun", "stun")) else 0.0
+    cap_cc_bind = 1.0 if ("bind" in skill_bb or _has("속박", "束缚", "Bind", "bind")) else 0.0
+    cap_cc_freeze = 1.0 if _has("빙결", "냉기", "冻结", "寒冷", "Freeze", "Cold") else 0.0
+    cap_cc_sleep = 1.0 if _has("수면", "沉睡", "Sleep", "sleep") else 0.0
+    cap_cc_levitate = 1.0 if _has("공중 부양", "浮空", "Levitate", "levitate") else 0.0
     cap_cc = (
         1.0
-        if ("stun" in skill_bb or _has("기절", "속박", "빙결", "수면", "공중 부양", "공포"))
+        if (
+            max(cap_cc_stun, cap_cc_bind, cap_cc_freeze, cap_cc_sleep, cap_cc_levitate) >= 0.5
+            or _has("공포", "전율", "마비", "恐惧", "战栗", "Fear")
+        )
         else 0.0
     )
     cap_slow = (
         1.0
-        if ("sluggish" in skill_bb or _has("정지", "이동 속도 -", "이동 속도가"))
+        if ("sluggish" in skill_bb or _has("정지", "이동 속도 -", "이동 속도가", "停顿", "移动速度-"))
         else 0.0
     )
+    cap_silence = 1.0 if text_has_silence(corpus) else 0.0
+    cap_status_resist = 1.0 if text_has_status_resist(corpus, sub_id) else 0.0
     cap_debuff = (
         1.0
         if (
             enemy_def_shred > 0
             or enemy_res_shred > 0
+            or cap_silence > 0
             or _has("방어력 -", "마법 저항 -", "취약", "침묵", "공격력 -")
         )
         else 0.0
@@ -265,24 +365,37 @@ def build_loadout_record(
         if _has("아군의 공격력", "아군의 공격 속도", "아군의 SP", "아군 유닛의", "고무", "격려")
         else 0.0
     )
-    cap_dp = 1.0 if _has("배치 코스트", "코스트를", "코스트 +") else 0.0
-    cap_frd = 1.0 if ("쾌속부활" in tag_set or op.respawn_time <= 25) else 0.0
+    cap_dp = 1.0 if (sub_id == "bearer" or _has("배치 코스트", "코스트를", "코스트 +", "部署费用", "回复费用")) else 0.0
+    cap_frd = 1.0 if ("쾌속부활" in tag_set or "快速复活" in tag_set or op.respawn_time <= 25) else 0.0
     cap_shift = (
         1.0
-        if ("force" in skill_bb or _has("밀쳐", "끌어당", "강제 이동"))
+        if ("force" in skill_bb or _has("밀쳐", "끌어당", "강제 이동", "推开", "拉拽", "位移"))
         else 0.0
     )
-    cap_summon = 1.0 if ("소환" in tag_set or _has("소환물", "소환할 수", "전술 포인트")) else 0.0
-    cap_stealth = 1.0 if _has("은신", "위장") else 0.0
+    cap_summon = 1.0 if ("소환" in tag_set or "召唤" in tag_set or _has("소환물", "소환할 수", "전술 포인트", "召唤物", "召唤一个")) else 0.0
+    cap_stealth_reveal = 1.0 if text_has_stealth_reveal(corpus) else 0.0
+    cap_self_stealth = 1.0 if text_has_self_stealth(corpus) else 0.0
+    cap_immortal = 1.0 if _IMMORTAL_RE.search(corpus) else 0.0
+    cap_shield = 1.0 if _SHIELD_RE.search(corpus) else 0.0
+    enemy_def_ignore = 1.0 if _DEF_IGNORE_RE.search(corpus) else 0.0
+    enemy_res_ignore = 1.0 if _RES_IGNORE_RE.search(corpus) else 0.0
     cap_surv = (
         1.0
         if (
             cap_self_heal > 0
+            or cap_immortal > 0
+            or cap_shield > 0
+            or cap_status_resist > 0
             or ev.active_def > op.effective_def * 1.15
             or ev.active_hp > op.effective_hp * 1.15
             or _has("보호막", "실드", "회피", "저항 효과", "받는 물리", "받는 마법", "HP가 1", "퇴각하지 않")
         )
         else 0.0
+    )
+    hits_per_sec = (
+        0.0
+        if (ev.stops_attacking or ev.damage_type == "HEAL")
+        else round(float(ev.hit_count) / max(0.1, float(ev.active_interval)), 3)
     )
 
     cannot_be_healed = 1.0 if inact.cannot_be_healed else 0.0
@@ -329,7 +442,12 @@ def build_loadout_record(
             (uses_deployed_unit, "장치/소환"),
             (high_ground_melee, "고지대배치"),
             (can_takeoff, "이륙"),
-            (cap_stealth, "은신/위장"),
+            (cap_stealth_reveal, "은신감지"),
+            (cap_self_stealth, "자가은신/위장"),
+            (cap_silence, "침묵"),
+            (cap_status_resist, "저항/정화"),
+            (cap_immortal, "불사/버티기"),
+            (cap_shield, "실드/보호막"),
             (cap_surv, "생존강화"),
         )
         if flag >= 0.5
@@ -414,6 +532,7 @@ def build_loadout_record(
         "off_skill_disabled": 0.0 if inact.can_attack else 1.0,
         "active_interval": float(ev.active_interval),
         "hit_count": float(ev.hit_count),
+        "hits_per_sec": float(hits_per_sec),
         "max_targets": float(ev.max_targets),
         "active_range_tiles": float(ev.active_range_tiles),
         "range_lateral_width": float(op.range_lateral_width),
@@ -488,17 +607,29 @@ def build_loadout_record(
         "cap_self_heal": cap_self_heal,
         "cap_aoe": cap_aoe,
         "cap_crowd_control": cap_cc,
+        "cap_cc_stun": cap_cc_stun,
+        "cap_cc_bind": cap_cc_bind,
+        "cap_cc_freeze": cap_cc_freeze,
+        "cap_cc_sleep": cap_cc_sleep,
+        "cap_cc_levitate": cap_cc_levitate,
         "cap_slow": cap_slow,
+        "cap_silence": cap_silence,
+        "cap_status_resist": cap_status_resist,
         "cap_debuff": cap_debuff,
         "cap_buff_support": cap_buff,
         "cap_dp_gen": cap_dp,
         "cap_fast_redeploy": cap_frd,
         "cap_shift": cap_shift,
         "cap_summon": cap_summon,
-        "cap_stealth_reveal": cap_stealth,
+        "cap_stealth_reveal": cap_stealth_reveal,
+        "cap_self_stealth": cap_self_stealth,
+        "cap_immortal": cap_immortal,
+        "cap_shield": cap_shield,
         "cap_survivability_kit": cap_surv,
         "enemy_def_shred": enemy_def_shred,
         "enemy_res_shred": enemy_res_shred,
+        "enemy_def_ignore": enemy_def_ignore,
+        "enemy_res_ignore": enemy_res_ignore,
         "elemental_injury_dps": elemental_injury_dps,
         "has_zone_dot": has_zone_dot,
         "has_overcharge": has_overcharge,
@@ -910,15 +1041,14 @@ def resolve_story_operator_loadout(
     if char_id not in _STORY_OP_CACHE:
         global _STORY_TABLES_CACHE
         if _STORY_TABLES_CACHE is None:
-            import json as _json
             from src.core.config import DATA_DIR, LOCK_FILE
+            from src.core.parser import load_merged_excel_json
             from src.core.sync import load_lock
 
             try:
                 server = load_lock(LOCK_FILE).get("server", "kr")
             except Exception:
                 server = "kr"
-            excel_dir = DATA_DIR / server / "gamedata" / "excel"
             tables: dict[str, dict] = {}
             for name in (
                 "character_table.json",
@@ -927,13 +1057,14 @@ def resolve_story_operator_loadout(
                 "uniequip_table.json",
                 "battle_equip_table.json",
             ):
-                p = excel_dir / name
-                if p.exists():
-                    try:
-                        tables[name] = _json.loads(p.read_text(encoding="utf-8"))
-                    except Exception:
-                        tables[name] = {}
-                else:
+                try:
+                    tables[name] = load_merged_excel_json(
+                        name,
+                        data_dir=DATA_DIR,
+                        server=server,
+                        nested=(name == "uniequip_table.json"),
+                    )
+                except Exception:
                     tables[name] = {}
             _STORY_TABLES_CACHE = tables
 

@@ -50,7 +50,7 @@ from src.sim.battle_sim import (
     simulate_stage_battle,
 )
 from src.sim.battle_sim_models import StageRuneModifiers
-from src.sim.sim_to_real_audit import audit_stage_gimmicks
+from src.sim.gimmick_audit import audit_stage_gimmicks
 from src.sim.tactic_evolution import evolve_placements_with_simulator
 from src.ml.clear_records import ClearPlacement, ClearRecord, ClearRecordStore, ClearSquadMember
 from src.operators.combat import evaluate_loadout_cycle, evaluate_operator_with_skill
@@ -65,6 +65,7 @@ from src.ml.copilot import export_copilot, parse_copilot
 from src.sim.danger_zone import compute_stage_danger_map
 from src.operators.loadout import LoadoutSimilarityEngine, OperatorLoadout
 from src.sim.map_patterns import MapPatternCodebook, get_or_build_pattern_codebook
+from src.sim.placement_slack import analyze_placement_slack
 from src.core.operator_names import NAMES_ARTIFACT, OperatorNameIndex, build_operator_names
 from src.roguelike.roguelike import (
     aggregate_relic_buffs,
@@ -84,6 +85,7 @@ from src.sim.custom_stage import (
 from src.sim.stage import StageProfile, StageRepository
 from src.operators.surface import SurfaceEngine
 from src.ml.synergy_transformer import SynergyModelManager
+from src.ml.virtual_op_recommender import VirtualOpRecommender
 from src.core.sync import (
     get_configured_servers,
     list_cached_servers,
@@ -121,6 +123,7 @@ class StonefishApiService:
         self._codebook: MapPatternCodebook | None = None
         self._advisor: ActiveLearningController | None = None
         self._synergy_mgr: SynergyModelManager | None = None
+        self._virtual_op_mgr: VirtualOpRecommender | None = None
         self._roguelike_copilot: RoguelikeDraftCopilot | None = None
         self._name_index: OperatorNameIndex | None = None
         self._stage_list_cache: list[Any] | None = None
@@ -162,6 +165,13 @@ class StonefishApiService:
             if self._synergy_mgr is None:
                 self._synergy_mgr = SynergyModelManager(self.loadout_engine)
             return self._synergy_mgr
+
+    @property
+    def virtual_op_mgr(self) -> VirtualOpRecommender:
+        with self._lock:
+            if self._virtual_op_mgr is None:
+                self._virtual_op_mgr = VirtualOpRecommender(self.loadout_engine)
+            return self._virtual_op_mgr
 
     @property
     def roguelike_copilot(self) -> RoguelikeDraftCopilot:
@@ -397,6 +407,7 @@ class StonefishApiService:
             self._surface_engine = None
             self._advisor = None
             self._synergy_mgr = None
+            self._virtual_op_mgr = None
             self._name_index = None
             self._stage_list_cache = None
             self._stage_repo = StageRepository()
@@ -1007,7 +1018,12 @@ class StonefishApiService:
             if level_json is not None
             else StageRuneModifiers()
         )
-        gimmick_audit = audit_stage_gimmicks(stage, level_json)
+        gimmick_audit = audit_stage_gimmicks(
+            stage,
+            level_json,
+            challenge_mode=bool(challenge_mode),
+            runes=runes,
+        )
         grid_payload = [
             [
                 {
@@ -1214,13 +1230,7 @@ class StonefishApiService:
                 for eid, attrs in (runes.enemy_mul or {}).items()
             },
         }
-        gimmick_audit_payload = {
-            "is_clean": bool(gimmick_audit.is_clean),
-            "unsupported_tiles": list(gimmick_audit.unsupported_tiles),
-            "unsupported_runes": list(gimmick_audit.unsupported_runes),
-            "unsupported_enemies": list(gimmick_audit.unsupported_enemies),
-            "unsupported_devices": list(gimmick_audit.unsupported_devices),
-        }
+        gimmick_audit_payload = gimmick_audit.to_api_dict()
 
         return {
             "stage_id": stage.stage_id,
@@ -2382,6 +2392,254 @@ class StonefishApiService:
             "final_loss": summary.final_loss,
             "top5_recall": summary.top5_recall,
             "mrr": summary.mrr,
+        }
+
+    def _serialize_virtual_match(self, match: Any) -> dict[str, Any]:
+        return {
+            "is_combo": bool(match.is_combo),
+            "coverage": float(match.coverage),
+            "score": float(match.score),
+            "total_dp_cost": int(match.total_dp_cost),
+            "reproduced_axes_kr": list(match.reproduced_axes_kr),
+            "gap_axes_kr": list(match.gap_axes_kr),
+            "operators": [
+                {
+                    "loadout_id": lo.loadout_id,
+                    "char_id": lo.operator.char_id,
+                    "name": lo.operator.name,
+                    "rarity": lo.operator.rarity,
+                    "profession": lo.operator.profession,
+                    "skill_slot": lo.skill_slot,
+                    "skill_name": lo.skill.name if lo.skill is not None else "기본",
+                    "dp_cost": int(lo.operator.cost),
+                    "avatar_url": (
+                        f"/api/avatar/{lo.operator.char_id}"
+                        if self._has_avatar(lo.operator.char_id)
+                        else None
+                    ),
+                }
+                for lo in match.loadouts
+            ],
+        }
+
+    def recommend_virtual_operators(self, payload: dict[str, Any]) -> dict[str, Any]:
+        stage_query = str(payload.get("stage_id") or payload.get("stage") or "").strip()
+        if not stage_query:
+            raise ValueError("stage_id가 필요합니다.")
+        stage = self._stage_repo.load_stage(stage_query)
+        top_single = max(1, min(10, int(payload.get("top_single") or 3)))
+        top_pair = max(0, min(6, int(payload.get("top_pair") if payload.get("top_pair") is not None else 2)))
+        squad_size = max(2, min(12, int(payload.get("squad_size") or 6)))
+        pool_size = max(squad_size, min(48, int(payload.get("pool_size") or 24)))
+        slot_penalty = float(payload.get("slot_penalty") if payload.get("slot_penalty") is not None else 0.08)
+
+        roster = self._roster_store.load()
+        rec = self.virtual_op_mgr.recommend_for_stage(
+            stage,
+            codebook=self.codebook,
+            roster=roster,
+            top_single=top_single,
+            top_pair=top_pair,
+            slot_penalty=slot_penalty,
+        )
+        seed_sq, cand_pool = self.virtual_op_mgr.build_evolution_seed_and_pool(
+            rec, squad_size=squad_size, pool_size=pool_size
+        )
+        return {
+            "stage_id": stage.stage_id,
+            "stage_code": stage.code,
+            "stage_name": stage.name,
+            "trained_records": self.virtual_op_mgr.trained_records,
+            "slots": [
+                {
+                    "slot_idx": sl.slot_idx,
+                    "active_prob": sl.active_prob,
+                    "role_summary_kr": sl.role_summary_kr,
+                    "top_requirements_kr": list(sl.top_requirements_kr),
+                    "best_singles": [self._serialize_virtual_match(m) for m in sl.best_singles],
+                    "best_pairs": [self._serialize_virtual_match(m) for m in sl.best_pairs],
+                }
+                for sl in rec.slots
+            ],
+            "seed_squad": [
+                {
+                    "loadout_id": lo.loadout_id,
+                    "char_id": lo.operator.char_id,
+                    "name": lo.operator.name,
+                    "skill_slot": lo.skill_slot,
+                }
+                for lo in seed_sq
+            ],
+            "candidate_pool": [
+                {
+                    "loadout_id": lo.loadout_id,
+                    "char_id": lo.operator.char_id,
+                    "name": lo.operator.name,
+                    "skill_slot": lo.skill_slot,
+                }
+                for lo in cand_pool
+            ],
+        }
+
+    def analyze_battle_placement_slack(self, payload: dict[str, Any]) -> dict[str, Any]:
+        stage_query = str(payload.get("stage_id") or payload.get("stage") or "").strip()
+        if not stage_query:
+            raise ValueError("stage_id가 필요합니다.")
+        stage = self._stage_repo.load_stage(stage_query)
+        lvl = self._stage_repo.load_level_json_for_stage(stage.stage_id)
+        roster = self._roster_store.load()
+
+        raw_pl = payload.get("placements") or []
+        if not raw_pl:
+            raise ValueError("placements 목록이 필요합니다.")
+        from src.ml.active_learner import create_manual_placement_hint
+
+        hints = []
+        for item in raw_pl:
+            cid = str(item.get("char_id") or "").strip()
+            slot = int(item.get("skill_slot") or 1)
+            lo = self._resolve_loadout_spec(f"{cid}#S{slot}")
+            hints.append(
+                create_manual_placement_hint(
+                    stage,
+                    lo,
+                    row=int(item["row"]),
+                    col=int(item["col"]),
+                    direction=int(item.get("direction", 0)),
+                    roster=roster,
+                )
+            )
+
+        rep = analyze_placement_slack(
+            stage,
+            hints,
+            level_json=lvl,
+            stage_repo=self._stage_repo,
+            roster=roster,
+            dt=float(payload.get("dt") or 0.20),
+            max_local_tiles=max(1, min(16, int(payload.get("max_local_tiles") or 8))),
+            max_global_tiles=max(1, min(16, int(payload.get("max_global_tiles") or 8))),
+            check_essential=bool(payload.get("check_essential", True)),
+        )
+        return {
+            "stage_id": rep.stage_id,
+            "stage_code": rep.stage_code,
+            "baseline_cleared": rep.baseline_cleared,
+            "baseline_stars": rep.baseline_stars,
+            "squad_mean_slack": rep.squad_mean_slack,
+            "squad_min_slack": rep.squad_min_slack,
+            "pinpoint_count": rep.pinpoint_count,
+            "free_count": rep.free_count,
+            "total_evals": rep.total_evals,
+            "elapsed_sec": rep.elapsed_sec,
+            "summary_kr": rep.summary_kr,
+            "operators": [
+                {
+                    "char_id": o.char_id,
+                    "loadout_id": o.loadout_id,
+                    "name": o.name,
+                    "skill_slot": o.skill_slot,
+                    "row": o.row,
+                    "col": o.col,
+                    "direction": o.direction,
+                    "dir_slack": o.dir_slack,
+                    "local_pos_slack": o.local_pos_slack,
+                    "global_pos_slack": o.global_pos_slack,
+                    "overall_slack": o.overall_slack,
+                    "star3_slack": o.star3_slack,
+                    "essential": o.essential,
+                    "grade": o.grade,
+                    "grade_kr": o.grade_kr,
+                    "tested_perturbations": o.tested_perturbations,
+                    "alt_clear_tiles": [[r, c, d] for r, c, d in o.alt_clear_tiles],
+                }
+                for o in rep.operators
+            ],
+        }
+
+    def evolve_virtual_op_squad(self, payload: dict[str, Any]) -> dict[str, Any]:
+        stage_query = str(payload.get("stage_id") or payload.get("stage") or "").strip()
+        if not stage_query:
+            raise ValueError("stage_id가 필요합니다.")
+        stage = self._stage_repo.load_stage(stage_query)
+        lvl = self._stage_repo.load_level_json_for_stage(stage.stage_id)
+        roster = self._roster_store.load()
+
+        squad_size = max(2, min(12, int(payload.get("squad_size") or 6)))
+        pool_size = max(squad_size, min(48, int(payload.get("pool_size") or 24)))
+        pop_size = max(12, min(120, int(payload.get("population_size") or 48)))
+        elite_cnt = max(2, min(pop_size // 2, int(payload.get("elite_count") or 8)))
+        offspring = max(1, min(12, int(payload.get("offspring_per_elite") or 5)))
+        max_gens = max(1, min(20, int(payload.get("max_generations") or 6)))
+        seed = int(payload.get("seed") or 42)
+
+        rec, evo = self.virtual_op_mgr.evolve_squad_for_stage(
+            stage,
+            codebook=self.codebook,
+            level_json=lvl,
+            stage_repo=self._stage_repo,
+            roster=roster,
+            squad_size=squad_size,
+            pool_size=pool_size,
+            population_size=pop_size,
+            elite_count=elite_cnt,
+            offspring_per_elite=offspring,
+            max_generations=max_gens,
+            maximize_clears=bool(payload.get("maximize_clears", False)),
+            seed=seed,
+        )
+        sim = evo.sim_result
+        return {
+            "stage_id": stage.stage_id,
+            "stage_code": stage.code,
+            "stage_name": stage.name,
+            "evolution_mode": evo.evolution_mode,
+            "generations_run": evo.generations_run,
+            "total_evals": evo.total_evals,
+            "elapsed_sec": round(float(evo.elapsed_sec), 3),
+            "cleared": bool(sim.cleared),
+            "stars": int(sim.stars if sim.cleared else 0),
+            "enemies_killed": int(sim.enemies_killed),
+            "total_enemies": int(sim.total_enemies),
+            "best_score": round(float(evo.history[-1].best_score if evo.history else 0.0), 2),
+            "winning_squad": [
+                {
+                    "loadout_id": h.loadout.loadout_id,
+                    "char_id": h.loadout.operator.char_id,
+                    "name": h.loadout.operator.name,
+                    "skill_slot": h.loadout.skill_slot,
+                    "row": int(h.row),
+                    "col": int(h.col),
+                    "direction": int(h.direction),
+                }
+                for h in evo.placements
+                if not h.is_token
+            ],
+            "slots": [
+                {
+                    "slot_idx": sl.slot_idx,
+                    "active_prob": sl.active_prob,
+                    "role_summary_kr": sl.role_summary_kr,
+                    "top_requirements_kr": list(sl.top_requirements_kr),
+                }
+                for sl in rec.slots
+            ],
+        }
+
+    def train_virtual_op_model(self, payload: dict[str, Any]) -> dict[str, Any]:
+        epochs = max(1, min(120, int(payload.get("epochs") or 18)))
+        records, _ = self._record_store.load_for_training()
+        lookup = build_stage_lookup(records, self._stage_repo)
+        summary = self.virtual_op_mgr.train_from_records(
+            records, lookup, codebook=self.codebook, epochs=epochs, save=True
+        )
+        return {
+            "ok": True,
+            "epochs": summary.epochs,
+            "records_used": summary.records_used,
+            "final_loss": summary.final_loss,
+            "mean_matched_cosine": summary.mean_matched_cosine,
+            "model_path": summary.model_path,
         }
 
     def train_simplex_model(self, payload: dict[str, Any]) -> dict[str, Any]:

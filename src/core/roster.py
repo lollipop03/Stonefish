@@ -94,6 +94,27 @@ class EffectiveOperatorSpec:
     skill_slot_override: int | None = None
 
 
+def roster_from_clear_squad(squad: Sequence[object]) -> UserRoster:
+    """Build a `UserRoster` preserving the exact cleared specs (`phase`, `level`, `potential`, `equip`, etc.)."""
+    roster = UserRoster()
+    for mem in squad:
+        cid = str(getattr(mem, "char_id", "") or "").strip()
+        if not cid:
+            continue
+        roster.entries[cid] = RosterEntry(
+            char_id=cid,
+            owned=True,
+            phase=int(getattr(mem, "phase", 2)),
+            level=int(getattr(mem, "level", 90)),
+            favor_percent=int(getattr(mem, "favor_percent", 100)),
+            skill_level=getattr(mem, "skill_level", None),
+            potential_rank=int(getattr(mem, "potential_rank", 0)),
+            equip_id=str(getattr(mem, "equip_id", "") or ""),
+            equip_level=int(getattr(mem, "equip_level", 0)),
+        )
+    return roster
+
+
 def compute_operator_spec_cost(op: OperatorStats, phase: int, level: int) -> float:
     """Pure rarity-free in-game combat stat & kit footprint at `(phase, level)` (lower = lower-spec).
 

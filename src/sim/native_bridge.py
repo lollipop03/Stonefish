@@ -17,9 +17,11 @@ from src.ml.active_learner import TilePlacementHint, _classify_unit_role
 from src.operators.loadout import OperatorLoadout
 from src.sim.battle_sim import (
     _AllyUnit,
+    _apply_char_attr_runes,
     _apply_runes_to_enemy_spec,
     _auto_deploy_sort_key,
     _build_ally_unit,
+    _build_shieldguard_ally,
     _estimate_unit_wave_windows,
     _lookup_module_attr_bonuses,
     _lookup_potential_bonuses,
@@ -42,7 +44,7 @@ from src.sim.battle_sim_models import (
     StageRuneModifiers,
 )
 from src.sim.danger_zone import compute_stage_danger_map, score_enemy_threat_weight
-from src.sim.stage import HAZARD_TILE_KEYS, StageEnemyEntry, StageProfile, StageRepository
+from src.sim.stage import HAZARD_TILE_KEYS, StageEnemyEntry, StageProfile, StageRepository, _is_ground_walkable
 
 try:
     import stonefish_sim as _native  # type: ignore[import-not-found]
@@ -69,34 +71,358 @@ def clear_native_stage_cache() -> None:
     _COMPILED_STAGE_CACHE.clear()
 
 
+# Single Source of Truth (SSOT) for simulator-supported devices & tiles.
+# Adding a new device/tile handler here automatically enables it in the simulator
+# AND clears the corresponding solid warning in `gimmick_audit`.
+SUPPORTED_DEVICE_KINDS: dict[str, str] = {
+    "trap_011_ore": "originium_altar",
+    "trap_007_ballis": "ballista",
+    "trap_012_mine": "mine",
+    "trap_018_bomb": "bomb",
+    "trap_014_tower": "gramophone",
+    "trap_058_gunctrl": "londinium_cannon",
+    "trap_050_blizzard": "blizzard",
+    "trap_019_electric": "electric",
+    "trap_001_crate": "crate",
+    "trap_043_dupilr": "pillar",
+    "trap_111_wdfarm": "supply",
+    "trap_121_gractrl": "gravity_ctrl",
+    "trap_141_sheltr": "shelter",
+    "trap_247_crfilm": "camera",
+    "trap_236_hlnpcs": "npc_turret",
+    "trap_186_cnvfwks": "fireworks",
+    "trap_060_bouncy": "saints_hand",
+    "trap_080_garage": "garage",
+    "trap_081_turngear": "turngear",
+    "trap_119_rdrepair": "bridge_repair",
+    "trap_046_oxygen": "waterproof",
+    "trap_267_xdmac1": "avalanche_trig",
+    "trap_268_xdmac2": "avalanche_lock",
+    "trap_269_xdmac3": "avalanche_shield",
+    "trap_139_dhtl": "valve",
+    "trap_103_ymdgct": "terrain_dmg_ctrl",
+    "trap_265_xdice1": "avalanche_statue",
+    "trap_264_xdplat": "avalanche_plat",
+    "trap_162_lrctrl": "lr_ctrl",
+    "trap_159_lrcore": "lr_core",
+    "trap_122_stmpq": "steam_fountain",
+    "trap_123_stmbot": "steam_bottle",
+    "trap_252_pckstp": "fate_launcher",
+    "trap_253_boxnma": "fate_bumper",
+    "trap_254_boxmac": "fate_bumper",
+    "trap_235_hlnpcm": "sleep_statue",
+    "trap_237_hlnpcb": "sleep_healer",
+    "trap_250_hlctrl": "sleep_ctrl",
+    "trap_270_spawnp": "miner_tunnel",
+    "trap_271_fowstn": "pollute_facility",
+    "trap_272_nomstn": "crate",
+    "trap_020_roadblock": "crate",
+    "trap_097_hstone": "shelter",
+    "trap_145_edd": "bomb",
+    "trap_048_neonlamp": "neon_lamp",
+    "trap_328_newlamp": "neon_lamp",
+    "trap_061_creep": "creep_ctrl",
+    "trap_049_candle": "candle_lamp",
+    "trap_062_magicstart": "magic_start",
+    "trap_063_magicturn": "magic_turn",
+    "trap_064_magiccircle": "magic_circle",
+    "trap_040_canoe": "canoe",
+    "trap_041_fcanon": "water_cannon",
+    "trap_026_inverter": "yinyang_inverter",
+    "trap_227_mpweak": "prts_weak",
+    "trap_010_frosts": "ice_crystal",
+    "trap_042_tidectrl": "tide_ctrl",
+    "trap_032_mound": "rubble",
+    "trap_036_storm": "sandstorm",
+    "trap_034_machst": "reinforce",
+    "trap_024_npcsld": "npc_shieldguard",
+    "trap_279_pirene": "fountain_basin",
+    "trap_134_condtr": "audio_condtr",
+    "trap_135_portlent": "portal_entry",
+    "trap_136_portlexi": "portal_exit",
+    # Wave g12 devices
+    "trap_142_barrel": "barrel",
+    "trap_181_sgray": "prism_ray",
+    "trap_182_sglink": "prism_link",
+    "trap_148_amblls": "babel_ballista",
+    "trap_147_spblls": "babel_ballista",
+    "trap_249_mjcsdw": "mujica_shadow",
+    "trap_218_fttree": "forest_tree",
+    "trap_219_fttreant": "forest_tree",
+    "trap_221_ftshad": "forest_tree",
+    "trap_248_crprop": "stage_prop",
+    "trap_285_tjggt": "print_type",
+    "trap_287_baizi": "print_type",
+    "trap_288_zibing": "print_type",
+    "trap_289_zicai": "print_type",
+    "trap_290_zishi": "print_type",
+    "trap_291_zibin": "print_type",
+    "trap_292_zishan": "print_type",
+    "trap_293_ziren": "print_type",
+    "trap_294_ziyou": "print_type",
+    "trap_295_ziyin": "print_type",
+    "trap_172_trbox": "stage_object",
+    "trap_173_slfrut": "stage_object",
+    "trap_174_smfrut": "stage_object",
+    "trap_175_frfrut": "stage_object",
+    "trap_176_frutwn": "stage_object",
+    # Wave g13 devices
+    "trap_125_bonore": "blood_altar",
+    "trap_126_outset": "bomb_outset",
+    "trap_140_dhsb": "water_pump",
+    "trap_087_allady": "allerdale_guard",
+    "trap_117_ltstat": "monastery_statue",
+    "trap_156_dsshell": "sea_shell",
+    "trap_092_vgctrl": "vendetta_ctrl",
+    "trap_184_vtarsn": "arsenal_platform",
+    "trap_006_antidr": "anti_drone",
+    "trap_078_rmtarms": "power_armor",
+    "trap_316_ubtower": "stage_object",
+    "trap_317_ubprison": "stage_object",
+    "trap_318_ubodst": "stage_object",
+    "trap_329_rift": "stage_object",
+    "trap_273_pycgp": "stage_object",
+    "trap_274_pyctrn": "stage_object",
+    "trap_275_pycfly": "stage_object",
+    "trap_276_pycstp": "stage_object",
+    "trap_281_ctlrol": "stage_object",
+    "trap_282_ctlspy": "stage_object",
+    # Wave g14 player card & skill devices
+    "trap_138_winstone": "flint",
+    "trap_045_dublst": "explosive_charge",
+    "trap_009_battery": "sp_battery",
+    "trap_100_mhlbmb": "originium_barrel",
+    "trap_099_mhflsb": "flash_bomb",
+    "trap_143_rnfcar": "reinforce",
+    "trap_016_peon": "peon",
+    "trap_286_tjgsd": "carving_knife",
+    "trap_008_farm": "command_terminal",
+    "trap_025_prison": "prison_device",
+    "trap_033_sbomb": "originium_bomb",
+    "trap_211_cjgtow": "flame_tower",
+    "trap_171_trpot": "cooking_pot",
+    # Wave g15 top missing devices
+    "trap_212_cjbtow": "enemy_flame_tower",
+    "trap_146_dhdcr": "tianzhu_pillar",
+    "trap_098_mire": "mire_ctrl",
+    "trap_118_rockfl": "rockfall",
+    "trap_157_bounc2": "saints_hand",
+    "trap_037_airsup": "air_support",
+    "trap_086_larva": "corroded_tree",
+    "trap_283_ctlblk": "stage_object",
+    "trap_057_wpnsts": "gelato_stop",
+    "trap_076_bgarms": "power_armor",
+    # Wave g16 top missing devices
+    "trap_015_tree": "giant_mushroom",
+    "trap_1507_lhukmi": "stage_object",
+    "trap_120_rdblock": "stage_object",
+    "trap_155_aegiret": "route_beacon",
+    "trap_284_ctlzog": "zinogre_charge",
+    "trap_038_dsbell": "first_aid_bell",
+    "trap_196_cnnon": "blaze_cannon",
+    "trap_013_blower": "airflow_blower",
+    "trap_124_eradio": "waste_heat_vent",
+    "trap_177_tentcl": "stage_object",
+    # Wave g17: clear remaining 29 unsupported devices
+    "trap_137_winfire": "emergency_heater",
+    "trap_005_sensor": "stealth_detector",
+    "trap_002_emp": "emp_device",
+    "trap_023_ore_friend": "friend_altar",
+    "trap_022_frosts_friend": "friend_frost",
+    "trap_027_stone": "crate",
+    "trap_075_bgarmn": "power_armor",
+    "trap_077_rmtarmn": "power_armor",
+    "trap_255_pckzhn": "slash_card",
+    "trap_127_bldore": "blood_throne",
+    "trap_160_lrlgun": "torrent_gun",
+    "trap_053_airbomb": "air_bomb",
+    "trap_031_sleep": "stage_object",
+    "trap_161_lrcage": "stage_object",
+    "trap_178_trrbox": "stage_object",
+    "trap_288_sunmao": "stage_object",
+    "trap_293_suishan": "stage_object",
+    "trap_187_arcgacha": "stage_object",
+    "trap_188_arcsum1": "stage_object",
+    "trap_189_arcsum2": "stage_object",
+    "trap_190_arcsum3": "stage_object",
+    "trap_191_arcexpd": "stage_object",
+    "trap_192_archook": "stage_object",
+    "trap_424_pushtw": "stage_object",
+    "trap_210_arcgrg": "stage_object",
+    "trap_165_muftbl": "stage_object",
+    "trap_1528_lhruin": "stage_object",
+    "trap_1500_lhgras": "stage_object",
+    "trap_277_pycblk": "stage_object",
+}
+
+# Devices matched directly by `device_id` in `battle_sim.py` / Rust `engine.rs` (kind="other").
+SUPPORTED_DIRECT_DEVICE_IDS: frozenset[str] = frozenset()
+
+SUPPORTED_DEVICE_IDS: frozenset[str] = frozenset(SUPPORTED_DEVICE_KINDS) | SUPPORTED_DIRECT_DEVICE_IDS
+
+# Decorative/non-combat devices that do not alter battle outcomes (reported as soft warnings in CLI).
+COSMETIC_DEVICE_IDS: frozenset[str] = frozenset()
+
+# Pure map-controller marker tokens whose mechanics live in env flags / tile logic rather than device ticks.
+CONTROLLER_MARKER_DEVICE_KINDS: frozenset[str] = frozenset(
+    {
+        "lr_ctrl",
+        "sleep_ctrl",
+        "mire_ctrl",
+    }
+)
+
+# Registered `DeviceKind` values that have NO real runtime behavior in Rust `engine.rs`
+# (empty `{}` tick arm and/or instant self-destruct in `apply_instant_card_device`).
+# Guarded by `test_rust_engine_device_kind_ssot_self_consistency`.
+STUB_DEVICE_KINDS: frozenset[str] = frozenset(
+    {
+        "stage_object",
+        "peon",
+        "fate_bumper",
+        "magic_circle",
+        "water_cannon",
+        "mujica_shadow",
+        "forest_tree",
+        "stage_prop",
+        "print_type",
+        "sea_shell",
+        "vendetta_ctrl",
+        "tianzhu_pillar",
+    }
+)
+
+STUB_DEVICE_IDS: frozenset[str] = frozenset(
+    did for did, kind in SUPPORTED_DEVICE_KINDS.items() if kind in STUB_DEVICE_KINDS
+)
+
+# Tiles fully handled by `compile_stage_native` below (structural + combat/buff/hazard).
+SUPPORTED_TILE_KEYS: frozenset[str] = frozenset(
+    {
+        # Structural / pathing
+        "tile_road",
+        "tile_wall",
+        "tile_start",
+        "tile_ftstart",
+        "tile_flystart",
+        "tile_end",
+        "tile_forbidden",
+        "tile_empty",
+        "tile_floor",
+        "tile_fence",
+        "tile_fence_bound",
+        "tile_telin",
+        "tile_telout",
+        "tile_hole",
+        # Buff / camouflage / shift
+        "tile_defup",
+        "tile_healing",
+        "tile_gazebo",
+        "tile_bigforce",
+        *CAMOUFLAGE_TILE_KEYS,
+        # Hazard / event terrain compiled in `compile_stage_native`
+        "tile_volcano",
+        "tile_volspread",
+        "tile_infection",
+        "tile_corrosion",
+        "tile_corrosion_2",
+        "tile_defbreak",
+        "tile_poison",
+        "tile_icestr",
+        "tile_mire",
+        "tile_quicksand",
+        "tile_toxic",
+        "tile_allygoal",
+        "tile_enemygoal",
+        "tile_football",
+        "tile_act27side",
+        "tile_toxichill",
+        "tile_toxicroad",
+        "tile_toxicwall",
+        "tile_creep",
+        "tile_creepf",
+        "tile_deepwater",
+        "tile_deepsea",
+        "tile_ftplant_road",
+        "tile_ftplant_roadf",
+        "tile_ftplant_wall",
+        "tile_woodrd",
+        "tile_ristar_road",
+        "tile_ristar_road_forbidden",
+        "tile_cnvfuse",
+        "tile_cnvfuse_fbd",
+        "tile_grvtybtn",
+        "tile_bnspck_road",
+        "tile_sleep_road",
+        "tile_sleep_wall",
+        "tile_icetur_lb",
+        "tile_icetur_rb",
+        "tile_icetur_lt",
+        "tile_icetur_rt",
+        "tile_pollution_road",
+        "tile_pollution_roadf",
+        "tile_pollution_wall",
+        "tile_passable_wall",
+        "tile_passable_wall_forbidden",
+        "tile_stairs",
+        "tile_yinyang_road",
+        "tile_yinyang_wall",
+        "tile_merope",
+        "tile_rarope",
+        "tile_magic_circle",
+        "tile_magic_circle_h",
+        "tile_yinyang_switch",
+        "tile_mpprts_enemy_born",
+        "tile_wooden_wall",
+        "tile_act48side",
+        "tile_character",
+        "tile_characterf",
+        "tile_balloon",
+        "tile_balloon_fbd",
+        "tile_sandrope",
+        "tile_sandrope_2",
+        "tile_green",
+        "tile_end_cooperate",
+        "tile_start_cooperate",
+    }
+)
+
+# Visual/UI-hint tiles with zero combat impact (reported as soft warnings in CLI, hidden from GUI).
+COSMETIC_TILE_KEYS: frozenset[str] = frozenset(
+    {
+        "tile_rcm_crate",
+        "tile_rcm_operator",
+    }
+)
+
+# Tiles registered in `SUPPORTED_TILE_KEYS` that have official gameplay mechanics yet zero runtime
+# combat handling in `engine.rs` / `battle_sim.py` (reported as stub warnings instead of False Clean).
+STUB_TILE_KEYS: frozenset[str] = frozenset(
+    {
+        "tile_merope",
+        "tile_rarope",
+        "tile_balloon",
+        "tile_balloon_fbd",
+        "tile_sleep_road",
+        "tile_sleep_wall",
+        "tile_act48side",
+        "tile_mpprts_enemy_born",
+        "tile_green",
+        "tile_sandrope",
+        "tile_sandrope_2",
+        "tile_football",
+        "tile_allygoal",
+        "tile_enemygoal",
+        "tile_act27side",
+        "tile_end_cooperate",
+        "tile_start_cooperate",
+        "tile_wooden_wall",
+    }
+)
+
+
 def _device_kind_str(device_id: str) -> str:
-    return {
-        "trap_011_ore": "originium_altar",
-        "trap_007_ballis": "ballista",
-        "trap_012_mine": "mine",
-        "trap_018_bomb": "bomb",
-        "trap_014_tower": "gramophone",
-        "trap_058_gunctrl": "londinium_cannon",
-        "trap_050_blizzard": "blizzard",
-        "trap_019_electric": "electric",
-        "trap_001_crate": "crate",
-        "trap_043_dupilr": "pillar",
-        "trap_111_wdfarm": "supply",
-        "trap_121_gractrl": "gravity_ctrl",
-        "trap_141_sheltr": "shelter",
-        "trap_247_crfilm": "camera",
-        "trap_236_hlnpcs": "npc_turret",
-        "trap_186_cnvfwks": "fireworks",
-        "trap_060_bouncy": "saints_hand",
-        "trap_080_garage": "garage",
-        "trap_081_turngear": "turngear",
-        "trap_119_rdrepair": "bridge_repair",
-        "trap_046_oxygen": "waterproof",
-        "trap_267_xdmac1": "avalanche_trig",
-        "trap_268_xdmac2": "avalanche_trig",
-        "trap_269_xdmac3": "avalanche_trig",
-        "trap_145_edd": "bomb",
-    }.get(device_id, "other")
+    return SUPPORTED_DEVICE_KINDS.get(device_id, "other")
 
 
 def _elem_str(val: str) -> str:
@@ -195,6 +521,10 @@ def _serialize_enemy_spec(
         "unblockable_on_creep": bool(ent.unblockable_on_creep),
         "stealth_on_creep": bool(ent.stealth_on_creep),
         "stealth_on_polluted": bool(ent.stealth_on_polluted),
+        "stealth_unblockable_in_dark": bool(ent.stealth_unblockable_in_dark),
+        "wake_on_ally_range": bool(ent.wake_on_ally_range),
+        "latch_onto_ally": bool(ent.latch_onto_ally),
+        "dmg_red_only_dormant": bool(ent.dmg_red_only_dormant),
         "camera_zone_disables_dr": bool(ent.camera_zone_disables_dr),
         "camera_zone_freezes": bool(ent.camera_zone_freezes),
         "dodge_disabled_by_status": bool(ent.dodge_disabled_by_status),
@@ -203,6 +533,7 @@ def _serialize_enemy_spec(
         "evade_trigger_hp_ratio": float(ent.evade_trigger_hp_ratio),
         "drown_dps": float(ent.drown_dps),
         "dormant_duration_sec": float(ent.dormant_duration_sec),
+        "wake_on_vision": bool(ent.wake_on_vision),
         "dormant_awake_speed_mult": float(ent.dormant_awake_speed_mult),
         "is_sentinel": bool(ent.is_sentinel),
         "sentinel_atk_buff": float(ent.sentinel_atk_buff),
@@ -225,12 +556,72 @@ def _serialize_enemy_spec(
         "refraction_res": float(ent.refraction_res),
         "damage_reduction": float(ent.damage_reduction),
         "dmg_red_only_unblocked": bool(ent.dmg_red_only_unblocked),
+        "dmg_red_requires_gems": bool(ent.dmg_red_requires_gems),
+        "dmg_red_only_after_revive": bool(ent.dmg_red_only_after_revive),
+        "dmg_red_only_with_barrier": bool(ent.dmg_red_only_with_barrier),
+        "barrel_disables_dr": bool(ent.barrel_disables_dr),
+        "is_crystal_gem": bool(ent.is_crystal_gem),
+        "courage_cd": float(ent.courage_cd),
+        "courage_init_cd": float(ent.courage_init_cd),
+        "courage_dur": float(ent.courage_dur),
+        "courage_aspd": float(ent.courage_aspd),
+        "courage_ms": float(ent.courage_ms),
+        "spin_aoe_cd": float(ent.spin_aoe_cd),
+        "spin_aoe_init_cd": float(ent.spin_aoe_init_cd),
+        "spin_aoe_dur": float(ent.spin_aoe_dur),
+        "spin_aoe_scale": float(ent.spin_aoe_scale),
+        "spin_aoe_radius": float(ent.spin_aoe_radius),
+        "sky_proj_cd": float(ent.sky_proj_cd),
+        "sky_proj_init_cd": float(ent.sky_proj_init_cd),
+        "sky_proj_scale": float(ent.sky_proj_scale),
         "grants_blocker_block": bool(ent.grants_blocker_block),
         "death_spawn_count": int(ent.death_spawn_count),
         "death_spawn_consume_on_attack": bool(ent.death_spawn_consume_on_attack),
         "carnival_disables_stealth": bool(ent.carnival_disables_stealth),
         "carnival_disables_dr": bool(ent.carnival_disables_dr),
+        "p1_immobile": bool(ent.p1_immobile),
+        "ember_hits": int(ent.ember_hits),
+        "ember_duration_sec": float(ent.ember_duration_sec),
         "self_destruct_on_attack": bool(ent.self_destruct_on_attack),
+        "is_soul_vortex": bool(ent.is_soul_vortex),
+        "soul_absorb_max": int(ent.soul_absorb_max),
+        "soul_absorb_heal_ratio": float(ent.soul_absorb_heal_ratio),
+        "storm_aura_dps": float(ent.storm_aura_dps),
+        "storm_aura_radius": float(ent.storm_aura_radius),
+        "storm_sp_recover_ratio": float(ent.storm_sp_recover_ratio),
+        "is_storm_beacon": bool(ent.is_storm_beacon),
+        "highland_hit_dmg": float(ent.highland_hit_dmg),
+        "highland_hit_strip_def": bool(ent.highland_hit_strip_def),
+        "fly_land_wait_sec": float(ent.fly_land_wait_sec),
+        "fly_land_max_cnt": int(ent.fly_land_max_cnt),
+        "avalanche_shelter_behind": bool(ent.avalanche_shelter_behind),
+        "elk_charge_cd": float(ent.elk_charge_cd),
+        "elk_charge_dur": float(ent.elk_charge_dur),
+        "elk_charge_stun": float(ent.elk_charge_stun),
+        "hole_disguise_sec": float(ent.hole_disguise_sec),
+        "stun_after_shift_sec": float(ent.stun_after_shift_sec),
+        "shift_breaks_shield_def_pct": float(ent.shift_breaks_shield_def_pct),
+        "mcreep_block_cnt": int(ent.mcreep_block_cnt),
+        "is_norport_civilian": bool(ent.is_norport_civilian),
+        "civilian_max_cost_gain": float(ent.civilian_max_cost_gain),
+        "is_norport_spy": bool(ent.is_norport_spy),
+        "spy_first_hit_scale": float(ent.spy_first_hit_scale),
+        "explode_on_block_scale": float(ent.explode_on_block_scale),
+        "explode_on_block_ep_ratio": float(ent.explode_on_block_ep_ratio),
+        "death_pink_steam": bool(ent.death_pink_steam),
+        "first_hit_boom_steam": bool(ent.first_hit_boom_steam),
+        "spreads_creep_on_death": bool(ent.spreads_creep_on_death),
+        "enemy_max_ammo": int(ent.enemy_max_ammo),
+        "enemy_reload_interval": float(ent.enemy_reload_interval),
+        "enemy_stop_to_reload": bool(ent.enemy_stop_to_reload),
+        "yin_yang": int(ent.yin_yang),
+        "block_same_yinyang_only": bool(ent.block_same_yinyang_only),
+        "has_black_fog": bool(ent.has_black_fog),
+        "black_fog_radius": float(ent.black_fog_radius),
+        "black_fog_aspd": float(ent.black_fog_aspd),
+        "black_fog_dmg_res": float(ent.black_fog_dmg_res),
+        "barrier_refresh_cd": float(ent.barrier_refresh_cd),
+        "barrier_aspd_bonus": float(ent.barrier_aspd_bonus),
         "death_spawn_spec_idx": death_spawn_spec_idx,
         "not_count_in_total": bool(ent.not_count_in_total),
         "elemental_type": _elem_str(ent.elemental_type),
@@ -367,7 +758,29 @@ def compile_stage_native(
             if bt not in ("NONE", "MELEE", "RANGED", "ALL"):
                 bt = "NONE"
             tk = cell.tile_key
-            tbb_cell = cell.blackboard or {}
+            tbb_cell = dict(cell.blackboard or {})
+            if runes.tile_bb_assign or runes.tile_bb_mul or runes.tile_bb_add:
+                for tscope in ("", tk):
+                    if tscope in runes.tile_bb_assign:
+                        for tbk, tbv in runes.tile_bb_assign[tscope].items():
+                            tbb_cell[tbk] = tbv
+                    if tscope in runes.tile_bb_mul:
+                        for tbk, tbv in runes.tile_bb_mul[tscope].items():
+                            if tbk in tbb_cell:
+                                tbb_cell[tbk] = float(tbb_cell[tbk]) * tbv
+                    if tscope in runes.tile_bb_add:
+                        for tbk, tbv in runes.tile_bb_add[tscope].items():
+                            tbb_cell[tbk] = float(tbb_cell.get(tbk, 0.0)) + tbv
+            if (r, c) in runes.tile_bb_loc_assign:
+                for tbk, tbv in runes.tile_bb_loc_assign[(r, c)].items():
+                    tbb_cell[tbk] = tbv
+            if (r, c) in runes.tile_bb_loc_mul:
+                for tbk, tbv in runes.tile_bb_loc_mul[(r, c)].items():
+                    if tbk in tbb_cell:
+                        tbb_cell[tbk] = float(tbb_cell[tbk]) * tbv
+            if (r, c) in runes.tile_bb_loc_add:
+                for tbk, tbv in runes.tile_bb_loc_add[(r, c)].items():
+                    tbb_cell[tbk] = float(tbb_cell.get(tbk, 0.0)) + tbv
             tile_def_m = (
                 1.25
                 if tk == "tile_defup"
@@ -425,13 +838,20 @@ def compile_stage_native(
                     "is_highland": str(cell.height_type).upper() == "HIGHLAND",
                     "yin_yang": cell.yin_yang,
                     "is_fly_only": str(cell.passable_mask).upper() == "FLY_ONLY",
+                    "is_ground_walkable": bool(_is_ground_walkable(cell)),
                     "is_wall": tk in ("tile_wall", "tile_forbidden"),
                     "is_hole": tk == "tile_hole",
                     "is_endpoint": tk in ("tile_start", "tile_end"),
                     "is_start": tk in ("tile_start", "tile_flystart", "tile_ftstart"),
                     "is_creep": tk in ("tile_creep", "tile_creepf"),
+                    "creep_init": bool(cell.creep_init) or (tk in ("tile_creep", "tile_creepf") and float(tbb_cell.get("mode", 0.0)) >= 1.0),
+                    "creep_spread_cd": float(cell.creep_spread_cd),
+                    "is_yinyang_switch": tk == "tile_yinyang_switch",
+                    "is_character_tile": tk in ("tile_character", "tile_characterf"),
                     "is_deepwater": tk in ("tile_deepwater", "tile_deepsea"),
-                    "is_ice": tk == "tile_icestr",
+                    "is_ice": tk in ("tile_icestr", "tile_ice", "tile_icetur_lb", "tile_icetur_lt", "tile_icetur_rb", "tile_icetur_rt"),
+                    "is_passable_wall": tk in ("tile_passable_wall", "tile_passable_wall_forbidden"),
+                    "is_stairs": tk == "tile_stairs",
                     "is_polluted_farm": tk in ("tile_ftplant_road", "tile_ftplant_roadf", "tile_ftplant_wall"),
                     "is_broken_woodrd": tk == "tile_woodrd" and float(tbb_cell.get("dynamic", 1.0)) <= 0.0,
                     "tile_slow_pct": (
@@ -446,6 +866,14 @@ def compile_stage_native(
                     ),
                     "is_ristar_road": tk in ("tile_ristar_road", "tile_ristar_road_forbidden"),
                     "is_cnvfuse": tk in ("tile_cnvfuse", "tile_cnvfuse_fbd"),
+                    "cnvfuse_idx": (
+                        int(round(float(tbb_cell.get("line_inedex", tbb_cell.get("line_index", -1.0)))))
+                        if tk in ("tile_cnvfuse", "tile_cnvfuse_fbd")
+                        else -1
+                    ),
+                    "is_bnspck_road": tk == "tile_bnspck_road",
+                    "is_sleep_tile": tk in ("tile_sleep_road", "tile_sleep_wall"),
+                    "is_fountain_tile": tk == "tile_act48side",
                     "gravity_btn_dir": (
                         {0: 3, 1: 0, 2: 1, 3: 2}.get(int(round(float(tbb_cell.get("source_direction", 2.0)))), 1)
                         if tk == "tile_grvtybtn"
@@ -489,6 +917,7 @@ def compile_stage_native(
                         "wait_sec": float(s.wait_sec),
                         "teleport_jump": bool(s.teleport_jump),
                         "wait_until_play_time": float(s.wait_until_play_time),
+                        "is_checkpoint": bool(s.is_checkpoint),
                     }
                     for s in rt.steps
                 ],
@@ -572,17 +1001,79 @@ def compile_stage_native(
 
     devices_out: list[dict[str, Any]] = []
     for pdev in stage.predefined_devices:
-        unl_t = float(schedule.predef_unlock_times.get(pdev.alias or pdev.device_id, 0.0))
-        init_cd = (
-            7.0
-            if pdev.device_id == "trap_011_ore"
-            else (
-                3.0
-                if pdev.device_id == "trap_007_ballis"
-                else (5.0 if pdev.device_id in ("trap_050_blizzard", "trap_019_electric") else 0.0)
-            )
-        )
+        if pdev.device_id == "trap_024_npcsld":
+            continue
+        dev_key = pdev.alias or pdev.device_id
+        has_unlock = dev_key in schedule.predef_unlock_times
+        unl_t = float(schedule.predef_unlock_times.get(dev_key, 0.0))
+        uw_pair = schedule.predef_unlock_wave.get(dev_key)
+        if pdev.device_id == "trap_050_blizzard":
+            init_cd = 0.5
+        elif pdev.device_id == "trap_011_ore":
+            init_cd = 7.0
+        elif pdev.device_id == "trap_007_ballis":
+            init_cd = 3.0
+        elif pdev.device_id == "trap_019_electric":
+            init_cd = 5.0
+        elif pdev.device_id == "trap_010_frosts":
+            init_cd = 15.0
+        elif pdev.device_id == "trap_134_condtr":
+            init_cd = 10.0
+        elif pdev.device_id == "trap_212_cjbtow":
+            init_cd = 25.0
+        elif pdev.device_id == "trap_038_dsbell":
+            init_cd = 3.0
+        elif pdev.device_id == "trap_196_cnnon":
+            init_cd = 16.0
+        elif pdev.device_id == "trap_023_ore_friend":
+            init_cd = 15.0
+        elif pdev.device_id == "trap_022_frosts_friend":
+            init_cd = 15.0
+        elif pdev.device_id == "trap_127_bldore":
+            init_cd = 15.0
+        else:
+            init_cd = 0.0
         bb = pdev.blackboard or {}
+        init_hp_ratio = 1.0
+        if pdev.device_id == "trap_042_tidectrl":
+            dev_val = float(
+                bb.get("sea_drown[enemy].damage")
+                or (100.0 if (pdev.level >= 2 or float(bb.get("sea_drown[ally].value", 0.0) or 0.0) >= 60.0) else 40.0)
+            )
+            raw_dur = bb.get("duration")
+            if raw_dur is not None and float(raw_dur) > 0.0:
+                dev_dur = float(raw_dur)
+            elif not pdev.hidden:
+                dev_dur = 0.0  # Permanent high tide when initially visible with no duration
+            else:
+                dev_dur = 20.0
+            init_cd = dev_dur
+        elif pdev.device_id == "trap_279_pirene":
+            dev_val = float(bb.get("value", 0.0) or 0.0)
+            dev_dur = float(bb.get("duration", 10.0) or 10.0)
+            _hr_f = bb.get("hp_ratio")
+            init_hp_ratio = max(0.0, min(1.0, float(_hr_f if _hr_f is not None else 0.5)))
+        elif pdev.device_id in ("trap_155_aegiret", "trap_124_eradio", "trap_160_lrlgun"):
+            dev_val = float(bb.get("value", 0.0) or 0.0)
+            dev_dur = 0.0
+        else:
+            dev_val = float(bb.get("value", 0.0) or 0.0)
+            dev_dur = float(bb.get("duration", 10.0) or 10.0)
+        uw_imm = uw_pair is not None and uw_pair[0] == 0 and uw_pair[1] <= 0.0
+        is_active = (
+            runes.predef_enable_overrides[pdev.alias]
+            if (pdev.alias and pdev.alias in runes.predef_enable_overrides)
+            else ((not pdev.hidden) or uw_imm or (has_unlock and uw_pair is None and unl_t <= 0.0))
+        )
+        unl_w_idx = -1
+        unl_w_rel = 0.0
+        unl_at = 0.0
+        if pdev.hidden and not is_active:
+            if uw_pair is not None:
+                unl_w_idx, unl_w_rel = int(uw_pair[0]), float(uw_pair[1])
+                unl_at = unl_t
+            elif has_unlock and unl_t > 0.0:
+                unl_at = unl_t
         devices_out.append(
             {
                 "kind": _device_kind_str(pdev.device_id),
@@ -592,15 +1083,14 @@ def compile_stage_native(
                 "col": int(pdev.col),
                 "direction": int(pdev.direction),
                 "level": int(pdev.level),
-                "active": (
-                    runes.predef_enable_overrides[pdev.alias]
-                    if (pdev.alias and pdev.alias in runes.predef_enable_overrides)
-                    else (not pdev.hidden)
-                ),
-                "unlock_at_sec": unl_t if pdev.hidden else 0.0,
+                "active": is_active,
+                "unlock_at_sec": unl_at,
+                "unlock_wave_idx": unl_w_idx,
+                "unlock_rel_sec": unl_w_rel,
                 "init_cd": init_cd,
-                "value": float(bb.get("value", 0.0) or 0.0),
-                "duration": float(bb.get("duration", 10.0) or 10.0),
+                "value": dev_val,
+                "duration": dev_dur,
+                "init_hp_ratio": init_hp_ratio,
                 "is_card": bool(pdev.is_card),
                 "initial_cnt": int(pdev.initial_cnt),
             }
@@ -615,9 +1105,18 @@ def compile_stage_native(
         max_hp_stage = 2000.0
     high_hp_thresh = max(2400.0, median_hp * 1.55)
 
+    mcreep_route_idx: int | None = None
+    _mc_evs = schedule.branch_spawns.get("mcreep_route") or []
+    if _mc_evs and _mc_evs[0].route_index in route_idx_map:
+        mcreep_route_idx = route_idx_map[_mc_evs[0].route_index]
+
     max_lp = max(1, int(runes.global_lifepoint if runes.global_lifepoint is not None else stage.max_life_point))
     initial_dp = max(0.0, float(stage.initial_cost) + float(runes.global_initial_cost_add))
-    max_dp = float(runes.global_max_cost if runes.global_max_cost is not None else stage.max_cost)
+    max_dp = float(
+        runes.dynamic_max_cost_init
+        if (runes.dynamic_max_cost_ceil > runes.dynamic_max_cost_init > 0.0)
+        else (runes.global_max_cost if runes.global_max_cost is not None else stage.max_cost)
+    )
     dp_rate = (
         0.0
         if runes.disable_natural_dp
@@ -637,6 +1136,58 @@ def compile_stage_native(
         "char_limit": char_limit,
         "global_periodic_true_dps": float(runes.global_periodic_true_dps),
         "global_kill_dp_gain": float(runes.global_kill_dp_gain),
+        "avalanche_env": bool(runes.avalanche_env),
+        "avalanche_enemy_dmg": float(runes.avalanche_enemy_dmg),
+        "avalanche_char_dmg_fail": float(runes.avalanche_char_dmg_fail),
+        "avalanche_char_dmg_ok": float(runes.avalanche_char_dmg_ok),
+        "avalanche_stun_sec": float(runes.avalanche_stun_sec),
+        "avalanche_char_sp": float(runes.avalanche_char_sp),
+        "steam_env": bool(runes.steam_env),
+        "steam_ally_dmg_res": float(runes.steam_ally_dmg_res),
+        "steam_pink_ally_dps": float(runes.steam_pink_ally_dps),
+        "steam_pink_ep": float(runes.steam_pink_ep),
+        "steam_pink_enemy_dmg_scale": float(runes.steam_pink_enemy_dmg_scale),
+        "carnival_env": bool(runes.carnival_env),
+        "fountain_env": bool(runes.fountain_env),
+        "audio_phases": [[float(am), float(ad)] for (am, ad) in runes.audio_phases],
+        "prism_env": bool(runes.prism_env),
+        "prism_enemy_aspd_debuff": float(runes.prism_enemy_aspd_debuff),
+        "babel_env": bool(runes.babel_env),
+        "babel_stun_sec": float(runes.babel_stun_sec),
+        "mujica_light_env": bool(runes.mujica_light_env),
+        "mujica_light_duration": float(runes.mujica_light_duration),
+        "mujica_ally_aspd_buff": float(runes.mujica_ally_aspd_buff),
+        "mujica_enemy_aspd_buff": float(runes.mujica_enemy_aspd_buff),
+        "mujica_enemy_ms_buff": float(runes.mujica_enemy_ms_buff),
+        "print_env": bool(runes.print_env),
+        "print_init_cd": float(runes.print_init_cd),
+        "print_cd": float(runes.print_cd),
+        "print_enemy_dmg": float(runes.print_enemy_dmg),
+        "print_ally_dmg": float(runes.print_ally_dmg),
+        "forest_env": bool(runes.forest_env),
+        "theater_env": bool(runes.theater_env),
+        "theater_speed_scale": float(runes.theater_speed_scale),
+        "fate_env": bool(runes.fate_env),
+        "fate_init_score": float(runes.fate_init_score),
+        "fate_total_score": float(runes.fate_total_score),
+        "fate_duration": float(runes.fate_duration),
+        "fate_respawn_mult": float(runes.fate_respawn_mult),
+        "fate_sp_bonus": float(runes.fate_sp_bonus),
+        "fate_cost_delta": float(runes.fate_cost_delta),
+        "sleep_env": bool(runes.sleep_env),
+        "enemy_cancelable_def_buff": float(runes.enemy_cancelable_def_buff),
+        "main16_env": bool(runes.main16_env),
+        "farm_pollute_env": bool(runes.farm_pollute_env),
+        "farm_regen_hps": float(runes.farm_regen_hps),
+        "farm_blight_dps": float(runes.farm_blight_dps),
+        "farm_init_polluted": [[int(r_p), int(c_p)] for (r_p, c_p) in runes.farm_init_polluted],
+        "dynamic_max_cost_init": float(runes.dynamic_max_cost_init),
+        "dynamic_max_cost_ceil": float(runes.dynamic_max_cost_ceil),
+        "night_map_env": bool(runes.night_map_env),
+        "magic_circuit_env": bool(runes.magic_circuit_env),
+        "magic_circuit_out_sp_ratio": float(runes.magic_circuit_out_sp_ratio),
+        "magic_circuit_in_sp_ratio": float(runes.magic_circuit_in_sp_ratio),
+        "mcreep_route_idx": mcreep_route_idx,
         "tiles": tiles,
         "routes": routes_out,
         "waves": [
@@ -935,8 +1486,13 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         "skill_dodge_phys_only": bool(u.skill_dodge_phys_only),
         "skill_splash_radius": float(u.skill_splash_radius),
         "skill_evolve_cast_cnt": int(u.skill_evolve_cast_cnt),
+        "skill_death_explode_scale": float(u.skill_death_explode_scale),
+        "skill_death_explode_radius": float(u.skill_death_explode_radius),
+        "skill_end_freeze_shatter_scale": float(u.skill_end_freeze_shatter_scale),
+        "on_skill_kill_sp": float(u.on_skill_kill_sp),
         "range_ally_def_flat": float(u.range_ally_def_flat),
         "skill_range_ally_def_pct": float(u.skill_range_ally_def_pct),
+        "skill_range_ally_atk_pct": float(u.skill_range_ally_atk_pct),
         "range_ally_res_flat": float(u.range_ally_res_flat),
         "skill_range_ally_res_pct": float(u.skill_range_ally_res_pct),
         "skill_range_ally_arts_dodge": float(u.skill_range_ally_arts_dodge),
@@ -961,6 +1517,7 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         "skill_dmg_threshold_mult": float(u.skill_dmg_threshold_mult),
         "talent_reflect_atk_scale": float(u.talent_reflect_atk_scale),
         "talent_reflect_is_physical": bool(u.talent_reflect_is_physical),
+        "talent_reflect_is_true": bool(u.talent_reflect_is_true),
         "skill_reflect_atk_scale": float(u.skill_reflect_atk_scale),
         "skill_reflect_is_physical": bool(u.skill_reflect_is_physical),
         "skill_reflect_uses_def": bool(u.skill_reflect_uses_def),
@@ -995,6 +1552,9 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         "skill_stealth": bool(u.skill_stealth),
         "on_deploy_aoe_atk_scale": float(u.on_deploy_aoe_atk_scale),
         "on_deploy_aoe_hits": int(u.on_deploy_aoe_hits),
+        "on_deploy_global_heal": float(u.on_deploy_global_heal),
+        "on_deploy_fragile_pct": float(u.on_deploy_fragile_pct),
+        "on_deploy_fragile_dur": float(u.on_deploy_fragile_dur),
         "on_deploy_stun_sec": float(u.on_deploy_stun_sec),
         "on_deploy_res_shred_pct": float(u.on_deploy_res_shred_pct),
         "on_deploy_barrier_ratio": float(u.on_deploy_barrier_ratio),
@@ -1033,6 +1593,11 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         "shift_global_weightless": bool(u.shift_global_weightless),
         "tile_force_bonus": int(u.tile_force_bonus),
         "shift_race_force_bonus": int(u.shift_race_force_bonus),
+        "is_global_skill_range": bool(u.is_global_skill_range),
+        "skill_splash_scale": float(u.skill_splash_scale),
+        "skill_taunt_delta": int(u.skill_taunt_delta),
+        "skill_ignore_dodge": bool(u.skill_ignore_dodge),
+        "shift_push_other_in_range": bool(u.shift_push_other_in_range),
         "on_damaged_heal_flat": float(u.on_damaged_heal_flat),
         "on_damaged_heal_low_hp_flat": float(u.on_damaged_heal_low_hp_flat),
         "on_damaged_heal_low_hp_ratio": float(u.on_damaged_heal_low_hp_ratio),
@@ -1049,6 +1614,14 @@ def _serialize_ally(u: _AllyUnit, *, excluded: bool, pre_deployed_override: bool
         "anchor_impact_atk_scale": float(u.anchor_impact_atk_scale),
         "anchor_impact_stun_sec": float(u.anchor_impact_stun_sec),
         "anchor_impact_radius": float(u.anchor_impact_radius),
+        "talent_low_hp_arts_scale": float(u.talent_low_hp_arts_scale),
+        "skill_low_hp_arts_mult": float(u.skill_low_hp_arts_mult),
+        "talent_low_hp_enemy_atk_pct": float(u.talent_low_hp_enemy_atk_pct),
+        "talent_atk_scale_base": float(u.talent_atk_scale_base),
+        "talent_atk_scale_crowd": float(u.talent_atk_scale_crowd),
+        "talent_atk_scale_crowd_cnt": int(u.talent_atk_scale_crowd_cnt),
+        "merchant_cc_negate_dp": float(u.merchant_cc_negate_dp),
+        "merchant_cc_counter_stun": float(u.merchant_cc_counter_stun),
         "excluded": bool(excluded),
         "auto_spawn": _serialize_auto_spawn(u),
         "redeploy": None,
@@ -1083,6 +1656,9 @@ def compile_episode_json(
     for pdev in stage.predefined_devices:
         if pdev.is_card and not pdev.hidden and pdev.initial_cnt > 0:
             stage_card_stock[pdev.device_id] = stage_card_stock.get(pdev.device_id, 0) + int(pdev.initial_cnt)
+    for t_cid, t_dv in runes.token_cnt_deltas:
+        if t_cid in stage_card_stock:
+            stage_card_stock[t_cid] = max(0, stage_card_stock[t_cid] + int(t_dv))
 
     allies: list[_AllyUnit] = []
     owner_uid_by_rc: dict[tuple[int, int], int] = {}
@@ -1102,6 +1678,10 @@ def compile_episode_json(
         "trap_081_turngear": (5.0, 0.0),
         "trap_119_rdrepair": (10.0, 0.0),
         "trap_046_oxygen": (5.0, 0.0),
+        "trap_049_candle": (5.0, 0.0),
+        "trap_040_canoe": (5.0, 0.0),
+        "trap_026_inverter": (5.0, 0.0),
+        "trap_034_machst": (5.0, 0.0),
         "trap_267_xdmac1": (10.0, 0.0),
         "trap_268_xdmac2": (10.0, 0.0),
         "trap_269_xdmac3": (10.0, 0.0),
@@ -1135,37 +1715,8 @@ def compile_episode_json(
         uid = len(allies)
         unit = _build_ally_unit(uid, hint, stage, eff_roster)
         if not unit.is_trap:
-            if runes.char_hp_mul != 1.0 or runes.char_hp_add != 0.0:
-                unit.max_hp = max(100.0, unit.max_hp * runes.char_hp_mul + runes.char_hp_add)
-                unit.hp = unit.max_hp
-            if runes.char_atk_mul != 1.0 or runes.char_atk_add != 0.0:
-                unit.base_atk = max(10.0, unit.base_atk * runes.char_atk_mul + runes.char_atk_add)
-                unit.active_atk = max(10.0, unit.active_atk * runes.char_atk_mul + runes.char_atk_add)
-            if runes.char_def_mul != 1.0 or runes.char_def_add != 0.0:
-                unit.base_def = max(0.0, unit.base_def * runes.char_def_mul + runes.char_def_add)
-                unit.active_def = max(0.0, unit.active_def * runes.char_def_mul + runes.char_def_add)
-            if runes.char_respawn_mul != 1.0 or runes.char_respawn_add != 0.0:
-                unit.respawn_time = max(1.0, unit.respawn_time * runes.char_respawn_mul + runes.char_respawn_add)
-            b_side = "RANGED" if unit.is_ranged else "MELEE"
-            for pm_r, bm_r, sc_r in runes.char_cost_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.deploy_cost = float(max(0, int(round(unit.deploy_cost * sc_r))))
-            for pm_r, bm_r, dc_r in runes.char_cost_add_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.deploy_cost = float(max(0, int(round(unit.deploy_cost + dc_r))))
-            for pm_r, bm_r, dv_r in runes.char_block_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.base_block = max(0, unit.base_block + dv_r)
-                    unit.active_block = max(0, unit.active_block + dv_r)
+            _apply_char_attr_runes(unit, runes)
             cid_u = hint.loadout.operator.char_id
-            for pm_r, bm_r, cf_r, sc_r in runes.char_skill_cd_rules:
-                if cf_r:
-                    if cid_u not in {x.strip() for x in cf_r.split("|") if x.strip()}:
-                        continue
-                elif not (_matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side)):
-                    continue
-                if unit.sp_cost > 0.0:
-                    unit.sp_cost = max(1.0, unit.sp_cost * sc_r)
             if cid_u in schedule.predef_unlock_times and any(
                 pu.char_id == cid_u and pu.hidden and not pu.pre_deployed for pu in stage.predefined_units
             ):
@@ -1227,6 +1778,15 @@ def compile_episode_json(
                 used_t.add(tu.uid)
 
     pre_dep_set = set(pre_deployed_rcs or ())
+    if allies:
+        _sg_base_lo = allies[0].hint.loadout
+        _sg_rows = len(stage.tile_grid)
+        _sg_cols = len(stage.tile_grid[0]) if _sg_rows else 0
+        for _pdev_sg in stage.predefined_devices:
+            if _pdev_sg.device_id == "trap_024_npcsld" and not _pdev_sg.hidden and 0 <= _pdev_sg.row < _sg_rows and 0 <= _pdev_sg.col < _sg_cols:
+                _sg_u = _build_shieldguard_ally(len(allies), _pdev_sg, _sg_rows, _sg_cols, _sg_base_lo)
+                allies.append(_sg_u)
+                deploy_queue.append(_sg_u)
     allies_json = []
     for u in allies:
         aj = _serialize_ally(
@@ -1732,36 +2292,7 @@ def compile_loadout_pool_native(
 
         # Apply stage-wide runes once into the template
         if not unit.is_trap:
-            if runes.char_hp_mul != 1.0 or runes.char_hp_add != 0.0:
-                unit.max_hp = max(100.0, unit.max_hp * runes.char_hp_mul + runes.char_hp_add)
-                unit.hp = unit.max_hp
-            if runes.char_atk_mul != 1.0 or runes.char_atk_add != 0.0:
-                unit.base_atk = max(10.0, unit.base_atk * runes.char_atk_mul + runes.char_atk_add)
-                unit.active_atk = max(10.0, unit.active_atk * runes.char_atk_mul + runes.char_atk_add)
-            if runes.char_def_mul != 1.0 or runes.char_def_add != 0.0:
-                unit.base_def = max(0.0, unit.base_def * runes.char_def_mul + runes.char_def_add)
-                unit.active_def = max(0.0, unit.active_def * runes.char_def_mul + runes.char_def_add)
-            if runes.char_respawn_mul != 1.0 or runes.char_respawn_add != 0.0:
-                unit.respawn_time = max(1.0, unit.respawn_time * runes.char_respawn_mul + runes.char_respawn_add)
-            b_side = "RANGED" if unit.is_ranged else "MELEE"
-            for pm_r, bm_r, sc_r in runes.char_cost_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.deploy_cost = float(max(0, int(round(unit.deploy_cost * sc_r))))
-            for pm_r, bm_r, dc_r in runes.char_cost_add_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.deploy_cost = float(max(0, int(round(unit.deploy_cost + dc_r))))
-            for pm_r, bm_r, dv_r in runes.char_block_rules:
-                if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                    unit.base_block = max(0, unit.base_block + dv_r)
-                    unit.active_block = max(0, unit.active_block + dv_r)
-            for pm_r, bm_r, cf_r, sc_r in runes.char_skill_cd_rules:
-                if cf_r:
-                    if op.char_id not in {x.strip() for x in cf_r.split("|") if x.strip()}:
-                        continue
-                elif not (_matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side)):
-                    continue
-                if unit.sp_cost > 0.0:
-                    unit.sp_cost = max(1.0, unit.sp_cost * sc_r)
+            _apply_char_attr_runes(unit, runes)
             if op.char_id in schedule.predef_unlock_times and any(
                 pu.char_id == op.char_id and pu.hidden and not pu.pre_deployed for pu in stage.predefined_units
             ):
@@ -1986,41 +2517,15 @@ def compile_full_action_episode_json(
     for pdev in stage.predefined_devices:
         if pdev.is_card and not pdev.hidden and pdev.initial_cnt > 0:
             stage_card_stock[pdev.device_id] = stage_card_stock.get(pdev.device_id, 0) + int(pdev.initial_cnt)
+    for t_cid, t_dv in runes.token_cnt_deltas:
+        if t_cid in stage_card_stock:
+            stage_card_stock[t_cid] = max(0, stage_card_stock[t_cid] + int(t_dv))
 
     def _apply_runes_to_ally(unit: _AllyUnit) -> None:
         if unit.is_trap:
             return
-        if runes.char_hp_mul != 1.0 or runes.char_hp_add != 0.0:
-            unit.max_hp = max(100.0, unit.max_hp * runes.char_hp_mul + runes.char_hp_add)
-            unit.hp = unit.max_hp
-        if runes.char_atk_mul != 1.0 or runes.char_atk_add != 0.0:
-            unit.base_atk = max(10.0, unit.base_atk * runes.char_atk_mul + runes.char_atk_add)
-            unit.active_atk = max(10.0, unit.active_atk * runes.char_atk_mul + runes.char_atk_add)
-        if runes.char_def_mul != 1.0 or runes.char_def_add != 0.0:
-            unit.base_def = max(0.0, unit.base_def * runes.char_def_mul + runes.char_def_add)
-            unit.active_def = max(0.0, unit.active_def * runes.char_def_mul + runes.char_def_add)
-        if runes.char_respawn_mul != 1.0 or runes.char_respawn_add != 0.0:
-            unit.respawn_time = max(1.0, unit.respawn_time * runes.char_respawn_mul + runes.char_respawn_add)
-        b_side = "RANGED" if unit.is_ranged else "MELEE"
-        for pm_r, bm_r, sc_r in runes.char_cost_rules:
-            if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                unit.deploy_cost = float(max(0, int(round(unit.deploy_cost * sc_r))))
-        for pm_r, bm_r, dc_r in runes.char_cost_add_rules:
-            if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                unit.deploy_cost = float(max(0, int(round(unit.deploy_cost + dc_r))))
-        for pm_r, bm_r, dv_r in runes.char_block_rules:
-            if _matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side):
-                unit.base_block = max(0, unit.base_block + dv_r)
-                unit.active_block = max(0, unit.active_block + dv_r)
+        _apply_char_attr_runes(unit, runes)
         cid_u = unit.hint.loadout.operator.char_id
-        for pm_r, bm_r, cf_r, sc_r in runes.char_skill_cd_rules:
-            if cf_r:
-                if cid_u not in {x.strip() for x in cf_r.split("|") if x.strip()}:
-                    continue
-            elif not (_matches_profession_mask(pm_r, unit.profession) and (bm_r == "ALL" or bm_r == b_side)):
-                continue
-            if unit.sp_cost > 0.0:
-                unit.sp_cost = max(1.0, unit.sp_cost * sc_r)
         if cid_u in schedule.predef_unlock_times and any(
             pu.char_id == cid_u and pu.hidden and not pu.pre_deployed for pu in stage.predefined_units
         ):
@@ -2080,6 +2585,51 @@ def compile_full_action_episode_json(
         bunit.permanently_retired = True
         allies.append(bunit)
 
+    # 1c) Auto-inject pre-deployed story units (`predefines.characterInsts`) at t=0 for 0 DP
+    for pu in stage.predefined_units:
+        if not pu.pre_deployed or pu.char_id in op_uid_by_cid:
+            continue
+        if not (0 <= pu.row < rows and 0 <= pu.col < cols):
+            continue
+        pu_key = pu.alias or pu.char_id
+        pu_unl_t = float(schedule.predef_unlock_times.get(pu_key, schedule.predef_unlock_times.get(pu.char_id, 0.0)))
+        if pu.hidden and (pu_key not in schedule.predef_unlock_times and pu.char_id not in schedule.predef_unlock_times or pu_unl_t > 0.0):
+            continue
+        lo_pu = _get_loadout(pu.char_id, int(pu.skill_slot or 1))
+        if lo_pu is None:
+            continue
+        pu_hint = create_manual_placement_hint(stage, lo_pu, pu.row, pu.col, int(pu.direction) % 4)
+        pu_hint = TilePlacementHint(
+            row=pu_hint.row,
+            col=pu_hint.col,
+            direction=pu_hint.direction,
+            loadout=pu_hint.loadout,
+            role_tag=pu_hint.role_tag,
+            reason="사전 배치 (스토리)",
+            base_range_cells=pu_hint.base_range_cells,
+            skill_range_cells=pu_hint.skill_range_cells,
+            is_token=False,
+            uses_deploy_limit=False,
+            pre_deployed=True,
+        )
+        puid = len(allies)
+        punit = _build_ally_unit(puid, pu_hint, stage, eff_roster)
+        _apply_runes_to_ally(punit)
+        punit.uses_deploy_limit = False
+        punit.retreat_policy = "keep"
+        punit.skill_usage_mode = -1
+        allies.append(punit)
+        op_uid_by_cid[pu.char_id] = puid
+        op_loadout_by_cid[pu.char_id] = lo_pu
+
+    # 1d) Auto-inject Ursus Shieldguards (`trap_024_npcsld`) as pre-deployed unhealable blockers
+    if allies:
+        _base_lo_ref = allies[0].hint.loadout
+        for pdev_s in stage.predefined_devices:
+            if pdev_s.device_id != "trap_024_npcsld" or pdev_s.hidden or not (0 <= pdev_s.row < rows and 0 <= pdev_s.col < cols):
+                continue
+            allies.append(_build_shieldguard_ally(len(allies), pdev_s, rows, cols, _base_lo_ref))
+
     # Single-instance tokens (reuse same uid across retreats/redeploys)
     _SINGLE_INSTANCE_TOKENS = {
         "token_10002_kalts_mon3tr",
@@ -2120,10 +2670,48 @@ def compile_full_action_episode_json(
                     "trap_081_turngear": (5.0, 0.0, True),
                     "trap_119_rdrepair": (10.0, 0.0, True),
                     "trap_046_oxygen": (5.0, 0.0, True),
+                    "trap_049_candle": (5.0, 0.0, True),
+                    "trap_040_canoe": (5.0, 0.0, True),
+                    "trap_026_inverter": (5.0, 0.0, True),
+                    "trap_034_machst": (5.0, 0.0, False),
                     "trap_267_xdmac1": (10.0, 0.0, True),
                     "trap_268_xdmac2": (10.0, 0.0, True),
                     "trap_269_xdmac3": (10.0, 0.0, True),
                     "trap_186_cnvfwks": (5.0, 0.0, True),
+                    # Wave g14 card devices
+                    "trap_123_stmbot": (5.0, 0.0, True),
+                    "trap_135_portlent": (5.0, 0.0, True),
+                    "trap_138_winstone": (5.0, 0.0, True),
+                    "trap_140_dhsb": (10.0, 0.0, True),
+                    "trap_139_dhtl": (5.0, 3.0, True),
+                    "trap_318_ubodst": (5.0, 0.0, True),
+                    "trap_045_dublst": (5.0, 0.0, True),
+                    "trap_016_peon": (5.0, 0.0, True),
+                    "trap_173_slfrut": (5.0, 0.0, True),
+                    "trap_286_tjgsd": (20.0, 0.0, True),
+                    "trap_143_rnfcar": (2.0, 0.0, True),
+                    "trap_009_battery": (10.0, 0.0, True),
+                    "trap_181_sgray": (25.0, 0.0, True),
+                    "trap_182_sglink": (2.0, 0.0, True),
+                    "trap_100_mhlbmb": (2.0, 0.0, True),
+                    "trap_006_antidr": (40.0, 0.0, True),
+                    "trap_099_mhflsb": (5.0, 0.0, True),
+                    "trap_157_bounc2": (5.0, 0.0, True),
+                    "trap_283_ctlblk": (5.0, 0.0, True),
+                    # Wave g16 card devices
+                    "trap_120_rdblock": (5.0, 0.0, True),
+                    "trap_284_ctlzog": (0.0, 0.0, True),
+                    # Wave g17 card devices
+                    "trap_005_sensor": (5.0, 0.0, True),
+                    "trap_255_pckzhn": (5.0, 0.0, True),
+                    "trap_053_airbomb": (5.0, 0.0, True),
+                    "trap_031_sleep": (5.0, 0.0, True),
+                    "trap_188_arcsum1": (0.0, 0.0, True),
+                    "trap_189_arcsum2": (0.0, 0.0, True),
+                    "trap_190_arcsum3": (0.0, 0.0, True),
+                    "trap_191_arcexpd": (0.0, 0.0, True),
+                    "trap_424_pushtw": (5.0, 0.0, True),
+                    "trap_165_muftbl": (0.0, 0.0, True),
                 }
                 if uid_s in _card_specs:
                     c_cost, c_arm, allow_zero_stock = _card_specs[uid_s]
@@ -2253,6 +2841,23 @@ def compile_full_action_episode_json(
             )
         elif kind == "retreat":
             if is_trp:
+                if rr < 0 or cc < 0:
+                    continue
+                script_actions.append(
+                    {
+                        "kind": "retreat",
+                        "uid": -1,
+                        "card_idx": -1,
+                        "row": rr,
+                        "col": cc,
+                        "direction": 0,
+                        "min_kills": min_kills,
+                        "min_dp": min_dp,
+                        "cost_changes": cost_changes,
+                        "pre_delay": pre_delay,
+                        "rear_delay": rear_delay,
+                    }
+                )
                 continue
             target_uid = -1
             if is_tok:
@@ -2284,7 +2889,31 @@ def compile_full_action_episode_json(
             )
         elif kind == "skill":
             if is_trp:
-                if uid_s == "trap_080_garage":
+                if uid_s in {
+                    "trap_080_garage",
+                    "trap_126_outset",
+                    "trap_008_farm",
+                    "trap_117_ltstat",
+                    "trap_048_neonlamp",
+                    "trap_159_lrcore",
+                    "trap_252_pckstp",
+                    "trap_025_prison",
+                    "trap_134_condtr",
+                    "trap_211_cjgtow",
+                    "trap_171_trpot",
+                    "trap_100_mhlbmb",
+                    "trap_033_sbomb",
+                    "trap_237_hlnpcb",
+                    "trap_227_mpweak",
+                    "trap_270_spawnp",
+                    "trap_184_vtarsn",
+                    "trap_155_aegiret",
+                    "trap_124_eradio",
+                    "trap_196_cnnon",
+                    "trap_002_emp",
+                    "trap_160_lrlgun",
+                    "trap_005_sensor",
+                } or (uid_s in SUPPORTED_DEVICE_IDS and rr >= 0 and cc >= 0):
                     script_actions.append(
                         {
                             "kind": "skill",

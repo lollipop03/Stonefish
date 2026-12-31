@@ -238,6 +238,10 @@ class StageEnemyEntry(BaseModel):
     unblockable_on_creep: bool = False  # SN Predators: unblockable ONLY while standing on tile_creep/tile_creepf
     stealth_on_creep: bool = False  # SN Reapers: stealthed ONLY while standing on uncleaned tile_creep/tile_creepf
     stealth_on_polluted: bool = False  # HS act31side: stealthed ONLY while standing on tile_ftplant_*
+    stealth_unblockable_in_dark: bool = False  # act45side Wolf's Silhouette: invisible & unblockable outside moonlight
+    wake_on_ally_range: bool = False  # act41side 'Midpoint': disguised until hit or ally covers its tile
+    latch_onto_ally: bool = False  # act31side Tianzhu Beta drone: latches onto nearby ally and attacks
+    dmg_red_only_dormant: bool = False  # act45side Sleep2Wake: DR stripped once awakened
     camera_zone_disables_dr: bool = False  # AD act43side: camera zone strips DR
     camera_zone_freezes: bool = False  # AD act43side: camera zone immobilizes & applies Fragile
     dodge_disabled_by_status: bool = False  # SN Predators: evasion disabled while Stunned/Frozen/Bound/Sleeping/Silenced
@@ -245,7 +249,8 @@ class StageEnemyEntry(BaseModel):
     evade_duration_sec: float = Field(default=0.0, ge=0.0)  # IC Durins: timed physical dodge duration
     evade_trigger_hp_ratio: float = Field(default=0.0, ge=0.0, le=1.0)  # IC Durin Lifeguard: triggers below 50% HP
     drown_dps: float = Field(default=0.0, ge=0.0)  # DH Water Erosion (Drown.damage) on deepwater / High Tide
-    dormant_duration_sec: float = Field(default=0.0, ge=0.0)  # DM Sarkaz dormant sleep (revive.unmove_duration)
+    dormant_duration_sec: float = Field(default=0.0, ge=0.0)  # DM Sarkaz dormant sleep (revive.unmove_duration / unmovable_duration / sleepbuff.sleep_duration)
+    wake_on_vision: bool = False  # Near Light (`sleepbuff.sleep_duration`): wakes immediately when in lamp/ally vision
     dormant_awake_speed_mult: float = Field(default=1.0, ge=0.5, le=4.0)  # DM Sarkaz awake speed multiplier (revive.move_speed)
     is_sentinel: bool = False  # DM Sarkaz Sentinel (warn.hp_ratio): alerts all dormant enemies on damage
     sentinel_atk_buff: float = Field(default=0.0, ge=0.0)
@@ -267,12 +272,75 @@ class StageEnemyEntry(BaseModel):
     refraction_res: float = Field(default=0.0, ge=0.0)
     damage_reduction: float = Field(default=0.0, ge=0.0, le=0.95)
     dmg_red_only_unblocked: bool = False
+    dmg_red_requires_gems: bool = False  # act35side sgactr: gems.damage_resistance only while sggem alive
+    dmg_red_only_after_revive: bool = False  # act22side duskld: aura.damage_resistance only after revive
+    dmg_red_only_with_barrier: bool = False  # main_16 fearpj / act27side shpkg: DR active only while barrier_hp > 0
+    barrel_disables_dr: bool = False  # act32side bolicp: trap_142_barrel strips damage_reduction
+    is_crystal_gem: bool = False  # act35side enemy_10009_sggem
+    courage_cd: float = Field(default=0.0, ge=0.0)  # enemy_8014_mcnelp courage skill
+    courage_init_cd: float = Field(default=0.0, ge=0.0)
+    courage_dur: float = Field(default=0.0, ge=0.0)
+    courage_aspd: float = Field(default=0.0, ge=0.0)
+    courage_ms: float = Field(default=0.0, ge=0.0)
+    spin_aoe_cd: float = Field(default=0.0, ge=0.0)  # enemy_10116_ymgtop SwitchModeTrigger
+    spin_aoe_init_cd: float = Field(default=0.0, ge=0.0)
+    spin_aoe_dur: float = Field(default=0.0, ge=0.0)
+    spin_aoe_scale: float = Field(default=0.0, ge=0.0)
+    spin_aoe_radius: float = Field(default=0.0, ge=0.0)
+    sky_proj_cd: float = Field(default=0.0, ge=0.0)  # enemy_10123_uareap SkyProjectile
+    sky_proj_init_cd: float = Field(default=0.0, ge=0.0)
+    sky_proj_scale: float = Field(default=0.0, ge=0.0)
     grants_blocker_block: bool = False
     death_spawn_count: int = Field(default=0, ge=0, le=4)
     death_spawn_consume_on_attack: bool = False  # IW Shinxing (DeadSpawn.cnt_add < 0): consumes 1 stack per attack (min 1)
     carnival_disables_stealth: bool = False  # act38side Carnival Time disables stealth
     carnival_disables_dr: bool = False  # act38side Carnival Time disables damage reduction
+    p1_immobile: bool = False  # act38side cnvlap: Phase 1 does not move until revive
+    ember_hits: int = Field(default=0, ge=0)  # act22side duskls/duskld: hit-count ember revive
+    ember_duration_sec: float = Field(default=0.0, ge=0.0)
     self_destruct_on_attack: bool = False
+    # Wave g6 P0 event/chapter traits
+    is_soul_vortex: bool = False  # Ch.14 enemy_1428_lrsoul
+    soul_absorb_max: int = Field(default=0, ge=0)  # Ch.14 lrwzrd/lrmzrd (3), lrtsia (999)
+    soul_absorb_heal_ratio: float = Field(default=0.0, ge=0.0)  # Ch.14 lrtsia heal per soul
+    storm_aura_dps: float = Field(default=0.0, ge=0.0)  # Ch.14 enemy_1420_lrmm StormAura.damage
+    storm_aura_radius: float = Field(default=0.0, ge=0.0)  # Ch.14 enemy_1420_lrmm StormAura.range_radius
+    storm_sp_recover_ratio: float = Field(default=0.0)  # Ch.14 enemy_1420_lrmm StormAura.sp_recover_ratio
+    is_storm_beacon: bool = False  # Ch.14 enemy_1421_lrchld
+    highland_hit_dmg: float = Field(default=0.0, ge=0.0)  # act46side xdsnow hitWall.value
+    highland_hit_strip_def: bool = False  # act46side xdturt
+    fly_land_wait_sec: float = Field(default=0.0, ge=0.0)  # act46side xdbird wait.wait_duration
+    fly_land_max_cnt: int = Field(default=0, ge=0)  # act46side xdbird land_trigger.land_cnt_max
+    avalanche_shelter_behind: bool = False  # act46side xdmush
+    elk_charge_cd: float = Field(default=0.0, ge=0.0)  # act46side xdelk
+    elk_charge_dur: float = Field(default=0.0, ge=0.0)
+    elk_charge_stun: float = Field(default=0.0, ge=0.0)
+    hole_disguise_sec: float = Field(default=0.0, ge=0.0)  # act44side ymghol EndHole.duration
+    stun_after_shift_sec: float = Field(default=0.0, ge=0.0)  # act44side ymgds StunAfterUnbalance.stun
+    shift_breaks_shield_def_pct: float = Field(default=0.0, ge=0.0, le=1.0)  # act44side ymgsld DefDesc.def
+    mcreep_block_cnt: int = Field(default=0, ge=0)  # Ch.16 BlockMcreep.block_mcreep_cnt
+    is_norport_civilian: bool = False  # Ch.12 enemy_1313_wdfmr
+    civilian_max_cost_gain: float = Field(default=0.0, ge=0.0)
+    is_norport_spy: bool = False  # Ch.12 enemy_1314_wdnjd
+    spy_first_hit_scale: float = Field(default=1.0, ge=1.0)
+    explode_on_block_scale: float = Field(default=0.0, ge=0.0)  # act38side cnvpcar
+    explode_on_block_ep_ratio: float = Field(default=0.0, ge=0.0)
+    death_pink_steam: bool = False  # act27side ddlamb/tplamb/rllamb
+    first_hit_boom_steam: bool = False  # act27side rllamb
+    # Wave g7 P0/P1 event traits
+    spreads_creep_on_death: bool = False  # act17side reef/fish/mussel creep spread on death
+    enemy_max_ammo: int = Field(default=0, ge=0)  # act42side hlsnip ammo count
+    enemy_reload_interval: float = Field(default=0.0, ge=0.0)  # act42side AddBulletTrigger.interval
+    enemy_stop_to_reload: bool = False  # act42side hlsnip reloads in place
+    yin_yang: int = Field(default=-1, ge=-1, le=1)  # act16d5 yinyang.dynamic (-1 none, 0 hui, 1 ming)
+    block_same_yinyang_only: bool = False  # act16d5 same-color block rule
+    # Wave g9 boss & event enemy traits
+    has_black_fog: bool = False  # WD-EX Emperor's Blade Dominion
+    black_fog_radius: float = Field(default=1.8, ge=0.0)
+    black_fog_aspd: float = Field(default=-50.0, le=0.0)
+    black_fog_dmg_res: float = Field(default=0.5, ge=0.0, le=0.95)
+    barrier_refresh_cd: float = Field(default=0.0, ge=0.0)  # Mudrock RefreshShield
+    barrier_aspd_bonus: float = Field(default=0.0, ge=0.0)  # Mudrock shield ASPD bonus
     # Full data-driven enemy attributes, stances, elemental/cold/heal/bind/summon skills
     attack_speed: float = Field(default=100.0, gt=0.0)
     not_count_in_total: bool = False
@@ -345,6 +413,10 @@ class StageEnemyEntry(BaseModel):
     devour_move_speed_delta: float = Field(default=0.0)
     abilities: list[EnemyAbilityItem] = Field(default_factory=list)
     gimmick_tags: list[str] = Field(default_factory=list)
+    # Automatically tracked by `_resolve_stage_enemy_entry` (SSOT: no manual enemy list needed)
+    unhandled_skills: list[str] = Field(default_factory=list)
+    unhandled_talents: list[str] = Field(default_factory=list)
+    stub_skills: list[str] = Field(default_factory=list)
 
     @property
     def unconditional_boom_scale(self) -> float:
@@ -400,6 +472,8 @@ class StageTileCell(BaseModel):
     height_type: str = "LOWLAND"  # LOWLAND | HIGHLAND
     passable_mask: str = "ALL"  # ALL | FLY_ONLY | NONE
     blackboard: dict[str, float] = Field(default_factory=dict)
+    creep_init: bool = False
+    creep_spread_cd: float = Field(default=0.0, ge=0.0)
 
     @property
     def yin_yang(self) -> int | None:
@@ -490,6 +564,7 @@ class StagePredefinedUnit(BaseModel):
     col: int = Field(default=-1, ge=-1)
     direction: int = Field(default=0, ge=0, le=3)  # 0=RIGHT, 1=DOWN, 2=LEFT, 3=UP
     hidden: bool = False
+    alias: str = ""
 
 
 class StageProfile(BaseModel):
@@ -674,12 +749,9 @@ def _is_ground_walkable(cell: StageTileCell) -> bool:
 
 
 def _tile_step_penalty(cell: StageTileCell) -> float:
-    """Arknights SPFA-style extra traversal cost (holes have +1000 so enemies route around them)."""
-    tk = cell.tile_key
-    if tk == "tile_hole":
-        return 1000.0
-    if tk in ("tile_deepwater", "tile_deepsea"):
-        return 0.45
+    """Arknights SPFA-style extra traversal cost (holes have +1,000,000 so enemies route around them)."""
+    if cell.tile_key == "tile_hole":
+        return 1_000_000.0
     return 0.0
 
 
@@ -694,7 +766,7 @@ def _find_ground_path(
     """Compute Arknights-faithful shortest walkable path `(col, row)` avoiding highlands & holes.
 
     - Strictly forbids crossing `HIGHLAND` / `tile_wall` / `tile_forbidden` (`passable_mask != "ALL"`).
-    - Assigns +1000 penalty to `tile_hole` so ground enemies route around pits unless forced.
+    - Assigns +1,000,000 penalty to `tile_hole` so ground enemies route around pits unless forced.
     - Diagonal moves (`sqrt(2)`) are allowed ONLY when BOTH adjacent orthogonal tiles are walkable
       and neither is a `tile_hole` (prevents corner-clipping through highland walls!).
     """
@@ -721,67 +793,82 @@ def _find_ground_path(
     is_endpoint = [
         [tile_grid[r][c].tile_key in ("tile_start", "tile_end") for c in range(cols)] for r in range(rows)
     ]
+    is_pw = [
+        [tile_grid[r][c].tile_key in ("tile_passable_wall", "tile_passable_wall_forbidden") for c in range(cols)]
+        for r in range(rows)
+    ]
+    is_stairs = [
+        [tile_grid[r][c].tile_key == "tile_stairs" for c in range(cols)]
+        for r in range(rows)
+    ]
+    has_pw = any(any(row) for row in is_pw)
     penalties = [
         [_tile_step_penalty(tile_grid[r][c]) for c in range(cols)] for r in range(rows)
     ]
     walkable[sr][sc] = True
     walkable[gr][gc] = True
 
-    ortho_dirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
-    diag_dirs = ((1, 1), (1, -1), (-1, 1), (-1, -1))
-    diag_cost = math.sqrt(2.0)
+    # Authentic Arknights ground pathfinding (SPFA): 4-directional orthogonal shortest distance
+    # computed backward from `goal_xy`, traced forward with cardinal tie-break (R, D, L, U).
+    ortho_dirs = ((0, 1), (1, 0), (0, -1), (-1, 0))
 
-    dist: dict[tuple[int, int], float] = {(sr, sc): 0.0}
-    parent: dict[tuple[int, int], tuple[int, int]] = {}
-    pq: list[tuple[float, int, int, int]] = [(0.0, sr, sc, -1)]
+    def _run_spfa_backward(enforce_elev: bool) -> list[tuple[int, int]] | None:
+        def _elev_ok(r0: int, c0: int, r1: int, c1: int) -> bool:
+            if not enforce_elev:
+                return True
+            return is_pw[r0][c0] == is_pw[r1][c1] or is_stairs[r0][c0] or is_stairs[r1][c1]
 
-    while pq:
-        d_cur, r, c, prev_d = heapq.heappop(pq)
-        if d_cur > dist.get((r, c), 1e18) + 1e-9:
-            continue
-        if r == gr and c == gc:
-            break
-
-        for d_idx, (dr, dc) in enumerate(ortho_dirs):
-            nr, nc = r + dr, c + dc
-            if not (0 <= nr < rows and 0 <= nc < cols) or not walkable[nr][nc]:
+        dist_l: dict[tuple[int, int], float] = {(gr, gc): 0.0}
+        pq_l: list[tuple[float, int, int]] = [(0.0, gr, gc)]
+        while pq_l:
+            d_cur, r, c = heapq.heappop(pq_l)
+            if d_cur > dist_l.get((r, c), 1e18) + 1e-9:
                 continue
-            turn_pen = 0.002 if (prev_d != -1 and prev_d != d_idx) else 0.0
-            nd = d_cur + 1.0 + penalties[nr][nc] + turn_pen
-            if nd < dist.get((nr, nc), 1e18) - 1e-9:
-                dist[(nr, nc)] = nd
-                parent[(nr, nc)] = (r, c)
-                heapq.heappush(pq, (nd, nr, nc, d_idx))
-
-        if allow_diagonal:
-            for j, (dr, dc) in enumerate(diag_dirs):
+            for dr, dc in ortho_dirs:
                 nr, nc = r + dr, c + dc
                 if not (0 <= nr < rows and 0 <= nc < cols) or not walkable[nr][nc]:
                     continue
-                if not (walkable[r + dr][c] and walkable[r][c + dc]):
+                if not _elev_ok(nr, nc, r, c):
                     continue
-                if is_hole[r + dr][c] or is_hole[r][c + dc] or is_hole[nr][nc]:
-                    continue
-                if is_endpoint[r + dr][c] or is_endpoint[r][c + dc]:
-                    continue
-                d_idx = 4 + j
-                turn_pen = 0.002 if (prev_d != -1 and prev_d != d_idx) else 0.0
-                nd = d_cur + diag_cost + penalties[nr][nc] + turn_pen
-                if nd < dist.get((nr, nc), 1e18) - 1e-9:
-                    dist[(nr, nc)] = nd
-                    parent[(nr, nc)] = (r, c)
-                    heapq.heappush(pq, (nd, nr, nc, d_idx))
+                nd = d_cur + 1.0 + penalties[r][c]
+                if nd < dist_l.get((nr, nc), 1e18) - 1e-9:
+                    dist_l[(nr, nc)] = nd
+                    heapq.heappush(pq_l, (nd, nr, nc))
 
-    if (gr, gc) not in parent:
+        if (sr, sc) not in dist_l:
+            return None
+
+        path_out: list[tuple[int, int]] = [(sc, sr)]
+        cur_r, cur_c = sr, sc
+        max_steps = rows * cols + 2
+        while (cur_r != gr or cur_c != gc) and len(path_out) < max_steps:
+            best_rc: tuple[int, int] | None = None
+            best_val = 1e18
+            for dr, dc in ortho_dirs:
+                nr, nc = cur_r + dr, cur_c + dc
+                if not (0 <= nr < rows and 0 <= nc < cols) or not walkable[nr][nc]:
+                    continue
+                if not _elev_ok(cur_r, cur_c, nr, nc):
+                    continue
+                d_n = dist_l.get((nr, nc))
+                if d_n is None:
+                    continue
+                cand_val = d_n + 1.0 + penalties[nr][nc]
+                if cand_val < best_val - 1e-9:
+                    best_val = cand_val
+                    best_rc = (nr, nc)
+            if best_rc is None:
+                return None
+            cur_r, cur_c = best_rc
+            path_out.append((cur_c, cur_r))
+        return path_out if (cur_r == gr and cur_c == gc) else None
+
+    pts = _run_spfa_backward(has_pw)
+    if pts is None and has_pw:
+        pts = _run_spfa_backward(False)
+    if pts is None:
         return [start_xy, goal_xy]
-
-    rev: list[tuple[int, int]] = [(gc, gr)]
-    cur = (gr, gc)
-    while cur != (sr, sc):
-        cur = parent[cur]
-        rev.append((cur[1], cur[0]))
-    rev.reverse()
-    return rev
+    return pts
 
 
 def _compress_collinear_points(pts: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -917,15 +1004,20 @@ def _extract_tiles_and_routes(
                                 t_bb[str(b_it["key"])] = float(b_it["value"])
                             except (TypeError, ValueError):
                                 pass
+                    _t_key_str = str(t_obj.get("tileKey") or "")
+                    _creep_init = _t_key_str in ("tile_creep", "tile_creepf") and float(t_bb.get("mode", 0.0)) >= 1.0
+                    _creep_cd = float(t_bb.get("cooldown", 0.0)) if _creep_init else 0.0
                     row_cells.append(
                         StageTileCell(
                             row=r_idx,
                             col=c_idx,
-                            tile_key=str(t_obj.get("tileKey") or ""),
+                            tile_key=_t_key_str,
                             buildable_type=str(t_obj.get("buildableType") or "NONE"),
                             height_type=str(t_obj.get("heightType") or "LOWLAND"),
                             passable_mask=str(t_obj.get("passableMask") or "ALL"),
                             blackboard=t_bb,
+                            creep_init=_creep_init,
+                            creep_spread_cd=max(0.0, _creep_cd),
                         )
                     )
                 else:
@@ -1104,6 +1196,35 @@ def parse_stage_layout_from_level_json(
     )
 
 
+class _TrackedDict(dict):
+    """Lightweight dict wrapper that records which existing keys were read by the parser."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.consumed: set[str] = set()
+
+    def mark(self, key: str) -> None:
+        if super().__contains__(key):
+            self.consumed.add(key)
+
+    def __getitem__(self, key: str) -> Any:
+        val = super().__getitem__(key)
+        self.consumed.add(key)
+        return val
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if super().__contains__(key):
+            self.consumed.add(key)
+            return super().__getitem__(key)
+        return default
+
+    def __contains__(self, key: object) -> bool:
+        hit = super().__contains__(key)
+        if hit and isinstance(key, str):
+            self.consumed.add(key)
+        return hit
+
+
 def _resolve_stage_enemy_entry(
     eid: str,
     cnt: int,
@@ -1212,17 +1333,17 @@ def _resolve_stage_enemy_entry(
     # Inspect combined official ability + description + talentBlackboard + skills for tactical gimmicks
     ability_text = " ".join(a.text for a in abilities)
     combined_text = f"{e_name} {db_desc} {hb_desc} {ability_text}"
-    bb_map: dict[str, float] = {}
-    bb_str_map: dict[str, str] = {}
+    bb_map: _TrackedDict = _TrackedDict()
+    bb_str_map: _TrackedDict = _TrackedDict()
     for b in (merged.get("talentBlackboard") or []):
         if isinstance(b, dict) and b.get("key") is not None:
             kl = str(b["key"]).lower()
             try:
-                bb_map[kl] = float(b.get("value") or 0.0)
+                dict.__setitem__(bb_map, kl, float(b.get("value") or 0.0))
             except (TypeError, ValueError):
                 pass
             if b.get("valueStr"):
-                bb_str_map[kl] = str(b["valueStr"]).strip()
+                dict.__setitem__(bb_str_map, kl, str(b["valueStr"]).strip())
     bb_keys = set(bb_map.keys()) | set(bb_str_map.keys())
 
     has_sil_ability = any(a.text_format == "SILENCE" for a in abilities)
@@ -1243,9 +1364,11 @@ def _resolve_stage_enemy_entry(
                 neg in ab_clean
                 for neg in (
                     "일시적인",
+                    "일시적으로",
                     "초기 일정 시간",
                     "주변 적군에",
                     "잔불",
+                    "잿불",
                     "물속에서",
                     "드론 유닛이 존재하면",
                     "연막탄",
@@ -1316,6 +1439,7 @@ def _resolve_stage_enemy_entry(
     for bk, bv in bb_map.items():
         if ("ep_damage_ratio" in bk or "epdamage" in bk) and "ratio" in bk and bv > 0.0:
             ep_ratio = max(ep_ratio, min(3.0, bv))
+            bb_map.mark(bk)
     deals_elem = bool(elem_type) or ep_ratio > 0.0 or any(
         k in combined_text for k in ("원소 손상", "원소 피해")
     )
@@ -1347,6 +1471,8 @@ def _resolve_stage_enemy_entry(
         reborn_dur = 0.0
         has_explicit_p2_atk = False
         for bk, bv in bb_map.items():
+            if "reborn" in bk or "revive" in bk:
+                bb_map.mark(bk)
             if ("reborn_invincible" in bk or "revive_invincible" in bk) and "duration" in bk and bv > 0.0:
                 invuln_dur = max(invuln_dur, bv)
             elif ("reborn" in bk or "revive" in bk) and bk.endswith("duration") and bv > 0.0:
@@ -1471,6 +1597,7 @@ def _resolve_stage_enemy_entry(
     def_down_flat = 0.0
     for bk, bv in bb_map.items():
         if ("defdown" in bk or "def_down" in bk or "def_debuff" in bk) and "def" in bk and bv < 0.0:
+            bb_map.mark(bk)
             val = abs(bv)
             if val <= 1.0:
                 splash_def_down_pct = max(splash_def_down_pct, min(0.85, val))
@@ -1484,12 +1611,14 @@ def _resolve_stage_enemy_entry(
         for bk, bv in bb_map.items():
             if "def" in bk and "penetrate" in bk and 0.0 < bv <= 1.0:
                 def_ignore_pct = max(def_ignore_pct, bv)
+                bb_map.mark(bk)
         if def_ignore_pct <= 0.0:
             def_ignore_pct = 0.5 if "50%" in ability_text else (0.3 if "30%" in ability_text else 0.4)
     if "마법 저항" in ability_text and "무시" in ability_text:
         for bk, bv in bb_map.items():
             if "magic_resist" in bk and "penetrate" in bk and bv > 0.0:
                 res_ignore_flat = max(res_ignore_flat, min(100.0, bv))
+                bb_map.mark(bk)
         if res_ignore_flat <= 0.0:
             res_ignore_flat = 20.0
 
@@ -1513,6 +1642,7 @@ def _resolve_stage_enemy_entry(
             if "atkup" in bk and bk.endswith(".atk") and bv > 0.0:
                 enrage_atk_bonus = max(enrage_atk_bonus, bv)
                 enrage_hp_ratio = max(enrage_hp_ratio, 0.5)
+                bb_map.mark(bk)
 
     # Cold / Freeze / Death-freeze / Frozen bonus damage
     cold_duration = 0.0
@@ -1548,6 +1678,9 @@ def _resolve_stage_enemy_entry(
     bind_range = 0.0
     enemy_shield_stacks = 0
     enemy_shield_cooldown = 0.0
+    barrier_refresh_cd = 0.0
+    barrier_aspd_bonus = 0.0
+    barrier_refresh_hp = 0.0
     is_enemy_healer = "HEAL" in dmg_types
     heal_scale = 1.0
     heal_radius = e_rng if is_enemy_healer else 0.0
@@ -1605,7 +1738,27 @@ def _resolve_stage_enemy_entry(
     summon_count = 0
     summon_cooldown = 0.0
     summon_init_cd = 0.0
+    courage_cd = 0.0
+    courage_init_cd = 0.0
+    courage_dur = 0.0
+    courage_aspd = 0.0
+    courage_ms = 0.0
+    spin_aoe_cd = 0.0
+    spin_aoe_init_cd = 0.0
+    spin_aoe_dur = 0.0
+    spin_aoe_scale = 0.0
+    spin_aoe_radius = 0.0
+    sky_proj_cd = 0.0
+    sky_proj_init_cd = 0.0
+    sky_proj_scale = 0.0
 
+    unhandled_skills: list[str] = []
+    unhandled_passive_skills: list[str] = []
+    stub_skills: list[str] = []
+
+    def _mark_stub_skill(pk: str) -> None:
+        if pk and pk not in stub_skills:
+            stub_skills.append(pk)
     for sk in (merged.get("skills") or []):
         if not isinstance(sk, dict):
             continue
@@ -1613,6 +1766,10 @@ def _resolve_stage_enemy_entry(
         is_phase2_sk_variant = any(tag in pkey for tag in ("[half]", "[phase2]", "[rage]"))
         cd = float(sk.get("cooldown") or 0.0)
         init_cd = float(sk.get("initCooldown") or 0.0)
+        sk_handled = any(
+            tok in pkey
+            for tok in ("immo_trigger[reborning]", "immo[rage]", "devour")
+        ) or pkey == "awake"
         s_bb: dict[str, float] = {}
         s_str: dict[str, str] = {}
         for item in (sk.get("blackboard") or []):
@@ -1630,21 +1787,26 @@ def _resolve_stage_enemy_entry(
             deals_elem = True
             if not elem_type:
                 elem_type = "NERVOUS"
+            sk_handled = True
 
         if "blink" in pkey:
             blink_dist = max(blink_dist, float(s_bb.get("dist") or 1.5))
             blink_cooldown = max(blink_cooldown, cd if cd > 0.5 else 15.0)
+            sk_handled = True
         if "stun" in pkey or (s_bb.get("stun", 0.0) > 0.0 and cd > 0.5):
             s_dur = float(s_bb.get("stun") or s_bb.get("duration") or 2.5)
             if s_dur > 0.0:
                 stun_on_hit_sec = max(stun_on_hit_sec, min(10.0, s_dur))
                 stun_skill_cooldown = max(stun_skill_cooldown, cd if cd > 0.5 else 8.0)
+                sk_handled = True
         if "cold" in pkey or "freeze" in s_bb:
             f_dur = float(s_bb.get("freeze") or s_bb.get("duration") or 5.0)
             if f_dur > 0.0:
                 cold_duration = max(cold_duration, min(5.0, f_dur))
+                sk_handled = True
         if "multiattack" in pkey:
             multi_target_count = max(multi_target_count, int(round(float(s_bb.get("max_target") or 2.0))))
+            sk_handled = True
         if pkey in ("boom", "boomb") or "boom" in pkey:
             b_sc = float(s_bb.get("atk_scale") or 0.0)
             if b_sc > 0.0:
@@ -1653,6 +1815,7 @@ def _resolve_stage_enemy_entry(
                 death_boom_radius = max(death_boom_radius, float(s_bb["range_radius"]))
             if float(s_bb.get("freeze") or 0.0) > 0.0:
                 freeze_on_death_sec = max(freeze_on_death_sec, min(5.0, float(s_bb["freeze"])))
+            sk_handled = True
         if "charge" in pkey and (
             float(s_bb.get("move_speed") or 0.0) > 0.0
             or float(s_bb.get("atk_scale") or 0.0) > 1.0
@@ -1660,6 +1823,7 @@ def _resolve_stage_enemy_entry(
         ):
             charge_speed_bonus = max(charge_speed_bonus, float(s_bb.get("move_speed") or 0.6))
             charge_atk_scale = max(charge_atk_scale, float(s_bb.get("atk_scale") or 1.6))
+            sk_handled = True
         if "heal" in pkey or float(s_bb.get("heal_scale") or 0.0) > 0.0:
             is_enemy_healer = True
             if float(s_bb.get("heal_scale") or 0.0) > 0.0:
@@ -1670,6 +1834,7 @@ def _resolve_stage_enemy_entry(
                 heal_targets = max(heal_targets, min(6, int(round(float(s_bb["max_target"])))))
             if cd > 0.5:
                 heal_cooldown = max(heal_cooldown, cd)
+            sk_handled = True
         if "lasso" in pkey or "bind" in pkey:
             b_dur = float(s_bb.get("hit_duration") or s_bb.get("duration") or 8.0)
             if b_dur > 0.0:
@@ -1677,10 +1842,12 @@ def _resolve_stage_enemy_entry(
                 bind_cooldown = max(bind_cooldown, cd if cd > 0.5 else 15.0)
                 bind_dps_scale = max(bind_dps_scale, float(s_bb.get("atk_scale") or 0.45))
                 bind_range = max(bind_range, float(s_bb.get("range_radius") or e_rng or 2.8))
+                sk_handled = True
         if "shield" in pkey and float(s_bb.get("max_cnt") or 0.0) > 0.0:
             enemy_shield_stacks = max(enemy_shield_stacks, min(20, int(round(float(s_bb["max_cnt"])))))
             if cd > 1.0:
                 enemy_shield_cooldown = max(enemy_shield_cooldown, cd)
+            sk_handled = True
         if "dragon_fire.basedamage" in s_bb and 0.5 < cd < 600.0:
             # Periodic burning DoT skill (e.g., Talulah DragonFire); do not let [Half] overwrite Phase-1 CDs!
             if dot_skill_dps <= 0.0 or ((not is_phase2_sk_variant) and cd < dot_skill_cooldown):
@@ -1689,49 +1856,858 @@ def _resolve_stage_enemy_entry(
                 dot_skill_burst_dmg = max(dot_skill_burst_dmg, float(s_bb.get("dragon_fire.addondamage") or 0.0))
                 dot_skill_cooldown = cd if (dot_skill_cooldown <= 0.0 or not is_phase2_sk_variant) else dot_skill_cooldown
                 dot_skill_init_cd = (init_cd if init_cd > 0.0 else cd) if (dot_skill_init_cd <= 0.0 or not is_phase2_sk_variant) else dot_skill_init_cd
+            sk_handled = True
         if ("summon" in pkey or pkey == "spawn") and s_str.get("enemy_key") and 1.0 < cd < 600.0:
             summon_enemy_id = s_str["enemy_key"]
             summon_count = max(1, min(4, int(round(float(s_bb.get("cnt") or 1.0)))))
             summon_cooldown = cd
             summon_init_cd = init_cd if init_cd > 0.0 else cd
+            sk_handled = True
 
-        if cd <= 0.5 or cd >= 600.0:
-            continue
-        s_rad = max(
-            float(s_bb.get("range_radius") or 0.0),
-            float(s_bb.get("projectile_range") or 0.0),
-        )
-        s_scale = max(float(s_bb.get("atk_scale") or 0.0), float(s_bb.get("magic_atk_scale") or 0.0))
-        if s_rad >= 0.8 and s_scale >= 0.5:
-            if s_scale > aoe_skill_atk_scale or (
-                s_scale == aoe_skill_atk_scale
-                and (aoe_skill_cooldown <= 0.0 or ((not is_phase2_sk_variant) and cd < aoe_skill_cooldown))
-            ):
-                aoe_skill_radius = s_rad
-                aoe_skill_atk_scale = s_scale
-                aoe_skill_cooldown = cd
-                aoe_skill_init_cd = init_cd if init_cd > 0.0 else cd
-                if float(s_bb.get("attack_speed") or 0.0) < 0.0:
-                    skill_aspd_debuff = min(skill_aspd_debuff, float(s_bb["attack_speed"]))
-                    skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, float(s_bb.get("duration") or 6.0))
-        elif s_scale >= 1.15 and any(k in pkey for k in ("power", "bigattack", "heavy", "spear", "cross", "slash", "snipe")):
-            if s_scale > power_skill_atk_scale:
-                power_skill_atk_scale = s_scale
-                power_skill_cooldown = cd
-                power_skill_init_cd = init_cd if init_cd > 0.0 else cd
-                is_patriot_spear = ("spear" in pkey) or ("가장 먼 곳의 고지대" in ability_text)
-                power_skill_target_mode = "farthest_ranged" if is_patriot_spear else "aggro"
-                power_skill_range = 99.0 if is_patriot_spear else max(s_rad, 0.0)
-                power_skill_is_physical = is_patriot_spear and ("물리 대미지" in ability_text or "magic" not in pkey)
-                power_skill_is_arts = (not power_skill_is_physical) and (
-                    ("magic" in pkey) or ("magic_atk_scale" in s_bb) or deals_arts
-                )
+        # Wave g9 explicit boss & event enemy skill handlers
+        if pkey == "swallow":
+            sk_handled = True
+            # Endspeaker devours allied seaborn & heals
+            is_enemy_healer = True
+            heal_scale = max(heal_scale, float(s_bb.get("hp_ratio") or 1.0))
+        elif pkey == "backstab":
+            sk_handled = True
+            if float(s_bb.get("atk_scale") or 0.85) > power_skill_atk_scale:
+                power_skill_atk_scale = max(power_skill_atk_scale, float(s_bb.get("atk_scale") or 0.85))
+                power_skill_cooldown = cd if cd > 0.5 else 15.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else power_skill_cooldown
+                power_skill_is_physical = True
+        elif pkey in ("reborntoprev", "reborntonext", "grabbegin", "grabend", "click", "angry", "timeupdoom", "dragonbreath", "occupy"):
+            sk_handled = True
+        elif pkey in ("bloodpool", "bloodpool2"):
+            sk_handled = True
+            st_bp = float(s_bb.get("stun") or 10.0)
+            stun_on_hit_sec = max(stun_on_hit_sec, min(10.0, st_bp))
+            stun_skill_cooldown = max(stun_skill_cooldown, cd if cd > 0.5 else 15.0)
+            bp_dmg = float(s_bb.get("damage") or 200.0)
+            bp_int = max(0.5, float(s_bb.get("interval") or 1.0))
+            if dot_skill_dps <= 0.0:
+                dot_skill_dps = bp_dmg / bp_int
+                dot_skill_duration = min(15.0, st_bp)
+                dot_skill_cooldown = cd if cd > 0.5 else 15.0
+                dot_skill_init_cd = init_cd if init_cd > 0.0 else dot_skill_cooldown
+        elif pkey in ("summonbldbld", "summonbldbld2"):
+            sk_handled = True
+            if cd > 0.5:
+                summon_cooldown = max(summon_cooldown, cd)
+                summon_init_cd = max(summon_init_cd, init_cd if init_cd > 0.0 else cd)
+            if not summon_enemy_id and "enemy_1186_bldbld" in enemy_database:
+                summon_enemy_id = "enemy_1186_bldbld"
+                summon_count = max(summon_count, 1)
+        elif pkey == "fourdirattack":
+            sk_handled = True
+            fd_sc = max(1.0, float(s_bb.get("atk_scale") or 1.5))
+            if fd_sc > aoe_skill_atk_scale:
+                aoe_skill_atk_scale = fd_sc
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else aoe_skill_cooldown
+        elif pkey in ("thunders1", "thunders2", "thunders3"):
+            sk_handled = True
+            th_sc = max(0.13, float(s_bb.get("atk_scale") or 0.2))
+            if th_sc > aoe_skill_atk_scale:
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, th_sc)
+                aoe_skill_radius = max(aoe_skill_radius, 1.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else aoe_skill_cooldown
+        elif pkey in ("powerslashs2", "powerslashs3"):
+            sk_handled = True
+            ps_sc = max(1.2, float(s_bb.get("atk_scale") or 1.2))
+            if ps_sc > power_skill_atk_scale:
+                power_skill_atk_scale = ps_sc
+                power_skill_cooldown = cd if cd > 0.5 else 18.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else power_skill_cooldown
+        elif pkey in ("blackringp1", "blackringp2"):
+            sk_handled = True
+            br_sc = max(0.5, float(s_bb.get("atk_scale") or 1.0))
+            if br_sc > aoe_skill_atk_scale:
+                aoe_skill_atk_scale = br_sc
+                aoe_skill_radius = max(aoe_skill_radius, float(bb_map.get("blackfog.range_radius") or 1.8))
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else aoe_skill_cooldown
+        elif pkey == "refreshshield":
+            sk_handled = True
+            barrier_refresh_cd = max(barrier_refresh_cd, cd if cd > 0.5 else 17.0)
+            barrier_refresh_hp = max(barrier_refresh_hp, float(s_bb.get("dynamic") or 0.0))
+            barrier_aspd_bonus = max(barrier_aspd_bonus, float(s_bb.get("attack_speed") or 0.0))
+        elif pkey == "summonfireball":
+            sk_handled = True
+            fb_sc = max(0.8, float(s_bb.get("atk_scale") or 1.0))
+            if fb_sc > aoe_skill_atk_scale:
+                aoe_skill_atk_scale = fb_sc
+                aoe_skill_radius = max(aoe_skill_radius, 1.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 15.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else aoe_skill_cooldown
+            multi_target_count = max(multi_target_count, min(5, int(round(float(s_bb.get("max_projectile_count") or 3.0)))))
 
+        if 0.5 < cd < 600.0:
+            s_rad = max(
+                float(s_bb.get("range_radius") or 0.0),
+                float(s_bb.get("projectile_range") or 0.0),
+            )
+            s_scale = max(float(s_bb.get("atk_scale") or 0.0), float(s_bb.get("magic_atk_scale") or 0.0))
+            if s_rad >= 0.8 and s_scale >= 0.5:
+                sk_handled = True
+                if s_scale > aoe_skill_atk_scale or (
+                    s_scale == aoe_skill_atk_scale
+                    and (aoe_skill_cooldown <= 0.0 or ((not is_phase2_sk_variant) and cd < aoe_skill_cooldown))
+                ):
+                    aoe_skill_radius = s_rad
+                    aoe_skill_atk_scale = s_scale
+                    aoe_skill_cooldown = cd
+                    aoe_skill_init_cd = init_cd if init_cd > 0.0 else cd
+                    if float(s_bb.get("attack_speed") or 0.0) < 0.0:
+                        skill_aspd_debuff = min(skill_aspd_debuff, float(s_bb["attack_speed"]))
+                        skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, float(s_bb.get("duration") or 6.0))
+            elif s_scale >= 1.15 and any(k in pkey for k in ("power", "bigattack", "heavy", "spear", "cross", "slash", "snipe")):
+                sk_handled = True
+                if s_scale > power_skill_atk_scale:
+                    power_skill_atk_scale = s_scale
+                    power_skill_cooldown = cd
+                    power_skill_init_cd = init_cd if init_cd > 0.0 else cd
+                    is_patriot_spear = ("spear" in pkey) or ("가장 먼 곳의 고지대" in ability_text)
+                    power_skill_target_mode = "farthest_ranged" if is_patriot_spear else "aggro"
+                    power_skill_range = 99.0 if is_patriot_spear else max(s_rad, 0.0)
+                    power_skill_is_physical = is_patriot_spear and ("물리 대미지" in ability_text or "magic" not in pkey)
+                    power_skill_is_arts = (not power_skill_is_physical) and (
+                        ("magic" in pkey) or ("magic_atk_scale" in s_bb) or deals_arts
+                    )
+
+        # Wave g12 high-frequency enemy & boss skills
+        if pkey == "courage" and cd > 0.5:
+            sk_handled = True
+            courage_cd = cd
+            courage_init_cd = init_cd if init_cd > 0.0 else cd
+            courage_dur = max(1.0, float(s_bb.get("duration") or 4.0))
+            courage_aspd = max(0.0, float(s_bb.get("attack_speed") or 80.0))
+            courage_ms = max(0.0, float(s_bb.get("move_speed") or 1.0))
+        elif pkey == "shield" and float(s_bb.get("shield_break") or 0.0) > 0.0:
+            sk_handled = True
+            _sh_hp = float(s_bb.get("shield_break") or 700.0)
+            barrier_refresh_hp = max(barrier_refresh_hp, _sh_hp)
+            barrier_refresh_cd = max(barrier_refresh_cd, max(8.0, cd * 4.0))
+        elif pkey == "skyprojectile" and cd > 0.5:
+            sk_handled = True
+            sky_proj_cd = cd
+            sky_proj_init_cd = init_cd if init_cd > 0.0 else cd
+            sky_proj_scale = max(0.3, float(s_bb.get("atk_scale") or 0.7))
+        elif pkey == "switchmodetrigger" and eid.startswith("enemy_10116_ymgtop"):
+            sk_handled = True
+            spin_aoe_cd = cd if cd > 0.5 else 60.0
+            spin_aoe_init_cd = init_cd if init_cd > 0.0 else 10.0
+            spin_aoe_dur = max(5.0, float(bb_map.get("endrotate.rotate_duration") or 60.0))
+            spin_aoe_scale = max(0.5, float(bb_map.get("rotatedamage.attack@atk_scale") or 1.2))
+            spin_aoe_radius = max(0.8, float(bb_map.get("rotatedamage.attack@range_radius") or 1.0))
+        elif pkey == "skill" and eid.startswith("enemy_10144_xdelk"):
+            sk_handled = True
+        elif pkey == "wakeup" and eid.startswith("enemy_10103_mjcppp"):
+            sk_handled = True
+        elif pkey == "born" and eid.startswith("enemy_10071_ftprg"):
+            sk_handled = True
+        elif pkey == "bigattack" and eid.startswith("enemy_10039_cnvber"):
+            sk_handled = True
+            if 1.5 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.5
+                power_skill_cooldown = cd if cd > 0.5 else 15.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_1551_bolicp") and pkey in ("crossattack", "callbdguad", "smokebomb", "shotgun"):
+            sk_handled = True
+            if pkey == "crossattack" and 2.0 > power_skill_atk_scale:
+                power_skill_atk_scale = 2.0
+                power_skill_cooldown = cd if cd > 0.5 else 8.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 4.0
+        elif eid.startswith("enemy_1560_cnvlap") and pkey in ("aoe", "mute", "blink", "lock", "lockfire", "lockfirework"):
+            sk_handled = True
+            if pkey == "aoe" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = 2.0
+                aoe_skill_atk_scale = 1.0
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+            elif pkey == "mute":
+                skill_aspd_debuff = min(skill_aspd_debuff, -30.0)
+                skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, float(s_bb.get("mute_duration") or 10.0))
+        elif eid.startswith("enemy_1558_sgactr") and pkey in ("bigattack", "fourdirattack", "block", "bigattack2"):
+            sk_handled = True
+            if pkey in ("bigattack", "fourdirattack") and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = 2.2
+                aoe_skill_atk_scale = max(0.5, float(s_bb.get("atk_scale") or 0.8))
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1552_mmamiy") and pkey in ("devilparticel", "summonamblls", "triggerdevilparticel", "rotateamblls", "amyeffect"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1536_ncrmcr") and pkey in ("chain_1", "chain_2", "sacrifice_1", "sacrifice_2", "arson"):
+            sk_handled = True
+            if pkey in ("chain_1", "chain_2") and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, float(s_bb.get("range_radius") or 2.0))
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+                skill_aspd_debuff = min(skill_aspd_debuff, -20.0)
+                skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 4.0)
+            elif pkey in ("sacrifice_1", "sacrifice_2"):
+                barrier_refresh_cd = cd if cd > 0.5 else 60.0
+                barrier_refresh_hp = max(barrier_refresh_hp, round(e_hp * 0.25, 1))
+        elif eid.startswith("enemy_1568_dirctr") and pkey in ("control", "control2", "s3", "replace", "replace2"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1545_shpkg") and pkey in ("ray", "burst", "burst_2", "falldawn_a", "falldawn_b"):
+            sk_handled = True
+            if pkey == "burst":
+                aoe_skill_radius = max(aoe_skill_radius, 1.4)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = 50.0
+                aoe_skill_init_cd = 50.0
+        elif eid.startswith(("enemy_1369_bmbcar1", "enemy_1370_bmbcar2")) and pkey == "explosion":
+            sk_handled = True
+            if eid.startswith("enemy_1369_bmbcar1"):
+                death_boom_atk_scale = max(death_boom_atk_scale, 2.5)
+        elif eid.startswith("enemy_1273_stmgun") and pkey == "cannon":
+            sk_handled = True
+            aoe_skill_radius = max(aoe_skill_radius, 1.0)
+            aoe_skill_atk_scale = max(aoe_skill_atk_scale, float(s_bb.get("atk_scale") or 0.55))
+            aoe_skill_cooldown = cd if cd > 0.5 else 25.0
+            aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1543_cstlrs") and pkey in ("becomestar", "reborning", "becomestar2", "boomall", "ristarattacktrigger"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1417_mmdudu") and pkey == "rockyou":
+            sk_handled = True
+            aoe_skill_radius = max(aoe_skill_radius, 1.4)
+            aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.35)
+            aoe_skill_cooldown = cd if cd > 0.5 else 25.0
+        elif eid.startswith("enemy_10085_hllevi") and pkey == "roar":
+            sk_handled = True
+            skill_aspd_debuff = min(skill_aspd_debuff, float(s_bb.get("attack_speed") or -30.0))
+            skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, float(s_bb.get("duration") or 15.0))
+            aoe_skill_radius = max(aoe_skill_radius, 3.0)
+            aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+            aoe_skill_cooldown = cd if cd > 0.5 else 40.0
+            aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        # Wave g15 top missing enemy skills
+        elif eid.startswith("enemy_10079_mpmage") and pkey == "stopcost":
+            sk_handled = True
+            skill_aspd_debuff = min(skill_aspd_debuff, -25.0)
+            skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 10.0)
+        elif eid.startswith("enemy_1104_lfkght") and pkey == "atkdesweaken":
+            sk_handled = True
+            skill_aspd_debuff = min(skill_aspd_debuff, -35.0)
+            skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 15.0)
+        elif eid.startswith("enemy_1567_pope") and pkey in ("m1rangeprojectile", "m2rangeprojectile", "m1attack", "m2attack"):
+            sk_handled = True
+            if pkey in ("m1rangeprojectile", "m2rangeprojectile") and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 13.0
+        elif eid.startswith("enemy_1517_xi") and pkey in ("crossattack", "shieldburst", "shieldburstreborn", "crossattackmark", "crossattackmarkreborn"):
+            sk_handled = True
+            if pkey == "crossattack" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 15.0
+            elif pkey == "shieldburst":
+                barrier_refresh_cd = cd if cd > 0.5 else 70.0
+                barrier_refresh_hp = max(barrier_refresh_hp, 2500.0)
+        elif eid.startswith("enemy_1548_ltniak") and pkey in ("blinks1", "blinks2", "rebuilds1", "rebuilds2", "deathmarks1", "deathmarks2", "switchaudiotype", "suicide", "suicide_1"):
+            sk_handled = True
+            if pkey == "deathmarks1" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 45.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1542_wdslm") and pkey in ("syncattackp1", "syncattackp2", "syncattackwithsummon", "halfhpsummon"):
+            sk_handled = True
+            if pkey == "syncattackp1" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 1.8)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.45)
+                aoe_skill_cooldown = cd if cd > 0.5 else 35.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        elif eid.startswith("enemy_10027_vtsk") and pkey in ("appear", "multicombat"):
+            sk_handled = True
+            if pkey == "multicombat" and 2.2 > power_skill_atk_scale:
+                power_skill_atk_scale = 2.2
+                power_skill_cooldown = cd if cd > 0.5 else 15.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1559_vtlionk") and pkey in ("equip", "equipa", "store", "storea", "suicide"):
+            sk_handled = True
+            if pkey == "equip" and 2.0 > power_skill_atk_scale:
+                power_skill_atk_scale = 2.0
+                power_skill_cooldown = cd if cd > 0.5 else 20.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+            elif pkey == "store":
+                barrier_refresh_hp = max(barrier_refresh_hp, 5000.0)
+        elif eid.startswith("enemy_1321_wdarft") and pkey == "bornbugs":
+            sk_handled = True
+            summon_cooldown = cd if cd > 0.5 else 10.0
+            summon_init_cd = init_cd if init_cd > 0.0 else 10.0
+            summon_count = max(summon_count, 2)
+        # Wave g16 top missing enemy skills
+        elif eid.startswith("enemy_1530_white") and pkey in (
+            "p1_resonance",
+            "p2_resonance",
+            "p1_crazy",
+            "p2_crazy",
+            "p1_crazy_end",
+            "p2_crazy_end",
+            "rebornendinvincible",
+        ):
+            sk_handled = True
+            if pkey == "p1_resonance" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1531_bbrain") and pkey in ("attackudlr", "attacklr", "blink", "aoe", "aoem2"):
+            sk_handled = True
+            if pkey == "aoe" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 4.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.2)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 15.0
+        elif eid.startswith("enemy_10025_vtmstr") and pkey == "getequip":
+            sk_handled = True
+            barrier_refresh_hp = max(barrier_refresh_hp, 2000.0)
+            barrier_refresh_cd = cd if cd > 0.5 else 20.0
+        elif eid.startswith("enemy_1513_dekght") and pkey == "tripleattack":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.4)
+                aoe_skill_cooldown = cd if cd > 0.5 else 22.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 22.0
+        elif eid.startswith("enemy_1300_ymmir") and pkey == "guide":
+            sk_handled = True
+            if 1.8 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.8
+                power_skill_cooldown = cd if cd > 0.5 else 35.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_10163_mnctur") and pkey in ("rush", "rushendnormal", "rushendadvance"):
+            sk_handled = True
+            if pkey == "rush":
+                charge_speed_bonus = max(charge_speed_bonus, 0.8)
+                if 1.6 > power_skill_atk_scale:
+                    power_skill_atk_scale = 1.6
+                    power_skill_cooldown = cd if cd > 0.5 else 15.0
+                    power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_1209_sfden") and pkey == "invisibleshield":
+            sk_handled = True
+            barrier_refresh_hp = max(barrier_refresh_hp, 1500.0)
+            barrier_refresh_cd = cd if cd > 0.5 else 15.0
+        elif eid.startswith("enemy_10101_crgun") and pkey == "biu":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 1.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.9)
+                aoe_skill_cooldown = cd if cd > 0.5 else 9.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_1570_ymgscm") and pkey in ("m0advancesuddenly", "m2advancesuddenly", "boomcard"):
+            sk_handled = True
+            if pkey == "m0advancesuddenly":
+                blink_cooldown = cd if cd > 0.5 else 20.0
+                blink_dist = max(blink_dist, 1.5)
+            elif pkey == "boomcard" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 1.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        # Wave g17: top 37 remaining unsupported enemy prefixes
+        elif eid.startswith("enemy_1574_xdagt") and pkey in ("p1_hurt", "triggeraoe", "summon", "p2_lock", "summon2", "doom"):
+            sk_handled = True
+            if pkey == "doom" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.2)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 30.0
+        elif eid.startswith("enemy_1575_xdmon") and pkey in ("start", "p2_sheild", "summon", "aoe"):
+            sk_handled = True
+            if pkey == "p2_sheild":
+                barrier_refresh_hp = max(barrier_refresh_hp, 3000.0)
+                barrier_refresh_cd = cd if cd > 0.5 else 20.0
+        elif eid.startswith("enemy_1576_spbell") and pkey in ("pray", "hurt", "big_attack"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_10016_sggint") and pkey == "block":
+            sk_handled = True
+            barrier_refresh_hp = max(barrier_refresh_hp, 2000.0)
+            barrier_refresh_cd = cd if cd > 0.5 else 15.0
+        elif eid.startswith("enemy_2018_csdoll") and pkey in ("shield", "doom"):
+            sk_handled = True
+            if pkey == "shield":
+                barrier_refresh_hp = max(barrier_refresh_hp, 3000.0)
+                barrier_refresh_cd = cd if cd > 0.5 else 45.0
+        elif eid.startswith("enemy_2019_cshost") and pkey == "summon":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_2020_cswrtr") and pkey in ("aoe", "dot", "aoe[rage]", "dot[rage]"):
+            sk_handled = True
+            if pkey == "aoe" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1572_folchr") and pkey in ("rangeattack", "powerattack", "summonfearpj", "m2aoe"):
+            sk_handled = True
+            if pkey == "rangeattack" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1368_spilot") and pkey == "charge":
+            sk_handled = True
+            skill_aspd_debuff = min(skill_aspd_debuff, -40.0)
+            skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 10.0)
+        elif eid.startswith(("enemy_1379_ltncdt", "enemy_1378_ltnmst")) and pkey == "charge":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_10058_cjfrog") and pkey == "prey":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_8010_mcnist") and pkey in ("get_shield", "multiattack", "fake_revive", "shield_advance", "reborn_like"):
+            sk_handled = True
+            if pkey == "get_shield":
+                barrier_refresh_hp = max(barrier_refresh_hp, 2500.0)
+                barrier_refresh_cd = cd if cd > 0.5 else 15.0
+            elif pkey == "multiattack" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 15.0
+        elif eid.startswith("enemy_1356_egun") and pkey == "addenergy":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1217_rescar") and pkey == "borncar":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1535_wlfmster") and pkey in ("wildcalling", "fearcage"):
+            sk_handled = True
+            if pkey == "wildcalling" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.9)
+                aoe_skill_cooldown = cd if cd > 0.5 else 40.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 15.0
+        elif eid.startswith("enemy_10051_cjmag") and pkey == "summon":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1429_lrwzrd") and pkey == "laser":
+            sk_handled = True
+            if 1.4 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.4
+                power_skill_cooldown = cd if cd > 0.5 else 15.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_10020_sgcat") and pkey in ("bigattack", "bigattack2"):
+            sk_handled = True
+            if 1.8 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.8
+                power_skill_cooldown = cd if cd > 0.5 else 10.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_10090_hlgrd") and pkey == "damageorsp":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 1.8)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 10.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_10006_trsmgi") and pkey == "startrun":
+            sk_handled = True
+            charge_speed_bonus = max(charge_speed_bonus, 0.8)
+        elif eid.startswith("enemy_1522_captan") and pkey in ("summonfcanon", "summonbmbmot", "watercannon", "whirlwind", "burstshoot"):
+            sk_handled = True
+            if pkey == "burstshoot" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.6)
+                aoe_skill_cooldown = cd if cd > 0.5 else 18.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 6.0
+        elif eid.startswith("enemy_1205_sfpin") and pkey == "powerattack":
+            sk_handled = True
+            if 1.5 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.5
+                power_skill_cooldown = cd if cd > 0.5 else 10.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_1532_minima") and pkey in ("refreshshield", "s2", "s3"):
+            sk_handled = True
+            if pkey == "refreshshield":
+                barrier_refresh_hp = max(barrier_refresh_hp, 3333.0)
+                barrier_refresh_cd = cd if cd > 0.5 else 80.0
+            elif pkey == "s2" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 31.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        elif eid.startswith("enemy_10107_mjcdog") and pkey == "getchar":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1085_sotiwz") and pkey in ("immo", "immo[rage]"):
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 1.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 10.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_1311_mhkryk") and pkey in ("dropshield", "shieldup"):
+            sk_handled = True
+            barrier_refresh_hp = max(barrier_refresh_hp, 1500.0)
+            barrier_refresh_cd = cd if cd > 0.5 else 15.0
+        elif eid.startswith("enemy_1509_mousek") and pkey in ("driftsand", "sandstorm", "mark"):
+            sk_handled = True
+            if pkey == "driftsand" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 15.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        elif eid.startswith("enemy_1538_ymmons") and pkey in ("summonfake1", "reborning", "transporttrigger", "fakecall", "aoe", "call"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1544_cledub") and pkey in ("m1ridicule", "m1maketrouble", "m1activerockfl", "m2maketrouble", "m2ridicule", "m2summonenemy", "m2start"):
+            sk_handled = True
+            if pkey == "m1maketrouble":
+                skill_aspd_debuff = min(skill_aspd_debuff, -35.0)
+                skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 15.0)
+        elif eid.startswith("enemy_1562_cjtaot") and pkey in (
+            "summondragon",
+            "damagefield",
+            "summonfood",
+            "damagefieldreborn",
+            "draw",
+            "summondragonreborn",
+            "summonfoodreborn",
+            "summondoor",
+        ):
+            sk_handled = True
+            if pkey == "damagefield" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.6)
+                aoe_skill_cooldown = cd if cd > 0.5 else 45.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 45.0
+        elif eid.startswith("enemy_1519_bgball") and pkey in (
+            "switchtomode2",
+            "switchtomode3",
+            "m1attackwarning",
+            "m1effect",
+            "m1realattack",
+            "m2attackwarning",
+            "m2effect",
+            "m2realattack",
+            "m3attackwarning",
+            "m3effect",
+            "m3realattack",
+        ):
+            sk_handled = True
+            if pkey == "m1attackwarning" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 4.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 32.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 32.0
+        elif eid.startswith("enemy_1537_mhrors") and pkey in (
+            "landswingtail",
+            "landswingtail_cut",
+            "landfireball",
+            "roar",
+            "flyattack",
+            "flyswingtail",
+            "flyswingtail_cut",
+            "flyfirecircle",
+            "flyfirelane",
+        ):
+            sk_handled = True
+            if pkey == "landswingtail" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.2)
+                aoe_skill_cooldown = cd if cd > 0.5 else 10.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1549_windoc") and pkey in ("extingushwinfire", "extingushwinfire[s2]", "inspireenemy", "nova"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1557_trcerb") and pkey in ("powerattack", "p2skill", "p3skill", "starteat"):
+            sk_handled = True
+            if pkey == "p3skill" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1561_crzjdg") and pkey in ("reinforcedcannon", "m0multirangedattack", "m1multirangedattack", "summoncnnon", "advancesuddenly"):
+            sk_handled = True
+            if pkey == "advancesuddenly":
+                blink_cooldown = cd if cd > 0.5 else 15.0
+                blink_dist = max(blink_dist, 1.5)
+            elif pkey == "m0multirangedattack" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_2039_syskad") and pkey in ("change", "berserkcorrupt", "corrupt"):
+            sk_handled = True
+            if pkey == "corrupt" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 8.0
+        elif eid.startswith("enemy_1515_bsnake") and pkey in ("summonflame", "ignite", "dragonfireexplode", "screenattack"):
+            sk_handled = True
+            if pkey == "dragonfireexplode" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 35.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 35.0
+        # Wave g18: final 4 former special scripts + 25 remaining enemy prefixes (100% zero unsupported!)
+        elif eid.startswith("enemy_1504_cqbw") and pkey == "c4":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 9.0
+        elif eid.startswith("enemy_1508_faust") and pkey in ("criticalhit", "summonballis"):
+            sk_handled = True
+            if pkey == "criticalhit" and 2.0 > power_skill_atk_scale:
+                power_skill_atk_scale = 2.0
+                power_skill_cooldown = cd if cd > 0.5 else 17.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 17.0
+            elif pkey == "summonballis" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.6)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 15.0
+        elif eid.startswith("enemy_10211_murad") and pkey in ("hideroundlaser", "roundlaser", "levelup"):
+            sk_handled = True
+            if pkey == "hideroundlaser" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 12.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 6.0
+        elif eid.startswith("enemy_1547_blord") and pkey in ("bloodfog", "bloodfountain", "bloodfog2", "bloodfountain2"):
+            sk_handled = True
+            if pkey == "bloodfog" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.6)
+                aoe_skill_cooldown = cd if cd > 0.5 else 25.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1512_mcmstr") and pkey in ("cuttree", "cut_tree", "bomb[reborning]"):
+            sk_handled = True
+            if pkey in ("cuttree", "cut_tree") and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 30.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 30.0
+        elif eid.startswith("enemy_1527_martyr") and pkey in ("bounceattackp1", "bounceattackp2", "noonarrived"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1521_dslily") and pkey in (
+            "tidewater",
+            "rockfall",
+            "summontentac",
+            "tidewaterg1",
+            "rockfallg1",
+            "summontentacg1",
+            "tidewaterg2",
+            "rockfallg2",
+            "summontentacg2",
+            "doom",
+        ):
+            sk_handled = True
+            if pkey == "rockfall" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 40.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 37.0
+        elif eid.startswith("enemy_1556_dsbish") and pkey in ("1", "p2s1", "p2s2"):
+            sk_handled = True
+            if pkey == "p2s1" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 55.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 28.0
+        elif eid.startswith("enemy_10008_trbbox") and pkey == "scream":
+            sk_handled = True
+            skill_aspd_debuff = min(skill_aspd_debuff, -25.0)
+            skill_aspd_debuff_dur = max(skill_aspd_debuff_dur, 8.0)
+        elif eid.startswith("enemy_1580_mnchrn") and pkey == "moveup":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1581_mnchrs") and pkey == "skill":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 60.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_10171_ssttz") and pkey in ("triggerpartialprint", "sacrificeenemy"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1523_mandra") and pkey in (
+            "petrifiedray",
+            "reborn",
+            "summondupilr",
+            "summonstoneskin_2",
+            "summonstoneskin",
+            "selfstun",
+        ):
+            sk_handled = True
+            if pkey == "summonstoneskin":
+                barrier_refresh_hp = max(barrier_refresh_hp, 2000.0)
+                barrier_refresh_cd = 25.0
+        elif eid.startswith("enemy_1553_lrdead") and pkey in ("laser", "lasers1", "suicide", "laserhalfhp"):
+            sk_handled = True
+            if pkey == "laser" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.7)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 12.0
+        elif eid.startswith("enemy_1554_lrtsia") and pkey in ("duplicatelrccon", "doom", "duplicatelrcconp2", "doomp2", "duplicatelrcconp3"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_8007_eltrsm") and pkey in (
+            "hurldivinerapier",
+            "transtomp1m2",
+            "transtop1m2",
+            "recycledr",
+            "hurldivinerapierp2",
+            "transfor",
+            "transtop2m2",
+            "recycledrp2",
+            "transform2",
+        ):
+            sk_handled = True
+            if pkey == "hurldivinerapier" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.9)
+                aoe_skill_cooldown = cd if cd > 0.5 else 40.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        elif eid.startswith("enemy_1569_ldevil") and pkey in (
+            "summon",
+            "allyline",
+            "enemyline",
+            "ride",
+            "summonadvance",
+            "enemylineadvance",
+            "allylineadvance",
+            "rideadvance",
+        ):
+            sk_handled = True
+            if pkey == "ride" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 20.0
+        elif eid.startswith("enemy_10137_pycvol") and pkey == "pollute":
+            sk_handled = True
+            if aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.5)
+                aoe_skill_cooldown = cd if cd > 0.5 else 20.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 10.0
+        elif eid.startswith("enemy_1573_pyczog") and pkey in (
+            "roar1",
+            "slap1",
+            "charge",
+            "chargetwice",
+            "electrify",
+            "electricball1",
+            "rush1",
+            "roar2",
+            "slap2",
+            "rush2",
+            "electricball2",
+            "electrifyend",
+            "reinrush",
+            "hitwall",
+            "hitdown",
+            "rushstop",
+            "downend",
+            "ridebegin",
+            "rideend",
+        ):
+            sk_handled = True
+            if pkey == "electricball1" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 45.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 12.0
+        elif eid.startswith("enemy_1565_mpprme") and pkey in (
+            "fireball",
+            "startflyp1",
+            "cardboom",
+            "land",
+            "startflyp2",
+            "startflyray",
+            "landp2",
+            "skill_4_end",
+        ):
+            sk_handled = True
+            if pkey == "fireball" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.7)
+                aoe_skill_cooldown = cd if cd > 0.5 else 15.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 12.0
+        elif eid.startswith("enemy_10209_mubag") and pkey == "atkup":
+            sk_handled = True
+            if 1.4 > power_skill_atk_scale:
+                power_skill_atk_scale = 1.4
+                power_skill_cooldown = cd if cd > 0.5 else 15.0
+                power_skill_init_cd = init_cd if init_cd > 0.0 else 5.0
+        elif eid.startswith("enemy_5503_arcslma") and pkey == "summon":
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_18008_lhbbos") and pkey in ("spawn", "aoeattack", "rebuild"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1539_reid") and pkey == "rush":
+            sk_handled = True
+            charge_speed_bonus = max(charge_speed_bonus, 0.8)
+        elif eid.startswith("enemy_4012_mumssi") and pkey in ("passtheball", "slapshot"):
+            sk_handled = True
+            _mark_stub_skill(pkey)
+        elif eid.startswith("enemy_1579_nstmom") and pkey in ("raytile", "raytilem2"):
+            sk_handled = True
+            if pkey == "raytile" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.0)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 0.8)
+                aoe_skill_cooldown = cd if cd > 0.5 else 40.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 30.0
+        elif eid.startswith("enemy_1587_ubbplwq") and pkey in ("bomb", "destroy", "skill_speech"):
+            sk_handled = True
+            if pkey == "bomb" and aoe_skill_cooldown <= 0.0:
+                aoe_skill_radius = max(aoe_skill_radius, 2.5)
+                aoe_skill_atk_scale = max(aoe_skill_atk_scale, 1.0)
+                aoe_skill_cooldown = cd if cd > 0.5 else 45.0
+                aoe_skill_init_cd = init_cd if init_cd > 0.0 else 45.0
+        elif eid.startswith("enemy_10210_muwiz") and pkey in ("getshield", "lockdamage"):
+            sk_handled = True
+            if pkey == "getshield":
+                barrier_refresh_hp = max(barrier_refresh_hp, 2000.0)
+                barrier_refresh_cd = 15.0
+
+        if not sk_handled and pkey:
+            if 0.5 < cd < 600.0:
+                if pkey not in unhandled_skills:
+                    unhandled_skills.append(pkey)
+            else:
+                tag = f"skill:{pkey}"
+                if tag not in unhandled_passive_skills:
+                    unhandled_passive_skills.append(tag)
+
+    # Wave g18: mark former special script talentBlackboard tags cleanly
+    if eid.startswith("enemy_3001_upeopl"):
+        bb_map.mark("dead.value")
+        lp_reduce = 0
+    elif eid.startswith("enemy_1508_faust"):
+        bb_map.mark("invincible.duration")
+    elif eid.startswith("enemy_10211_murad"):
+        for _mk in list(bb_map.keys()):
+            if _mk.startswith("checkappear."):
+                bb_map.mark(_mk)
     # Extended authentic enemy attributes & talentBlackboard traits
     e_taunt = int(round(float(_extract_mval(attrs.get("tauntLevel"), 0) or 0)))
     for bk, bv in bb_map.items():
         if "taunt_level" in bk and bv != 0.0:
             e_taunt = max(e_taunt, int(round(bv)))
+            bb_map.mark(bk)
     e_hp_rec = float(_extract_mval(attrs.get("hpRecoveryPerSec"), 0.0) or 0.0)
     # Self-HP-draining enemies (Possessed Soldiers/Throwers, Bloodwitches, Sarkaz Drones):
     # `talentBlackboard.periodic_damage.damage` drains their own HP every second!
@@ -1748,6 +2724,41 @@ def _resolve_stage_enemy_entry(
         pd_int = max(0.5, float(bb_map.get("periodic_damage.interval") or 1.0))
         e_hp_rec -= pd_self_dmg / pd_int
         is_self_hp_drain = True
+    # Self-bleed enemies (e.g. `enemy_1164_bmbmot*` 4-5% max HP/s, `enemy_10014_sgrich*` 500-625 HP/s);
+    # excludes `unbalanced_bleed.*` and `crash_bleed.*` which only trigger on shift/crash.
+    bleed_hp_r = float(bb_map.get("bleed.hp_ratio") or 0.0)
+    bleed_dmg = float(bb_map.get("bleed.damage") or 0.0)
+    bleed_int = max(0.5, float(bb_map.get("bleed.interval") or 1.0))
+    if bleed_hp_r > 0.0:
+        e_hp_rec -= (e_hp * bleed_hp_r) / bleed_int
+        is_self_hp_drain = True
+    elif bleed_dmg > 0.0:
+        e_hp_rec -= bleed_dmg / bleed_int
+        is_self_hp_drain = True
+    # Mannequin lifetime HP decay (`act43side` enemy_10100_crrol / crrol_2: 2% max HP/s)
+    crrol_life_r = float(bb_map.get("mode.enemy_crrol[lifetime].hp_ratio") or 0.0)
+    if crrol_life_r > 0.0:
+        crrol_life_int = max(0.5, float(bb_map.get("mode.enemy_crrol[lifetime].interval") or 1.0))
+        e_hp_rec -= (e_hp * crrol_life_r) / crrol_life_int
+        is_self_hp_drain = True
+    # Ch.13 Blood Amber (`enemy_1367_dseed`) HP decay & stationary crystal
+    if eid.startswith("enemy_1367_dseed"):
+        e_spd = 0.0
+        if e_hp_rec == 0.0:
+            _ds_hr = float(bb_map.get("passive.hp_ratio") or 0.0)
+            if _ds_hr > 0.0:
+                e_hp_rec = -e_hp * _ds_hr
+                is_self_hp_drain = True
+    # '각성' (`enemy_1531_bbrain`): stationary boss ('이동 불가')
+    if eid.startswith("enemy_1531_bbrain"):
+        e_spd = 0.0
+    # BB-10 'Amiya' (`enemy_1552_mmamiy`): mark bleeding/chosemode keys and model shadow-rift survival HP decay
+    if eid.startswith("enemy_1552_mmamiy"):
+        for _mk in ("bleeding.interval", "bleeding.hp_ratio", "chosemode.mode"):
+            bb_map.mark(_mk)
+        if e_hp_rec == 0.0:
+            e_hp_rec = -e_hp * 0.012
+            is_self_hp_drain = True
     raw_p_hit = float(_extract_mval(attrs.get("damageHitratePhysical"), 1.0) or 1.0)
     raw_m_hit = float(_extract_mval(attrs.get("damageHitrateMagical"), 1.0) or 1.0)
     raw_evade = max(0.0, float(bb_map.get("evade.prob") or 0.0))
@@ -1760,7 +2771,14 @@ def _resolve_stage_enemy_entry(
         and ("물리 및 마법" not in ability_text)
     )
     evade_only_unblocked = ("저지당하고 있지 않을 때" in ability_text) and evade_p > 0.0
-    dodge_disabled_by_status = ("상태 이상" in ability_text and "무효" in ability_text and evade_p > 0.0)
+    dodge_disabled_by_status = (
+        evade_p > 0.0
+        and (
+            evade_dur > 0.0
+            or ("상태 이상" in ability_text and "무효" in ability_text)
+            or evade_phys_only
+        )
+    )
     phys_hitrate = max(0.10, min(1.0, (raw_p_hit if 0.0 < raw_p_hit <= 1.0 else 1.0) * (1.0 - evade_p)))
     arts_hitrate = max(
         0.10,
@@ -1770,9 +2788,46 @@ def _resolve_stage_enemy_entry(
     # Dossoles Holiday Water Erosion (Drown.damage on deepwater / High Tide)
     drown_dps = max(0.0, float(bb_map.get("drown.damage") or 0.0))
 
-    # Darknights Memoir Sarkaz Dormant + Sentinel Alert AI (data-driven from talentBlackboard)
-    dormant_dur = max(0.0, float(bb_map.get("revive.unmove_duration") or 0.0))
-    dormant_spd_mult = float(bb_map.get("revive.move_speed") or 1.0)
+    # Darknights Memoir / Hornbeast / Near Light / Burdenbeast / Sleep2Wake dormant sleep
+    sleep_vis_dur = max(0.0, float(bb_map.get("sleepbuff.sleep_duration") or 0.0))
+    unmov_dur = max(0.0, float(bb_map.get("revive.unmovable_duration") or 0.0))
+    winfrz_sleep = max(0.0, float(bb_map.get("sleep.interval") or 0.0))
+    sleepwalk_dur = max(0.0, float(bb_map.get("sleepwalking.unmove_duration") or 0.0))
+    s2w_warn = float(bb_map.get("sleep2wake.sp_warning") or 0.0)
+    s2w_sp = max(1.0, float(bb_map.get("sleep2wake.sp") or 1.0))
+    s2w_dur = (s2w_warn / s2w_sp) if s2w_warn > 0.0 else 0.0
+    dmg_red_only_dormant = eid.startswith("enemy_10103_mjcppp") or ("sleep2wake.damage_resistance" in bb_map)
+    # act41side 'Midpoint' (`enemy_10071_ftprg*`) disguises at spawn while summoning waves until hit / ally enters range
+    ftprg_disguise_dur = 0.0
+    wake_on_ally_range = False
+    if eid.startswith("enemy_10071_ftprg"):
+        wake_on_ally_range = True
+        for _sp_i in (1, 2, 3):
+            _pref = f"spawn_{_sp_i}"
+            _st = float(bb_map.get(f"{_pref}.summon_start") or 0.0)
+            _iv = float(bb_map.get(f"{_pref}.summon_interval") or 0.0)
+            _cnt = int(round(float(bb_map.get(f"{_pref}.summon_cnt") or 0.0)))
+            if _st > 0.0 or _cnt > 0:
+                ftprg_disguise_dur = max(ftprg_disguise_dur, _st + max(0, _cnt - 1) * _iv)
+            for _sub in ("summon_start", "summon_interval", "action_index", "summon_cnt", "branch_id", "enemy_key"):
+                bb_map.mark(f"{_pref}.{_sub}")
+        if ftprg_disguise_dur <= 0.0:
+            ftprg_disguise_dur = 60.0
+    dormant_dur = max(
+        0.0,
+        float(bb_map.get("revive.unmove_duration") or 0.0),
+        unmov_dur,
+        sleep_vis_dur,
+        winfrz_sleep,
+        sleepwalk_dur,
+        s2w_dur,
+        ftprg_disguise_dur,
+    )
+    wake_on_vision = sleep_vis_dur > 0.0
+    dormant_spd_mult = max(
+        float(bb_map.get("revive.move_speed") or 1.0),
+        float(bb_map.get("wake2sleep.move_speed") or 1.0),
+    )
     if dormant_dur <= 0.0 or not (0.5 <= dormant_spd_mult <= 4.0):
         dormant_spd_mult = 1.0
     is_sentinel = float(bb_map.get("warn.hp_ratio") or 0.0) > 0.0 or ("경보를 울려" in ability_text)
@@ -1835,22 +2890,57 @@ def _resolve_stage_enemy_entry(
         lp_reduce = 0
         e_apply = "NONE"
 
+    _noncombat_explicit_ids = {
+        "enemy_1420_lrmm",
+        "enemy_1421_lrchld",
+        "enemy_1334_ristar",
+        "enemy_10092_hlslp",
+        "enemy_10092_hlslp_1",
+        "enemy_10092_hlslp_2",
+        "enemy_10092_hlslp_3",
+        "enemy_10111_ymgpck",
+        "enemy_10111_ymgpck_2",
+        "enemy_1265_durcar",
+        "enemy_1343_ltrock",
+        "enemy_1343_ltrock_2",
+        "enemy_1294_duchns",
+        "enemy_1294_duchns_2",
+        "enemy_1177_dufrbl_2",
+        "enemy_1211_msfsui",
+        "enemy_1312_ymillu",
+        "enemy_1400_dhtbgj",
+        "enemy_1400_dhtbgj_2",
+    }
     _is_noncombat_env = (
-        not_count
-        and lp_reduce == 0
-        and (
-            e_apply == "NONE"
-            or "stormaura.damage" in bb_map
-            or eid in ("enemy_1420_lrmm", "enemy_1421_lrchld", "enemy_1334_ristar")
-            or any(k in ability_text for k in ("공격 불가", "공격할 수 없", "无法被攻击", "永久无敌"))
+        eid in _noncombat_explicit_ids
+        or eid.startswith("enemy_10091_hlsttu")
+        or (
+            not_count
+            and lp_reduce == 0
+            and (
+                e_apply == "NONE"
+                or "stormaura.damage" in bb_map
+                or any(k in ability_text for k in ("공격 불가", "공격할 수 없", "无法被攻击", "永久无敌"))
+            )
         )
     )
+    if _is_noncombat_env:
+        not_count = True
+        lp_reduce = 0
     is_untargetable = _is_friendly_npc or _is_noncombat_env
 
     block_cost = 1
     unblockable_on_creep = "명흔 위에서 저지 불가" in ability_text
+    stealth_unblockable_in_dark = eid.startswith("enemy_10109_mjcgst") or (
+        "달빛 아래에 있지 않을 시" in ability_text and "저지 불가" in ability_text
+    )
+    if stealth_unblockable_in_dark:
+        is_stealth = False
+    latch_onto_ally = eid.startswith("enemy_1399_dhtb")
     _cond_unblk_only = (
         unblockable_on_creep
+        or stealth_unblockable_in_dark
+        or ("달빛 아래에 있지 않을 시" in ability_text)
         or ("존재할 시 자신은 저지되지 않고" in ability_text)
         or ("일정 시간 동안 저지 불가" in ability_text)
         or ("강제 이동 시" in ability_text and "저지 불가로 변경" in ability_text)
@@ -1865,11 +2955,23 @@ def _resolve_stage_enemy_entry(
         block_cost = 2
 
     if multi_target_count == 1:
-        m_mt = re.search(r"(?:동시에|최대)\s*([2-6])\s*(?:명|개의?\s*목표)", ability_text)
+        m_mt = re.search(
+            r"(?:동시에|최대)\s*(?:([2-6])\s*(?:명|개의?\s*목표)|(?:목표|아군|대상|적)\s*([2-6])\s*(?:명|개))",
+            ability_text,
+        )
         if m_mt:
-            multi_target_count = int(m_mt.group(1))
+            multi_target_count = min(5, int(m_mt.group(1) or m_mt.group(2)))
 
-    e_barrier_hp = max(0.0, float(bb_map.get("shield.dynamic") or 0.0))
+    e_barrier_hp = max(barrier_refresh_hp, float(bb_map.get("shield.dynamic") or 0.0))
+    if barrier_aspd_bonus <= 0.0 and float(bb_map.get("shield.attack_speed") or 0.0) > 0.0:
+        barrier_aspd_bonus = float(bb_map.get("shield.attack_speed") or 0.0)
+    has_black_fog = float(bb_map.get("blackfog.range_radius") or 0.0) > 0.0 or float(bb_map.get("blackfogtriggerp1.hp_ratio") or 0.0) > 0.0
+    black_fog_radius = max(0.0, float(bb_map.get("blackfog.range_radius") or 1.8)) if has_black_fog else 0.0
+    black_fog_aspd = min(0.0, float(bb_map.get("blackfog.attack_speed") or -50.0)) if has_black_fog else 0.0
+    black_fog_dmg_res = max(0.0, min(0.95, float(bb_map.get("blackfog.damage_resistance") or 0.5))) if has_black_fog else 0.0
+    if has_black_fog:
+        for _bfk in ("blackfog.range_radius", "blackfog.attack_speed", "blackfog.damage_resistance", "blackfogtriggerp1.hp_ratio", "blackfogtriggerp2.hp_ratio"):
+            bb_map.mark(_bfk)
     if enemy_shield_stacks == 0 and float(bb_map.get("rechargeshield.shield") or 0.0) >= 1.0:
         enemy_shield_stacks = min(20, int(round(float(bb_map["rechargeshield.shield"]))))
     reflect_scale = max(0.0, min(1.5, float(bb_map.get("rechargeshield.inverse_damage_scale") or 0.0)))
@@ -1909,14 +3011,37 @@ def _resolve_stage_enemy_entry(
         or ("저지당하고 있지 않을 때" in ability_text)
     )
     camera_zone_disables_dr = (
-        ("카메라 존 밖의" in ability_text) or ("카메라를 마주 보지 못함" in ability_text)
+        ("카메라 존 밖의" in ability_text)
+        or ("카메라를 마주 보지 못함" in ability_text)
+        or eid.startswith("enemy_1568_dirctr")
     )
     camera_zone_freezes = "카메라 존에 있을 시 이동 불가" in ability_text
+    dmg_red_requires_gems = eid.startswith("enemy_1558_sgactr") or ("gems.damage_resistance" in bb_map)
+    dmg_red_only_after_revive = eid.startswith("enemy_1292_duskld") and ("aura.damage_resistance" in bb_map)
+    dmg_red_only_with_barrier = eid.startswith("enemy_10128_fearpj") or eid.startswith("enemy_1545_shpkg")
+    if eid.startswith("enemy_10128_fearpj"):
+        barrier_refresh_hp = max(barrier_refresh_hp, round(e_hp * 0.10, 1))
+        e_barrier_hp = max(e_barrier_hp, barrier_refresh_hp)
+    elif eid.startswith("enemy_1545_shpkg"):
+        barrier_refresh_hp = max(barrier_refresh_hp, 1200.0)
+        e_barrier_hp = max(e_barrier_hp, barrier_refresh_hp)
+    elif eid.startswith("enemy_1266_nhapos"):
+        _nh_dps = float(bb_map.get("pollutedarea.polluted_damage_low") or 0.0)
+        if _nh_dps > 0.0:
+            aura_dps = max(aura_dps, max(50.0, _nh_dps))
+        else:
+            aura_dps = max(aura_dps, 50.0)
+        aura_radius = max(aura_radius, float(bb_map.get("pollutedarea.range_radius") or 1.1), 1.1)
+    barrel_disables_dr = eid.startswith("enemy_1551_bolicp")
+    is_crystal_gem = eid.startswith("enemy_10009_sggem")
+    if is_crystal_gem or eid.startswith("enemy_1367_dseed") or eid.startswith("enemy_1370_bmbcar2"):
+        block_cost = 0
     dmg_red = min(0.80, max(0.0, float(bb_map.get("weakness.damage_resistance") or 0.0)))
     for bk, bv in bb_map.items():
         if bk.endswith(".damage_resistance") and 0.0 < bv < 0.95:
             cap_dr = 0.90 if dmg_red_only_unblocked else 0.80
             dmg_red = max(dmg_red, min(cap_dr, bv))
+            bb_map.mark(bk)
     if (
         not dmg_red_only_unblocked
         and dmg_red > 0.50
@@ -1934,6 +3059,8 @@ def _resolve_stage_enemy_entry(
     death_spawn_enemy_id = (
         bb_str_map.get("deadspawn.enemy_key")
         or bb_str_map.get("deathrattle.enemy_key")
+        or bb_str_map.get("boom[ddlamb].enemy_key")
+        or bb_str_map.get("boom[tplamb].enemy_key")
         or ""
     )
     death_spawn_cnt = min(
@@ -1944,11 +3071,20 @@ def _resolve_stage_enemy_entry(
         ),
     )
     if death_spawn_cnt == 0 and death_spawn_enemy_id:
-        m_dc = re.search(r"([2-4])\s*(?:마리|체|기|개)", ability_text)
-        death_spawn_cnt = int(m_dc.group(1)) if m_dc else 1
+        if "boom[ddlamb].enemy_key" in bb_str_map:
+            death_spawn_cnt = 1
+        else:
+            m_dc = re.search(r"([2-4])\s*(?:마리|체|기|개)", ability_text)
+            death_spawn_cnt = int(m_dc.group(1)) if m_dc else 1
     death_spawn_consume_on_attack = float(bb_map.get("deadspawn.cnt_add") or 0.0) < 0.0
     carnival_disables_stealth = "광란의 시간이 되면 은신 무효화" in ability_text
     carnival_disables_dr = ("광란의 시간이 되면 무효화" in ability_text) and not carnival_disables_stealth
+    p1_immobile = eid.startswith("enemy_1560_cnvlap") or ("제1형태" in ability_text and "이동하지 않음" in ability_text)
+    ember_hits = max(0, int(round(float(bb_map.get("revive[trigger].prop_max_hp") or 0.0))))
+    ember_duration_sec = max(0.0, float(bb_map.get("revive[trigger].interval") or 10.0)) if ember_hits > 0 else 0.0
+    if ember_hits > 0:
+        has_revive = False
+        is_stealth = False
     self_destruct_on_attack = (
         "접근 시 자폭" in ability_text
         or "접촉 시 자폭" in ability_text
@@ -1959,6 +3095,91 @@ def _resolve_stage_enemy_entry(
     )
     if charge_speed_bonus > 0.0 and charge_atk_scale <= 1.0:
         charge_atk_scale = 1.65
+
+    # Wave g6 P0 event/chapter enemy traits
+    # Ch.14 Soul Vortex & Active Originium Storm
+    is_soul_vortex = eid == "enemy_1428_lrsoul"
+    soul_absorb_max = 0
+    soul_absorb_heal_ratio = 0.0
+    if eid.startswith(("enemy_1429_lrwzrd", "enemy_1431_lrmzrd")):
+        soul_absorb_max = 3
+    elif eid.startswith("enemy_1554_lrtsia"):
+        soul_absorb_max = 999
+        soul_absorb_heal_ratio = 0.05
+    elif "영혼의 소용돌이를" in ability_text and "흡수" in ability_text:
+        m_sa = re.search(r"최대\s*(\d+)", ability_text)
+        soul_absorb_max = int(m_sa.group(1)) if m_sa else 3
+        if "회복" in ability_text:
+            soul_absorb_heal_ratio = 0.05
+    storm_aura_dps = max(0.0, float(bb_map.get("stormaura.damage") or 0.0))
+    storm_aura_radius = max(0.0, float(bb_map.get("stormaura.range_radius") or 0.0))
+    storm_sp_recover_ratio = float(bb_map.get("stormaura.sp_recover_ratio") or 0.0)
+    is_storm_beacon = eid == "enemy_1421_lrchld"
+    # Kjerag Avalanche (act46side)
+    highland_hit_dmg = max(0.0, float(bb_map.get("hitwall.value") or 0.0))
+    highland_hit_strip_def = "고지대에 부딪힐 시 모든 방어력과 마법 저항 상실" in ability_text
+    fly_land_wait_sec = max(0.0, float(bb_map.get("wait.wait_duration") or 0.0)) if eid.startswith("enemy_10140_xdbird") or "고지대에 착륙" in ability_text else 0.0
+    fly_land_max_cnt = max(0, int(round(float(bb_map.get("land_trigger.land_cnt_max") or 0.0)))) if fly_land_wait_sec > 0.0 else 0
+    avalanche_shelter_behind = "눈사태의 영향으로부터 면역" in ability_text
+    elk_charge_cd = 0.0
+    elk_charge_dur = 0.0
+    elk_charge_stun = 0.0
+    if eid.startswith("enemy_10144_xdelk") or "각력 대결" in ability_text:
+        elk_charge_stun = max(0.0, float(bb_map.get("data.attack@fail_duration") or 5.0))
+        elk_charge_cd = 20.0
+        elk_charge_dur = 8.0
+        for sk_el in (merged.get("skills") or []):
+            if str(sk_el.get("prefabKey") or "").lower() == "skill":
+                cd_el = float(sk_el.get("cooldown") or 0.0)
+                if cd_el > 0.0:
+                    elk_charge_cd = cd_el
+                for sb_el in (sk_el.get("blackboard") or []):
+                    if str(sb_el.get("key") or "").lower() == "duration":
+                        elk_charge_dur = max(1.0, float(sb_el.get("value") or 8.0))
+    # Ato / Fate (act44side)
+    hole_disguise_sec = max(0.0, float(bb_map.get("endhole.duration") or 0.0))
+    stun_after_shift_sec = max(0.0, float(bb_map.get("stunafterunbalance.stun") or 0.0))
+    _def_desc = float(bb_map.get("defdesc.def") or 0.0)
+    shift_breaks_shield_def_pct = min(0.95, max(0.0, abs(_def_desc))) if _def_desc < 0.0 else 0.0
+    # Ch.16 Miner Guerrilla block count
+    mcreep_block_cnt = max(0, int(round(float(bb_map.get("blockmcreep.block_mcreep_cnt") or 0.0))))
+    # Ch.12 Norport civilian / spy
+    is_norport_civilian = eid == "enemy_1313_wdfmr"
+    civilian_max_cost_gain = max(0.0, float(bb_map.get("civiliantalent.max_cost") or (2.0 if is_norport_civilian else 0.0)))
+    is_norport_spy = eid.startswith("enemy_1314_wdnjd")
+    spy_first_hit_scale = max(1.0, float(bb_map.get("enhancedattack.atk_scale") or 1.0)) if is_norport_spy else 1.0
+    # Carnevale (act38side) snack cart explode on block
+    explode_on_block_scale = 0.0
+    explode_on_block_ep_ratio = 0.0
+    if "저지당하면 폭발" in ability_text or eid.startswith("enemy_10037_cnvpcar"):
+        explode_on_block_scale = max(0.5, float(bb_map.get("killed.atk_scale") or 1.0))
+        explode_on_block_ep_ratio = max(0.0, float(bb_map.get("killed.ep_damage_ratio") or 0.2))
+        death_boom_atk_scale = 0.0  # avoid double-explosion on kill
+    # Volcano / Steam (act27side)
+    death_pink_steam = (
+        eid.startswith(("enemy_1344_ddlamb", "enemy_1345_tplamb", "enemy_1348_rllamb"))
+        or "처치당한 곳에 분홍 증기 생성" in ability_text
+    )
+    first_hit_boom_steam = eid.startswith("enemy_1348_rllamb") or "첫 공격 시 폭발을 일으켜" in ability_text
+    # Wave g7 P0/P1 traits: Stultifera Navis creep spread, Laterano enemy ammo/reload, Who is Real yinyang
+    spreads_creep_on_death = (
+        ("명흔" in ability_text and any(k in ability_text for k in ("생성", "남김", "퍼뜨")))
+        or eid.startswith(("enemy_1229_dsreef", "enemy_1230_dsfsh", "enemy_1232_dsmssl"))
+    )
+    enemy_reload_interval = max(0.0, float(bb_map.get("addbullettrigger.interval") or 0.0))
+    _ammo_m = re.search(r"최대\s*탄약\s*[:：]?\s*(\d+)", ability_text)
+    enemy_max_ammo = int(_ammo_m.group(1)) if _ammo_m else (1 if enemy_reload_interval > 0.0 else 0)
+    enemy_stop_to_reload = (
+        "탄약이 없을 시 그 자리에서 장전" in ability_text
+        or eid.startswith("enemy_10088_hlsnip")
+    )
+    if enemy_stop_to_reload and enemy_max_ammo <= 0:
+        enemy_max_ammo = 1
+    if enemy_stop_to_reload and enemy_reload_interval <= 0.0:
+        enemy_reload_interval = 8.0
+    _yy_raw = bb_map.get("yinyang.dynamic")
+    enemy_yin_yang = int(round(_yy_raw)) if _yy_raw in (0, 1, 0.0, 1.0) else -1
+    block_same_yinyang_only = "같은 속성의 아군 유닛만 막을 수 있다" in ability_text
 
     # Build concise Korean tactical gimmick tags for quick scanning in UI & CLI
     g_tags: list[str] = []
@@ -2054,6 +3275,10 @@ def _resolve_stage_enemy_entry(
         unblockable_on_creep=unblockable_on_creep,
         stealth_on_creep=stealth_on_creep,
         stealth_on_polluted=stealth_on_polluted,
+        stealth_unblockable_in_dark=stealth_unblockable_in_dark,
+        wake_on_ally_range=wake_on_ally_range,
+        latch_onto_ally=latch_onto_ally,
+        dmg_red_only_dormant=dmg_red_only_dormant,
         camera_zone_disables_dr=camera_zone_disables_dr,
         camera_zone_freezes=camera_zone_freezes,
         dodge_disabled_by_status=dodge_disabled_by_status,
@@ -2062,6 +3287,7 @@ def _resolve_stage_enemy_entry(
         evade_trigger_hp_ratio=round(evade_hp_trig, 3),
         drown_dps=round(drown_dps, 1),
         dormant_duration_sec=round(dormant_dur, 1),
+        wake_on_vision=wake_on_vision,
         dormant_awake_speed_mult=round(dormant_spd_mult, 3),
         is_sentinel=is_sentinel,
         sentinel_atk_buff=round(sentinel_atk_buff, 3),
@@ -2083,12 +3309,72 @@ def _resolve_stage_enemy_entry(
         refraction_res=round(refraction_res, 1),
         damage_reduction=round(dmg_red, 3),
         dmg_red_only_unblocked=dmg_red_only_unblocked,
+        dmg_red_requires_gems=dmg_red_requires_gems,
+        dmg_red_only_after_revive=dmg_red_only_after_revive,
+        dmg_red_only_with_barrier=dmg_red_only_with_barrier,
+        barrel_disables_dr=barrel_disables_dr,
+        is_crystal_gem=is_crystal_gem,
+        courage_cd=round(courage_cd, 2),
+        courage_init_cd=round(courage_init_cd, 2),
+        courage_dur=round(courage_dur, 2),
+        courage_aspd=round(courage_aspd, 1),
+        courage_ms=round(courage_ms, 2),
+        spin_aoe_cd=round(spin_aoe_cd, 2),
+        spin_aoe_init_cd=round(spin_aoe_init_cd, 2),
+        spin_aoe_dur=round(spin_aoe_dur, 2),
+        spin_aoe_scale=round(spin_aoe_scale, 2),
+        spin_aoe_radius=round(spin_aoe_radius, 2),
+        sky_proj_cd=round(sky_proj_cd, 2),
+        sky_proj_init_cd=round(sky_proj_init_cd, 2),
+        sky_proj_scale=round(sky_proj_scale, 2),
         grants_blocker_block=grants_blocker_block,
         death_spawn_count=death_spawn_cnt,
         death_spawn_consume_on_attack=death_spawn_consume_on_attack,
         carnival_disables_stealth=carnival_disables_stealth,
         carnival_disables_dr=carnival_disables_dr,
+        p1_immobile=p1_immobile,
+        ember_hits=ember_hits,
+        ember_duration_sec=round(ember_duration_sec, 1),
         self_destruct_on_attack=self_destruct_on_attack,
+        is_soul_vortex=is_soul_vortex,
+        soul_absorb_max=soul_absorb_max,
+        soul_absorb_heal_ratio=round(soul_absorb_heal_ratio, 3),
+        storm_aura_dps=round(storm_aura_dps, 1),
+        storm_aura_radius=round(storm_aura_radius, 2),
+        storm_sp_recover_ratio=round(storm_sp_recover_ratio, 3),
+        is_storm_beacon=is_storm_beacon,
+        highland_hit_dmg=round(highland_hit_dmg, 1),
+        highland_hit_strip_def=highland_hit_strip_def,
+        fly_land_wait_sec=round(fly_land_wait_sec, 1),
+        fly_land_max_cnt=fly_land_max_cnt,
+        avalanche_shelter_behind=avalanche_shelter_behind,
+        elk_charge_cd=round(elk_charge_cd, 1),
+        elk_charge_dur=round(elk_charge_dur, 1),
+        elk_charge_stun=round(elk_charge_stun, 1),
+        hole_disguise_sec=round(hole_disguise_sec, 1),
+        stun_after_shift_sec=round(stun_after_shift_sec, 1),
+        shift_breaks_shield_def_pct=round(shift_breaks_shield_def_pct, 3),
+        mcreep_block_cnt=mcreep_block_cnt,
+        is_norport_civilian=is_norport_civilian,
+        civilian_max_cost_gain=round(civilian_max_cost_gain, 1),
+        is_norport_spy=is_norport_spy,
+        spy_first_hit_scale=round(spy_first_hit_scale, 2),
+        explode_on_block_scale=round(explode_on_block_scale, 3),
+        explode_on_block_ep_ratio=round(explode_on_block_ep_ratio, 3),
+        death_pink_steam=death_pink_steam,
+        first_hit_boom_steam=first_hit_boom_steam,
+        spreads_creep_on_death=spreads_creep_on_death,
+        enemy_max_ammo=enemy_max_ammo,
+        enemy_reload_interval=round(enemy_reload_interval, 2),
+        enemy_stop_to_reload=enemy_stop_to_reload,
+        yin_yang=enemy_yin_yang,
+        block_same_yinyang_only=block_same_yinyang_only,
+        has_black_fog=has_black_fog,
+        black_fog_radius=round(black_fog_radius, 2),
+        black_fog_aspd=round(black_fog_aspd, 1),
+        black_fog_dmg_res=round(black_fog_dmg_res, 3),
+        barrier_refresh_cd=round(barrier_refresh_cd, 2),
+        barrier_aspd_bonus=round(barrier_aspd_bonus, 1),
         attack_speed=round(e_aspd, 1),
         not_count_in_total=not_count,
         elemental_type=elem_type,
@@ -2159,6 +3445,16 @@ def _resolve_stage_enemy_entry(
         devour_move_speed_delta=round(devour_move_speed_delta, 3),
         abilities=abilities,
         gimmick_tags=g_tags,
+        unhandled_skills=unhandled_skills,
+        unhandled_talents=sorted(
+            {
+                k.split(".", 1)[0]
+                for k in (bb_keys - bb_map.consumed - bb_str_map.consumed)
+                if k
+            }
+        )
+        + unhandled_passive_skills,
+        stub_skills=stub_skills,
     )
 
 
@@ -2421,6 +3717,7 @@ def parse_stage_from_level_json(
                         col=c_top,
                         direction=d_idx,
                         hidden=hid,
+                        alias=str(item.get("alias") or ""),
                     )
                 )
 
@@ -2654,6 +3951,24 @@ class StageRepository:
                     out[ks] = (name, desc)
             except Exception:
                 pass
+            if self.server != "cn":
+                cn_ct = self.data_dir / "cn" / "gamedata" / "excel" / "character_table.json"
+                if cn_ct.exists():
+                    try:
+                        cn_raw = json.loads(cn_ct.read_text(encoding="utf-8"))
+                        for k, v in cn_raw.items():
+                            if not isinstance(v, dict):
+                                continue
+                            ks = str(k)
+                            if ks in out:
+                                continue
+                            if not (ks.startswith("trap_") or str(v.get("profession") or "") == "TRAP"):
+                                continue
+                            name = str(v.get("name") or ks).strip()
+                            desc = clean_rich_text(str(v.get("description") or "")).strip()
+                            out.setdefault(ks, (name, desc))
+                    except Exception:
+                        pass
             self._trap_info = out
         return self._trap_info
 

@@ -379,6 +379,12 @@ def create_api_server(
                     self._send_json(svc.suggest_next_operators(payload))
                 elif path == "/api/synergy/train":
                     self._send_json(svc.train_synergy_model(payload))
+                elif path == "/api/virtual-op/recommend":
+                    self._send_json(svc.recommend_virtual_operators(payload))
+                elif path == "/api/virtual-op/evolve":
+                    self._send_json(svc.evolve_virtual_op_squad(payload))
+                elif path == "/api/virtual-op/train":
+                    self._send_json(svc.train_virtual_op_model(payload))
                 elif path == "/api/recommend/min-spec":
                     self._send_json(svc.recommend_min_spec(payload))
                 elif path == "/api/recommend/evaluate":
@@ -395,6 +401,8 @@ def create_api_server(
                     self._send_json(svc.optimize_battle_placements(payload))
                 elif path == "/api/sim/evolve":
                     self._send_json(svc.evolve_battle_placements(payload))
+                elif path == "/api/sim/placement-slack":
+                    self._send_json(svc.analyze_battle_placement_slack(payload))
                 elif path == "/api/custom-stages":
                     self._send_json(svc.save_custom_stage(payload))
                 elif path == "/api/custom-stages/preview":

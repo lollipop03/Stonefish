@@ -178,4 +178,34 @@ SKILL_SPECIAL_OVERRIDES: dict[str, SkillSpecialOverride] = {
         burst_atk_scale=1.89,
         max_targets_override=3,
     ),
+    # 데겐블레허 S3 (귀무): 3초간 10회 × 235% 광역 물리 참격(최대 6인) + 끌어당김 + 막타 330%
+    "skchr_blkkgt_3": SkillSpecialOverride(
+        note="3초간 10회×245% 광역 물리 참격(6타겟) + 즉시 끌어당김",
+        mode="BURST_OVER_DURATION",
+        damage_type="PHYSICAL",
+        duration_override=3.0,
+        burst_hits=10,
+        burst_atk_scale=2.45,
+        max_targets_override=6,
+    ),
+    # 塔露拉 S3 (char_4247_oxi): 36초간 2.67초마다 5행 전방 화염파동 채널링 (ATK+140%, 250% 마법 광역)
+    "skchr_oxi_3": SkillSpecialOverride(
+        note="36초간 2.67초마다 전방 5행 화염파동 채널링(공+140%, 250% 마법 광역)",
+        mode="CHANNEL_DPS",
+        damage_type="ARTS",
+        atk_pct_override=1.4,
+        channel_tick_scale=2.5,
+        channel_tick_interval=2.67,
+        max_targets_override=6,
+    ),
+    # 结城理 S3 (char_4217_makoto): 20초 페르소나(<替身>) 상태, T1 공+85%, 230% 마법/약점 4타겟
+    "skchr_makoto_3": SkillSpecialOverride(
+        note="20초 페르소나(<替身>) 상태 (T1 공+85%, 230% 마법 4타겟, 오르페우스 2저지+힐)",
+        mode="STANDARD_MOD",
+        damage_type="ARTS",
+        atk_pct_override=0.85,
+        atk_scale_override=2.3,
+        max_targets_override=4,
+        duration_override=20.0,
+    ),
 }
