@@ -751,8 +751,9 @@ class EvolutionarySquadArchive:
         if len(elites) >= 2:
             for _ in range(n_candidates // 3):
                 p1, p2 = rng.sample(elites, 2)
-                half = len(p1.squad) // 2
-                child_base = list(rng.sample(p1.squad, half)) + list(rng.sample(p2.squad, len(p2.squad) - half))
+                n1 = min(len(p1.squad), max(1, self.squad_size // 2))
+                n2 = min(len(p2.squad), max(0, self.squad_size - n1))
+                child_base = list(rng.sample(p1.squad, n1)) + (list(rng.sample(p2.squad, n2)) if n2 > 0 else [])
                 _add(self._complete_squad(child_base, pool, banned_ops, rng))
 
         # 2) Mutation from elites (swap 1..3 ops, biasing 50% toward lower-star replacements)
