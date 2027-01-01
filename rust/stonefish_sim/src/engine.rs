@@ -536,7 +536,9 @@ pub struct EnemyState {
 impl EnemyState {
     #[inline]
     pub fn remaining_steps(&self, routes: &[RouteSpec]) -> f64 {
-        let rt = &routes[self.route_idx];
+        let Some(rt) = routes.get(self.route_idx) else {
+            return 0.0;
+        };
         let n = rt.steps.len();
         if self.step_idx + 1 >= n {
             return 0.0;
@@ -2079,7 +2081,7 @@ impl SimWorld {
     }
 
     #[inline]
-    fn routes(&self) -> &[RouteSpec] {
+    pub fn routes(&self) -> &[RouteSpec] {
         self.live_routes.as_deref().unwrap_or(&self.stage.routes)
     }
 
@@ -2617,8 +2619,9 @@ impl SimWorld {
         (base + delta).max(0.0)
     }
 
-    /// Single source of truth for deploy legality (shared by `deploy_unit` and RL `compute_action_mask`).
-    pub fn can_deploy_unit(&self, uid: usize) -> bool {
+    /// Tile-independent readiness for a deploy action. A tile-aware policy combines this with
+    /// its per-operator tile mask; the legacy action mask still calls `can_deploy_unit` below.
+    pub fn can_deploy_unit_ready(&self, uid: usize) -> bool {
         let Some(a) = self.allies.get(uid) else {
             return false;
         };
@@ -2637,28 +2640,38 @@ impl SimWorld {
         if a.spec.uses_deploy_limit && self.active_deploy_used() >= self.stage.char_limit + self.char_limit_bonus {
             return false;
         }
-        let req_cost = self.effective_deploy_cost(uid);
-        if self.dp < req_cost {
+        self.dp >= self.effective_deploy_cost(uid)
+    }
+
+    /// Exact tile-aware deploy legality (same source used by `deploy_unit_at`).
+    pub fn can_deploy_unit_at(&self, uid: usize, row: i32, col: i32) -> bool {
+        if !self.can_deploy_unit_ready(uid) || !self.is_tile_buildable_for_unit(uid, row, col) {
             return false;
         }
-        let r = a.row;
-        let c = a.col;
-        if !self.is_tile_buildable_for_unit(uid, r, c) {
+        let Some(a) = self.allies.get(uid) else {
             return false;
-        }
+        };
         if !a.spec.is_trap {
             let occupied = self.allies.iter().any(|o| {
                 o.deployed
                     && !o.spec.is_trap
                     && o.devoured_by_eid < 0
-                    && ((o.row == r && o.col == c)
-                        || (o.spec.is_anchor_dash_skill && o.anchor_dashed && o.orig_row == r && o.orig_col == c))
+                    && ((o.row == row && o.col == col)
+                        || (o.spec.is_anchor_dash_skill && o.anchor_dashed && o.orig_row == row && o.orig_col == col))
             });
             if occupied {
                 return false;
             }
         }
         true
+    }
+
+    /// Single source of truth for the legacy compiled-tile action mask.
+    pub fn can_deploy_unit(&self, uid: usize) -> bool {
+        let Some(a) = self.allies.get(uid) else {
+            return false;
+        };
+        self.can_deploy_unit_at(uid, a.row, a.col)
     }
 
     #[inline]
@@ -4425,6 +4438,74 @@ impl SimWorld {
                 }
             }
         }
+    }
+
+    /// Deploy `uid` onto an explicit `(row, col, direction)` with caller-supplied range cells.
+    ///
+    /// Range geometry stays in Python (see `compile_episode_json`: `base_cells`/`skill_cells` are
+    /// absolute `(row, col)` tiles already rotated for this facing), so the engine never has to
+    /// re-derive range shapes. This is the same contract the planned `redeploy` relocation uses.
+    ///
+    /// Returns `false` and restores the previous tile/masks when the deploy is illegal.
+    pub fn deploy_unit_at(
+        &mut self,
+        uid: usize,
+        row: i32,
+        col: i32,
+        direction: i32,
+        base_cells: &[(i32, i32)],
+        skill_cells: &[(i32, i32)],
+    ) -> bool {
+        if uid >= self.allies.len() {
+            return false;
+        }
+        let (prev_row, prev_col, prev_dir, prev_base, prev_skill, prev_obase, prev_oskill) = {
+            let a = &self.allies[uid];
+            (
+                a.row,
+                a.col,
+                a.direction,
+                a.base_mask.clone(),
+                a.skill_mask.clone(),
+                a.orig_base_mask.clone(),
+                a.orig_skill_mask.clone(),
+            )
+        };
+        let rows = self.stage.rows;
+        let cols = self.stage.cols;
+        {
+            let u = &mut self.allies[uid];
+            u.row = row;
+            u.col = col;
+            u.direction = direction;
+            // Empty cell lists mean "keep the range compiled for the original tile".
+            if !base_cells.is_empty() {
+                let bm = GridMask::from_cells(rows, cols, &base_cells.to_vec());
+                u.orig_base_mask = bm.clone();
+                u.base_mask = bm;
+            }
+            if !skill_cells.is_empty() {
+                let sm = GridMask::from_cells(rows, cols, &skill_cells.to_vec());
+                u.orig_skill_mask = sm.clone();
+                u.skill_mask = sm;
+            }
+        }
+        if self.deploy_unit(uid) {
+            // The new tile becomes the operator's home tile for later skills/redeploys.
+            let u = &mut self.allies[uid];
+            u.orig_row = row;
+            u.orig_col = col;
+            return true;
+        }
+        let u = &mut self.allies[uid];
+        u.row = prev_row;
+        u.col = prev_col;
+        u.direction = prev_dir;
+        u.base_mask = prev_base;
+        u.skill_mask = prev_skill;
+        u.orig_base_mask = prev_obase;
+        u.orig_skill_mask = prev_oskill;
+        false
     }
 
     /// Deploy an ally at its configured tile (used by both heuristic loop and RL actions!).
