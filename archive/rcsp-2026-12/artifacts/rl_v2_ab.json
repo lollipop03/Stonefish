@@ -1,0 +1,570 @@
+{
+  "train_stages": [
+    "main_00-01",
+    "main_00-07",
+    "main_01-08",
+    "main_02-03",
+    "tr_05"
+  ],
+  "eval_stages": [
+    "main_00-01",
+    "main_00-07",
+    "main_01-08",
+    "main_02-03",
+    "tr_05"
+  ],
+  "episode_seeds": [
+    101,
+    202,
+    303
+  ],
+  "budget": {
+    "updates": 15,
+    "steps_per_env": 96,
+    "envs": 8
+  },
+  "variants": {
+    "v1_fixed_gamma_raw": {
+      "config": {
+        "updates": 15,
+        "envs": 8,
+        "steps_per_env": 96,
+        "event_mode": false,
+        "shaping": false,
+        "dt_step_sec": 1.0,
+        "gamma_step": 0.99,
+        "semi": {
+          "dt_sec": 1.0,
+          "gamma_sec": 0.99,
+          "gamma_step": 0.99,
+          "lam": 0.95,
+          "lam_step": 0.95,
+          "horizon_sec": 99.99999999999991
+        }
+      },
+      "seeds": [
+        {
+          "seed": 0,
+          "train_sec": 817.8,
+          "checkpoint": "artifacts/rl_v2_ab_v1_fixed_gamma_raw_seed0.pt",
+          "decisions_per_env": 41.07,
+          "mean_dt_sec": 1.0,
+          "final_entropy": 0.5221,
+          "policy": {
+            "count": 15,
+            "cleared": 6,
+            "star3": 0,
+            "clear_recall": 0.4,
+            "star3_recall": 0.0,
+            "avg_kill_ratio": 0.0,
+            "avg_leaks": 8.4,
+            "avg_deaths": 0.0,
+            "avg_duration_sec": 40.52
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        },
+        {
+          "seed": 1,
+          "train_sec": 618.6,
+          "checkpoint": "artifacts/rl_v2_ab_v1_fixed_gamma_raw_seed1.pt",
+          "decisions_per_env": 41.64,
+          "mean_dt_sec": 1.0,
+          "final_entropy": 1.5049,
+          "policy": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 1,
+            "clear_recall": 0.6,
+            "star3_recall": 0.0667,
+            "avg_kill_ratio": 0.2185,
+            "avg_leaks": 5.467,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 40.65
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        },
+        {
+          "seed": 2,
+          "train_sec": 618.8,
+          "checkpoint": "artifacts/rl_v2_ab_v1_fixed_gamma_raw_seed2.pt",
+          "decisions_per_env": 41.62,
+          "mean_dt_sec": 1.0,
+          "final_entropy": 1.0692,
+          "policy": {
+            "count": 15,
+            "cleared": 6,
+            "star3": 0,
+            "clear_recall": 0.4,
+            "star3_recall": 0.0,
+            "avg_kill_ratio": 0.0043,
+            "avg_leaks": 8.4,
+            "avg_deaths": 0.0,
+            "avg_duration_sec": 41.01
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        }
+      ],
+      "mean_clear": 0.4667,
+      "mean_star3": 0.0222,
+      "mean_upstream_clear": 0.6,
+      "mean_upstream_star3": 0.4,
+      "pooled_outcomes": [
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": true,
+          "0-7|202": true,
+          "0-7|303": true,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        }
+      ],
+      "pooled_star3": [
+        {
+          "0-1|101": false,
+          "0-1|202": false,
+          "0-1|303": false,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": false,
+          "TR-5|202": false,
+          "TR-5|303": false
+        },
+        {
+          "0-1|101": false,
+          "0-1|202": false,
+          "0-1|303": false,
+          "0-7|101": false,
+          "0-7|202": true,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": false,
+          "TR-5|202": false,
+          "TR-5|303": false
+        },
+        {
+          "0-1|101": false,
+          "0-1|202": false,
+          "0-1|303": false,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": false,
+          "TR-5|202": false,
+          "TR-5|303": false
+        }
+      ]
+    },
+    "v2_event_gammasec_shaped": {
+      "config": {
+        "updates": 15,
+        "envs": 8,
+        "steps_per_env": 96,
+        "event_mode": true,
+        "shaping": true,
+        "dt_step_sec": 1.0,
+        "gamma_step": 0.999,
+        "semi": {
+          "dt_sec": 1.0,
+          "gamma_sec": 0.999,
+          "gamma_step": 0.999,
+          "lam": 0.95,
+          "lam_step": 0.95,
+          "horizon_sec": 999.9999999999991
+        }
+      },
+      "seeds": [
+        {
+          "seed": 0,
+          "train_sec": 368.4,
+          "checkpoint": "artifacts/rl_v2_ab_v2_event_gammasec_shaped_seed0.pt",
+          "decisions_per_env": 25.24,
+          "mean_dt_sec": 1.604,
+          "final_entropy": 1.0606,
+          "policy": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.6049,
+            "avg_leaks": 2.733,
+            "avg_deaths": 0.0,
+            "avg_duration_sec": 37.78
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        },
+        {
+          "seed": 1,
+          "train_sec": 186.5,
+          "checkpoint": "artifacts/rl_v2_ab_v2_event_gammasec_shaped_seed1.pt",
+          "decisions_per_env": 25.87,
+          "mean_dt_sec": 1.692,
+          "final_entropy": 0.6856,
+          "policy": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5539,
+            "avg_leaks": 3.667,
+            "avg_deaths": 0.0,
+            "avg_duration_sec": 37.62
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        },
+        {
+          "seed": 2,
+          "train_sec": 629.7,
+          "checkpoint": "artifacts/rl_v2_ab_v2_event_gammasec_shaped_seed2.pt",
+          "decisions_per_env": 26.22,
+          "mean_dt_sec": 1.641,
+          "final_entropy": 0.7742,
+          "policy": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 0,
+            "clear_recall": 0.6,
+            "star3_recall": 0.0,
+            "avg_kill_ratio": 0.4173,
+            "avg_leaks": 4.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 45.17
+          },
+          "upstream_default": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 6,
+            "clear_recall": 0.6,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.5915,
+            "avg_leaks": 3.333,
+            "avg_deaths": 0.133,
+            "avg_duration_sec": 40.71
+          },
+          "scripted_teacher": {
+            "count": 15,
+            "cleared": 9,
+            "star3": 9,
+            "clear_recall": 0.6,
+            "star3_recall": 0.6,
+            "avg_kill_ratio": 0.6665,
+            "avg_leaks": 2.6,
+            "avg_deaths": 0.067,
+            "avg_duration_sec": 39.56
+          }
+        }
+      ],
+      "mean_clear": 0.6,
+      "mean_star3": 0.2667,
+      "mean_upstream_clear": 0.6,
+      "mean_upstream_star3": 0.4,
+      "pooled_outcomes": [
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": true,
+          "0-7|202": true,
+          "0-7|303": true,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": true,
+          "0-7|202": true,
+          "0-7|303": true,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": true,
+          "0-7|202": true,
+          "0-7|303": true,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        }
+      ],
+      "pooled_star3": [
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": true,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": false,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": true,
+          "0-1|202": true,
+          "0-1|303": true,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": true,
+          "TR-5|202": true,
+          "TR-5|303": true
+        },
+        {
+          "0-1|101": false,
+          "0-1|202": false,
+          "0-1|303": false,
+          "0-7|101": false,
+          "0-7|202": false,
+          "0-7|303": false,
+          "1-8|101": false,
+          "1-8|202": false,
+          "1-8|303": false,
+          "2-3|101": false,
+          "2-3|202": false,
+          "2-3|303": false,
+          "TR-5|101": false,
+          "TR-5|202": false,
+          "TR-5|303": false
+        }
+      ]
+    }
+  },
+  "per_seed": {},
+  "paired": {
+    "v2_vs_v1": {
+      "label_a": "v2",
+      "label_b": "v1",
+      "metric": "cleared",
+      "n_paired": 45,
+      "a_only": 0,
+      "b_only": 6,
+      "both": 21,
+      "neither": 18,
+      "rate_a": 0.4666666666666667,
+      "rate_b": 0.6,
+      "p_value": 0.03125,
+      "delta": -0.1333333333333333,
+      "text": "cleared: v2=0.467 vs v1=0.600 (n=45, a_only=0, b_only=6, both=21, p=0.0312)"
+    },
+    "v2_vs_v1_3star": {
+      "label_a": "v2",
+      "label_b": "v1",
+      "metric": "star3",
+      "n_paired": 45,
+      "a_only": 1,
+      "b_only": 12,
+      "both": 0,
+      "neither": 32,
+      "rate_a": 0.022222222222222223,
+      "rate_b": 0.26666666666666666,
+      "p_value": 0.00341796875,
+      "delta": -0.24444444444444444,
+      "text": "star3: v2=0.022 vs v1=0.267 (n=45, a_only=1, b_only=12, both=0, p=0.0034)"
+    }
+  },
+  "elapsed_sec": 5075.3
+}

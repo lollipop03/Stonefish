@@ -1,0 +1,716 @@
+{
+  "stage": "main_01-07",
+  "k": 3,
+  "pool_size": 8,
+  "pool": [
+    {
+      "char_id": "char_109_fmout",
+      "rarity": 4,
+      "profession": "CASTER"
+    },
+    {
+      "char_id": "char_110_deepcl",
+      "rarity": 4,
+      "profession": "SUPPORT"
+    },
+    {
+      "char_id": "char_117_myrrh",
+      "rarity": 4,
+      "profession": "MEDIC"
+    },
+    {
+      "char_id": "char_118_yuki",
+      "rarity": 4,
+      "profession": "SNIPER"
+    },
+    {
+      "char_id": "char_126_shotst",
+      "rarity": 4,
+      "profession": "SNIPER"
+    },
+    {
+      "char_id": "char_127_estell",
+      "rarity": 4,
+      "profession": "WARRIOR"
+    },
+    {
+      "char_id": "char_130_doberm",
+      "rarity": 4,
+      "profession": "WARRIOR"
+    },
+    {
+      "char_id": "char_141_nights",
+      "rarity": 4,
+      "profession": "CASTER"
+    }
+  ],
+  "squads_evaluated": 35,
+  "elapsed_sec": 62.6,
+  "critic": {
+    "model": "records/placement_transformer.pt via PlacementModelManager (beam 1)",
+    "spearman_critic_vs_oracle": 0.4286,
+    "top1_agreement": false,
+    "regret_vs_best_evaluated": 140.0
+  },
+  "selections": {
+    "critic_greedy_swap": {
+      "squad": [
+        "char_118_yuki",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "oracle_score": 1160.0,
+      "cleared": true,
+      "stars": 2,
+      "critic_clear_prob": 1.0,
+      "evals": 31
+    },
+    "oracle_greedy": {
+      "squad": [
+        "char_127_estell",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "oracle_score": 1300.0,
+      "cleared": true,
+      "stars": 3,
+      "critic_clear_prob": 0.9997,
+      "evals": 21
+    },
+    "per_operator_topk": {
+      "squad": [
+        "char_109_fmout",
+        "char_110_deepcl",
+        "char_117_myrrh"
+      ],
+      "oracle_score": -100.0,
+      "cleared": false,
+      "stars": 0,
+      "critic_clear_prob": 0.9967
+    }
+  },
+  "best_evaluated": {
+    "squad": [
+      "char_127_estell",
+      "char_141_nights"
+    ],
+    "oracle_score": 1300.0,
+    "cleared": true,
+    "stars": 3,
+    "critic_clear_prob": 0.9845
+  },
+  "random_baseline": {
+    "n": 10,
+    "clear_rate": 0.3,
+    "mean_oracle_score": 306.0
+  },
+  "semi_mdp": {
+    "ppo_config": {
+      "dt_sec": 1.0,
+      "gamma_sec": 0.999,
+      "gamma_step": 0.999,
+      "lam": 0.95,
+      "lam_step": 0.95,
+      "horizon_sec": 999.9999999999991
+    },
+    "native_bridge_config": {
+      "dt_sec": 0.5,
+      "gamma_sec": 0.999,
+      "gamma_step": 0.999499874937461,
+      "lam": 0.95,
+      "lam_step": 0.9746794344808963,
+      "horizon_sec": 999.9999999999991
+    },
+    "note": "same gamma per step would mean a 2x different horizon; gamma_sec keeps it fixed"
+  },
+  "rows": [
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9085,
+      "critic_rank_score": 33.1111,
+      "critic_sim_score": 112.34,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.04878048780487805,
+      "n_placed": 2,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9957,
+      "critic_rank_score": 40.7701,
+      "critic_sim_score": 119.56,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.4146341463414634,
+      "n_placed": 2,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9118,
+      "critic_rank_score": 20.5957,
+      "critic_sim_score": 103.53,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.21951219512195122,
+      "n_placed": 2,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.989,
+      "critic_rank_score": 44.1932,
+      "critic_sim_score": 121.72,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3170731707317073,
+      "n_placed": 2,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_126_shotst",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9681,
+      "critic_rank_score": 42.7071,
+      "critic_sim_score": 123.66,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.7073170731707317,
+      "n_placed": 2,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9845,
+      "critic_rank_score": 33.2009,
+      "critic_sim_score": 114.49,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 2,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9985,
+      "critic_rank_score": 27.7182,
+      "critic_sim_score": 115.52,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 4,
+      "oracle_kill_ratio": 0.9024390243902439,
+      "n_placed": 2,
+      "oracle_score": 1160.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9905,
+      "critic_rank_score": 41.1311,
+      "critic_sim_score": 109.45,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 3,
+      "oracle_kill_ratio": 0.926829268292683,
+      "n_placed": 3,
+      "oracle_score": 1170.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 46.6719,
+      "critic_sim_score": 119.48,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3902439024390244,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9964,
+      "critic_rank_score": 33.1911,
+      "critic_sim_score": 113.02,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 3,
+      "oracle_kill_ratio": 0.926829268292683,
+      "n_placed": 3,
+      "oracle_score": 1170.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 54.9249,
+      "critic_sim_score": 119.41,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 4,
+      "oracle_kill_ratio": 0.9024390243902439,
+      "n_placed": 3,
+      "oracle_score": 1160.0
+    },
+    {
+      "squad": [
+        "char_126_shotst",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9877,
+      "critic_rank_score": 54.7224,
+      "critic_sim_score": 118.07,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.6829268292682927,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_127_estell",
+        "char_130_doberm",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9997,
+      "critic_rank_score": 39.9323,
+      "critic_sim_score": 116.61,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_118_yuki",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9831,
+      "critic_rank_score": 57.539,
+      "critic_sim_score": 118.33,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3170731707317073,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_118_yuki",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9951,
+      "critic_rank_score": 63.9323,
+      "critic_sim_score": 120.85,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3170731707317073,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_118_yuki",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.998,
+      "critic_rank_score": 45.3569,
+      "critic_sim_score": 117.61,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.2682926829268293,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_126_shotst",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9893,
+      "critic_rank_score": 68.5918,
+      "critic_sim_score": 123.51,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3170731707317073,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9999,
+      "critic_rank_score": 58.6959,
+      "critic_sim_score": 118.27,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_118_yuki",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9999,
+      "critic_rank_score": 52.6717,
+      "critic_sim_score": 119.28,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 9,
+      "oracle_kill_ratio": 0.7804878048780488,
+      "n_placed": 3,
+      "oracle_score": 1110.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_118_yuki",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 59.1383,
+      "critic_sim_score": 119.59,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.4146341463414634,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_118_yuki",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 41.3716,
+      "critic_sim_score": 120.65,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 2,
+      "oracle_kill_ratio": 0.9512195121951219,
+      "n_placed": 3,
+      "oracle_score": 1180.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_126_shotst",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9999,
+      "critic_rank_score": 66.0801,
+      "critic_sim_score": 121.5,
+      "oracle_cleared": true,
+      "oracle_stars": 2,
+      "oracle_leaks": 4,
+      "oracle_kill_ratio": 0.9024390243902439,
+      "n_placed": 3,
+      "oracle_score": 1160.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_127_estell",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 54.6497,
+      "critic_sim_score": 119.06,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.836,
+      "critic_rank_score": 48.0241,
+      "critic_sim_score": 101.89,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9997,
+      "critic_rank_score": 52.1473,
+      "critic_sim_score": 119.89,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9965,
+      "critic_rank_score": 39.0093,
+      "critic_sim_score": 114.0,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_126_shotst",
+        "char_127_estell",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9706,
+      "critic_rank_score": 59.6203,
+      "critic_sim_score": 117.69,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.7073170731707317,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_110_deepcl",
+        "char_117_myrrh"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9967,
+      "critic_rank_score": 38.8275,
+      "critic_sim_score": 114.86,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.1951219512195122,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_117_myrrh",
+        "char_126_shotst"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.8895,
+      "critic_rank_score": 43.335,
+      "critic_sim_score": 109.3,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.3170731707317073,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_117_myrrh",
+        "char_126_shotst",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9192,
+      "critic_rank_score": 45.9955,
+      "critic_sim_score": 114.03,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.7073170731707317,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_118_yuki",
+        "char_126_shotst"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9973,
+      "critic_rank_score": 73.99,
+      "critic_sim_score": 123.12,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.36585365853658536,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_110_deepcl",
+        "char_126_shotst"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9915,
+      "critic_rank_score": 62.4767,
+      "critic_sim_score": 120.24,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.1951219512195122,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_109_fmout",
+        "char_117_myrrh",
+        "char_141_nights"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.8522,
+      "critic_rank_score": 35.0195,
+      "critic_sim_score": 100.2,
+      "oracle_cleared": false,
+      "oracle_stars": 0,
+      "oracle_leaks": 10,
+      "oracle_kill_ratio": 0.12195121951219512,
+      "n_placed": 3,
+      "oracle_score": -100.0
+    },
+    {
+      "squad": [
+        "char_110_deepcl",
+        "char_127_estell",
+        "char_130_doberm"
+      ],
+      "ok": true,
+      "critic_clear_prob": 1.0,
+      "critic_rank_score": 43.9743,
+      "critic_sim_score": 120.0,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    },
+    {
+      "squad": [
+        "char_118_yuki",
+        "char_126_shotst",
+        "char_127_estell"
+      ],
+      "ok": true,
+      "critic_clear_prob": 0.9995,
+      "critic_rank_score": 69.0422,
+      "critic_sim_score": 121.72,
+      "oracle_cleared": true,
+      "oracle_stars": 3,
+      "oracle_leaks": 0,
+      "oracle_kill_ratio": 1.0,
+      "n_placed": 3,
+      "oracle_score": 1300.0
+    }
+  ]
+}

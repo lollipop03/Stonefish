@@ -1,0 +1,767 @@
+{
+  "branch": "fix/rl-policy-stability",
+  "source_branch": "origin/feat/rl-policy-upstream@473abce",
+  "scope": "Stabilize the RL Trainer port of the fork's model lab (TacticalTransformer PPO + BC/SIL/KL) on upstream's native Rust env.",
+  "lab_check": {
+    "branch": "origin/lab/model-training@a0e33b0",
+    "finding": "Full older fork model lab with C++17 fast_sim, ReST-EM, SIL, PPO, GRPO, squad selector. Built C++ accelerator successfully and ran a smoke train; it is a separate older fork codebase, while feat/rl-policy-upstream is its upstream-compatible RL policy port. The instability reproduced in feat/rl-policy-upstream; fixes applied there."
+  },
+  "bugs_fixed": [
+    {
+      "bug": "GAE bootstrapped values[t+1] across different interleaved environments whenever a timestep boundary was not done",
+      "effect": "Huge noisy returns/advantages; value_loss spiked 3-10+ and PPO collapsed by update 2 (eval star3 0.5->0.0, mean reward -50)",
+      "fix": "Track rollout.env_ids and compute GAE independently per environment via compute_gae_per_env(); zero bootstrap at truncated boundaries",
+      "file": "src/ml/rl_train.py"
+    },
+    {
+      "bug": "KL anchor was the signed mean log-prob difference mean(logprob - ref_logprob), not a proper divergence and unbounded negative",
+      "effect": "kl_loss reached -15.8 during collapse and pushed logits instead of anchoring to BC",
+      "fix": "Use truncated reverse-KL-style 0.5 * mean((logprob - ref_logprob)^2) matching the lab trainer's KL anchor"
+    },
+    {
+      "bug": "BC warm-start only trained the policy log-prob; the shared encoder's value and P(3*) heads were left untrained",
+      "effect": "Untrained critic error dominated PPO value_loss after update 1",
+      "fix": "Collect Monte-Carlo returns and terminal 3-star targets during heuristic BC rollouts; behaviour_clone trains policy CE + 0.25*smooth_l1(value) + 0.25*BCE(star3) like the lab"
+    },
+    {
+      "bug": "Raw reward/value target scale caused large value-loss magnitudes and noisy advantage scaling",
+      "effect": "value_loss unstable / dominating updates",
+      "fix": "Add cfg.reward_scale=0.1 for training critic targets and advantages (eval/selection still uses raw rewards); use PPO clipped squared value loss"
+    },
+    {
+      "bug": "Per-minibatch advantage re-normalization amplified tiny noisy minibatches",
+      "effect": "Policy-gradient variance across updates/seeds",
+      "fix": "Normalize advantages once per rollout before minibatches, matching lab practice"
+    }
+  ],
+  "before_fix_reproduction": {
+    "config": "stages 16 lowstar, eval 7, updates 6, envs 12, steps 48, bc episodes 24 x 4 epochs, lr 5e-4, kl 0.3, sil 0.2, placement upstream, seed 42",
+    "updates": [
+      {
+        "update": 1,
+        "policy_loss": 0.0177,
+        "value_loss": 8.6233,
+        "kl_loss": -0.6197,
+        "eval_star3_rate": 0.4167,
+        "eval_mean_reward": -3.2822
+      },
+      {
+        "update": 2,
+        "policy_loss": 0.309,
+        "value_loss": 3.0852,
+        "kl_loss": -15.7953,
+        "eval_star3_rate": 0.0,
+        "eval_mean_reward": -50.3679
+      },
+      {
+        "update": 4,
+        "value_loss": 10.1822,
+        "eval_star3_rate": 0.0
+      }
+    ],
+    "note": "Matches the committed records/rl_policy.metrics.jsonl collapse pattern."
+  },
+  "after_fix_single_doc_run": {
+    "config": "same as before_fix_reproduction",
+    "updates": [
+      {
+        "update": 1,
+        "policy_loss": -0.0431,
+        "value_loss": 0.4781,
+        "kl_loss": 0.0001,
+        "eval_star3_rate": 0.5
+      },
+      {
+        "update": 2,
+        "policy_loss": 0.0749,
+        "value_loss": 0.2081,
+        "kl_loss": 0.0003,
+        "eval_star3_rate": 0.5
+      },
+      {
+        "update": 3,
+        "policy_loss": -0.0756,
+        "value_loss": 0.5069,
+        "kl_loss": 0.0004,
+        "eval_star3_rate": 0.5
+      },
+      {
+        "update": 4,
+        "policy_loss": -0.3848,
+        "value_loss": 0.2878,
+        "kl_loss": 0.0017,
+        "eval_star3_rate": 0.5
+      },
+      {
+        "update": 5,
+        "policy_loss": 0.0586,
+        "value_loss": 0.4368,
+        "kl_loss": 0.0004,
+        "eval_star3_rate": 0.5833,
+        "eval_mean_reward": 6.5731
+      },
+      {
+        "update": 6,
+        "policy_loss": 0.364,
+        "value_loss": 0.3979,
+        "kl_loss": 0.0,
+        "eval_star3_rate": 0.5833
+      }
+    ]
+  },
+  "after_fix_multi_seed": {
+    "config": "updates 5, envs 8, steps 32, bc episodes 12 x 2 epochs, lr 5e-4, kl 0.3, sil 0.2, placement upstream; seeds 42..47",
+    "seeds": 6,
+    "nonfinite_values": 0,
+    "aggregate": {
+      "policy_loss": {
+        "min": -0.2808,
+        "max": 0.1908,
+        "mean": -0.0179,
+        "std": 0.1019
+      },
+      "value_loss": {
+        "min": 0.0557,
+        "max": 0.37,
+        "mean": 0.1956,
+        "std": 0.0817
+      },
+      "kl_loss": {
+        "min": 0.0,
+        "max": 0.0186,
+        "mean": 0.0017,
+        "std": 0.0043
+      },
+      "eval_star3_rate": {
+        "min": 0.5,
+        "max": 0.5833,
+        "mean": 0.5028,
+        "std": 0.015
+      },
+      "eval_clear_rate": {
+        "min": 0.6667,
+        "max": 0.9167,
+        "mean": 0.7778,
+        "std": 0.0583
+      },
+      "eval_selection_score_best_per_seed": {
+        "min": 13.3589,
+        "max": 18.7993,
+        "mean": 15.6543
+      }
+    }
+  },
+  "tests": {
+    "command": "PYTHONPATH=<branch-pylibs>:<branch> pytest tests/test_rl_stability.py tests/test_rl_model.py tests/test_rl_eval.py tests/test_native_rl_deploy_at.py",
+    "result": "16 passed, 1 skipped",
+    "long_run": "30-update runs completed for 6 seeds (180 total optimizer updates); stability tests remain 16 passed, 1 skipped."
+  },
+  "caveats": [
+    "eval pool here is 12 episodes (tiny); differences during 5-update pilot are noisy and not statistical claims",
+    "fix branch is based on origin/feat/rl-policy-upstream@473abce, not on the map-expansion branch",
+    "Six 30-update runs stabilize critic loss but do not establish RL performance improvement; per-checkpoint evaluation used the 7 selection-stage maps with different roster seeds, not untouched stage holdouts. RL checkpoints remain unpromoted.",
+    "Historical origin/feat/rl-policy-upstream@473abce report (29/35 clear, 14/35 3★) is not reproduced by current rerun of the checked-in checkpoint (12/35 clear, 2/35 3★); current exact paired benchmark is reported and no explanation is claimed. PR #15 is a separate placement-model task."
+  ],
+  "after_fix_long_run": {
+    "config": "6 independent seeds (42..47), each 30 PPO updates, envs=8, steps_per_env=32, bc_episodes=12, bc_epochs=2, lr=5e-4, KL=0.3, SIL=0.2, upstream placement, reward_scale=0.1; checkpoints saved outside repo under /tmp/rl_long/.",
+    "seeds": [
+      {
+        "seed": 42,
+        "updates": 30,
+        "wall_sec": 173.3,
+        "value_loss_mean": 0.2297,
+        "value_loss_std": 0.0895,
+        "value_loss_min": 0.072,
+        "value_loss_max": 0.4246,
+        "kl_max": 0.0192,
+        "entropy_min": 0.0441,
+        "best_eval_star3": 0.5833,
+        "best_eval_clear": 0.8333,
+        "best_selection_score": 17.7587,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.75
+      },
+      {
+        "seed": 43,
+        "updates": 30,
+        "wall_sec": 236.0,
+        "value_loss_mean": 0.2219,
+        "value_loss_std": 0.108,
+        "value_loss_min": 0.0781,
+        "value_loss_max": 0.5021,
+        "kl_max": 0.1386,
+        "entropy_min": 0.0537,
+        "best_eval_star3": 0.5833,
+        "best_eval_clear": 0.8333,
+        "best_selection_score": 17.4491,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.8333
+      },
+      {
+        "seed": 44,
+        "updates": 30,
+        "wall_sec": 214.4,
+        "value_loss_mean": 0.2268,
+        "value_loss_std": 0.0787,
+        "value_loss_min": 0.0606,
+        "value_loss_max": 0.3744,
+        "kl_max": 0.0804,
+        "entropy_min": 0.0825,
+        "best_eval_star3": 0.5,
+        "best_eval_clear": 0.75,
+        "best_selection_score": 13.6714,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.75
+      },
+      {
+        "seed": 45,
+        "updates": 30,
+        "wall_sec": 200.9,
+        "value_loss_mean": 0.2493,
+        "value_loss_std": 0.1209,
+        "value_loss_min": 0.0557,
+        "value_loss_max": 0.4847,
+        "kl_max": 0.0276,
+        "entropy_min": 0.0125,
+        "best_eval_star3": 0.5,
+        "best_eval_clear": 0.9167,
+        "best_selection_score": 18.0632,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.75
+      },
+      {
+        "seed": 46,
+        "updates": 30,
+        "wall_sec": 191.1,
+        "value_loss_mean": 0.2218,
+        "value_loss_std": 0.0894,
+        "value_loss_min": 0.0698,
+        "value_loss_max": 0.3996,
+        "kl_max": 0.0636,
+        "entropy_min": 0.0886,
+        "best_eval_star3": 0.5,
+        "best_eval_clear": 0.9167,
+        "best_selection_score": 18.0632,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.75
+      },
+      {
+        "seed": 47,
+        "updates": 30,
+        "wall_sec": 215.6,
+        "value_loss_mean": 0.2206,
+        "value_loss_std": 0.0866,
+        "value_loss_min": 0.0618,
+        "value_loss_max": 0.3573,
+        "kl_max": 0.0099,
+        "entropy_min": 0.0563,
+        "best_eval_star3": 0.5833,
+        "best_eval_clear": 0.9167,
+        "best_selection_score": 18.7993,
+        "final_eval_star3": 0.5,
+        "final_eval_clear": 0.75
+      }
+    ],
+    "updates_total": 180,
+    "episodes_samples_total": 44992,
+    "wall_sec_total": 1231.3,
+    "nonfinite_values": 0,
+    "aggregate_update_metrics": {
+      "value_loss": {
+        "min": 0.0557,
+        "max": 0.5021,
+        "mean": 0.2284,
+        "std": 0.0971
+      },
+      "kl_loss": {
+        "min": 0.0,
+        "max": 0.1386,
+        "mean": 0.0059,
+        "std": 0.0155
+      },
+      "entropy": {
+        "min": 0.0125,
+        "max": 0.5077,
+        "mean": 0.1686,
+        "std": 0.0691
+      },
+      "policy_loss": {
+        "min": -0.3437,
+        "max": 0.3053,
+        "mean": -0.0071,
+        "std": 0.116
+      },
+      "eval_star3_rate": {
+        "min": 0.5,
+        "max": 0.5833,
+        "mean": 0.5051,
+        "std": 0.02
+      },
+      "eval_clear_rate": {
+        "min": 0.6667,
+        "max": 0.9167,
+        "mean": 0.7653,
+        "std": 0.0388
+      },
+      "eval_selection_score": {
+        "min": 10.3589,
+        "max": 18.7993,
+        "mean": 14.1385,
+        "std": 1.428
+      }
+    },
+    "interpretation": "Value/critic error remains bounded across 180 updates (0.0557..0.5021; mean 0.2284), with no NaN/Inf and KL 0..0.1386 (mean 0.0059); this resolves the prior exploding loss/collapse. Policy loss is an optimization objective, not a monotonic error curve; it fluctuates around zero as expected. Some entropy minima are low (min 0.0125 in one minibatch/update), but no corresponding validation collapse.",
+    "fixed_seed_evaluation": {
+      "protocol": "For each seed-trained checkpoint, deterministic policy evaluation on 7 selection-stage maps × new placement seeds 1001..1005 (35 episodes/checkpoint); same episode placements across checkpoints; not stage-disjoint because maps were already used in checkpoint selection.",
+      "per_checkpoint": [
+        {
+          "seed": "42_matched",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 14,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.8625,
+            "avg_leaks": 2.686,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.1
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        },
+        {
+          "seed": "43",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 13,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.3714,
+            "avg_kill_ratio": 0.8637,
+            "avg_leaks": 2.657,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.08
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        },
+        {
+          "seed": "44",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 14,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.8506,
+            "avg_leaks": 2.657,
+            "avg_deaths": 0.086,
+            "avg_duration_sec": 56.91
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        },
+        {
+          "seed": "45",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 32,
+            "star3": 12,
+            "clear_recall": 0.9143,
+            "star3_recall": 0.3429,
+            "avg_kill_ratio": 0.8661,
+            "avg_leaks": 2.686,
+            "avg_deaths": 0.0,
+            "avg_duration_sec": 57.49
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        },
+        {
+          "seed": "46",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 32,
+            "star3": 14,
+            "clear_recall": 0.9143,
+            "star3_recall": 0.4,
+            "avg_kill_ratio": 0.8732,
+            "avg_leaks": 2.514,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.34
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        },
+        {
+          "seed": "47",
+          "episodes": 35,
+          "ours_trained": {
+            "count": 35,
+            "cleared": 32,
+            "star3": 13,
+            "clear_recall": 0.9143,
+            "star3_recall": 0.3714,
+            "avg_kill_ratio": 0.872,
+            "avg_leaks": 2.543,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.46
+          },
+          "scripted_heuristic": {
+            "count": 35,
+            "cleared": 31,
+            "star3": 15,
+            "clear_recall": 0.8857,
+            "star3_recall": 0.4286,
+            "avg_kill_ratio": 0.8756,
+            "avg_leaks": 2.343,
+            "avg_deaths": 0.057,
+            "avg_duration_sec": 57.01
+          },
+          "untrained_init": {
+            "count": 35,
+            "cleared": 19,
+            "star3": 1,
+            "clear_recall": 0.5429,
+            "star3_recall": 0.0286,
+            "avg_kill_ratio": 0.4771,
+            "avg_leaks": 6.914,
+            "avg_deaths": 0.029,
+            "avg_duration_sec": 57.21
+          }
+        }
+      ],
+      "aggregate_over_6_checkpoints": {
+        "cleared": {
+          "mean": 31.5,
+          "std": 0.5,
+          "min": 31,
+          "max": 32
+        },
+        "star3": {
+          "mean": 13.3333,
+          "std": 0.7454,
+          "min": 12,
+          "max": 14
+        },
+        "avg_kill_ratio": {
+          "mean": 0.8647,
+          "std": 0.0074,
+          "min": 0.8506,
+          "max": 0.8732
+        },
+        "avg_leaks": {
+          "mean": 2.6238,
+          "std": 0.069,
+          "min": 2.514,
+          "max": 2.686
+        },
+        "avg_deaths": {
+          "mean": 0.0477,
+          "std": 0.0269,
+          "min": 0.0,
+          "max": 0.086
+        },
+        "scripted_heuristic_reference": {
+          "cleared": 31,
+          "star3": 15,
+          "avg_kill_ratio": 0.8756,
+          "avg_leaks": 2.343,
+          "avg_deaths": 0.057,
+          "clear_recall": 0.8857,
+          "star3_recall": 0.4286
+        },
+        "total_episodes": 210
+      },
+      "interpretation": "Across 210 policy episodes, greedy RL checkpoints average 31.5/35 clears and 13.33/35 3★; scripted heuristic on the same placements averages 31/35 clears and 15/35 3★. RL slightly increases clears but is behind on 3★ and kill ratio; do not claim a policy win, and do not promote an RL checkpoint.",
+      "comparison_note": "This earlier skip-baselines set is exploratory; for cross-policy comparisons use comparison_upstream_and_pr15.current_paired_rl_eval, whose placements were generated once and replayed for every model."
+    }
+  },
+  "comparison_upstream_and_pr15": {
+    "current_paired_rl_eval": {
+      "protocol": "paired: precompute one set of 35 stage/squad/placement episodes once; run each checkpoint and both baselines on exactly the same placements. 7 selection stages x 5 new roster seeds; not stage-disjoint.",
+      "policies": {
+        "upstream_branch_checkpoint": {
+          "count": 35,
+          "cleared": 12,
+          "star3": 2,
+          "clear_recall": 0.3429,
+          "star3_recall": 0.0571,
+          "avg_kill_ratio": 0.3619,
+          "avg_leaks": 8.0,
+          "avg_deaths": 0.114,
+          "avg_duration_sec": 54.24
+        },
+        "seed42": {
+          "count": 35,
+          "cleared": 15,
+          "star3": 0,
+          "clear_recall": 0.4286,
+          "star3_recall": 0.0,
+          "avg_kill_ratio": 0.389,
+          "avg_leaks": 7.886,
+          "avg_deaths": 0.057,
+          "avg_duration_sec": 54.44
+        },
+        "seed43": {
+          "count": 35,
+          "cleared": 13,
+          "star3": 1,
+          "clear_recall": 0.3714,
+          "star3_recall": 0.0286,
+          "avg_kill_ratio": 0.3882,
+          "avg_leaks": 7.829,
+          "avg_deaths": 0.086,
+          "avg_duration_sec": 54.88
+        },
+        "seed44": {
+          "count": 35,
+          "cleared": 12,
+          "star3": 2,
+          "clear_recall": 0.3429,
+          "star3_recall": 0.0571,
+          "avg_kill_ratio": 0.3762,
+          "avg_leaks": 7.943,
+          "avg_deaths": 0.086,
+          "avg_duration_sec": 54.9
+        },
+        "seed45": {
+          "count": 35,
+          "cleared": 12,
+          "star3": 2,
+          "clear_recall": 0.3429,
+          "star3_recall": 0.0571,
+          "avg_kill_ratio": 0.3711,
+          "avg_leaks": 7.6,
+          "avg_deaths": 0.171,
+          "avg_duration_sec": 53.25
+        },
+        "seed46": {
+          "count": 35,
+          "cleared": 12,
+          "star3": 2,
+          "clear_recall": 0.3429,
+          "star3_recall": 0.0571,
+          "avg_kill_ratio": 0.3639,
+          "avg_leaks": 7.714,
+          "avg_deaths": 0.2,
+          "avg_duration_sec": 53.33
+        },
+        "seed47": {
+          "count": 35,
+          "cleared": 13,
+          "star3": 2,
+          "clear_recall": 0.3714,
+          "star3_recall": 0.0571,
+          "avg_kill_ratio": 0.403,
+          "avg_leaks": 7.543,
+          "avg_deaths": 0.171,
+          "avg_duration_sec": 54.7
+        },
+        "scripted_heuristic": {
+          "count": 35,
+          "cleared": 16,
+          "star3": 3,
+          "clear_recall": 0.4571,
+          "star3_recall": 0.0857,
+          "avg_kill_ratio": 0.4814,
+          "avg_leaks": 6.714,
+          "avg_deaths": 0.114,
+          "avg_duration_sec": 55.63
+        },
+        "upstream_default_sim": {
+          "count": 35,
+          "cleared": 21,
+          "star3": 3,
+          "clear_recall": 0.6,
+          "star3_recall": 0.0857,
+          "avg_kill_ratio": 0.5938,
+          "avg_leaks": 5.629,
+          "avg_deaths": 0.143,
+          "avg_duration_sec": 59.08
+        }
+      },
+      "six_rl_candidates_average": {
+        "cleared": {
+          "mean": 12.8333,
+          "std": 1.0672,
+          "min": 12,
+          "max": 15
+        },
+        "star3": {
+          "mean": 1.5,
+          "std": 0.7638,
+          "min": 0,
+          "max": 2
+        },
+        "avg_kill_ratio": {
+          "mean": 0.3819,
+          "std": 0.013,
+          "min": 0.3639,
+          "max": 0.403
+        },
+        "avg_leaks": {
+          "mean": 7.7525,
+          "std": 0.1464,
+          "min": 7.543,
+          "max": 7.943
+        },
+        "avg_deaths": {
+          "mean": 0.1285,
+          "std": 0.0539,
+          "min": 0.057,
+          "max": 0.2
+        }
+      },
+      "interpretation": "On this exact paired 35-episode current-cache layout set, upstream_default_sim is 21 clear/3 3★; scripted heuristic 16/3; six stabilized RL candidates average 12.83 clear/1.50 3★. Stable training loss did not yield a tactical policy win. This paired run supersedes using the separately launched skip-baseline runs as a direct comparison."
+    },
+    "historical_origin_rl_report": {
+      "source": "artifacts/rl_policy_report.json at origin/feat/rl-policy-upstream@473abce",
+      "ours_trained": {
+        "count": 35,
+        "cleared": 29,
+        "star3": 14,
+        "clear_recall": 0.8286,
+        "star3_recall": 0.4,
+        "avg_kill_ratio": 0.8299
+      },
+      "upstream_default_sim": {
+        "count": 35,
+        "cleared": 27,
+        "star3": 13,
+        "clear_recall": 0.7714,
+        "star3_recall": 0.3714,
+        "avg_kill_ratio": 0.7693
+      },
+      "reproduction_note": "Not reproduced by current direct rerun on this worktree/cache: the saved upstream branch checkpoint scored 12 clear/2 3★, and current paired upstream_default_sim scored 21/3 on the generated placement set. Treat old published metrics as historical, not a matched result with current runs; investigate eval input/layout reproducibility before claims."
+    },
+    "placement_pr15": {
+      "upstream_v1_real_test30_beam4": {
+        "n": 120,
+        "cleared": 30,
+        "star3": 20,
+        "avg_score": 21.72
+      },
+      "pr15_large_real_test30_beam4": {
+        "n": 120,
+        "cleared": 43,
+        "star3": 26,
+        "avg_score": 28.31
+      },
+      "map_expansion_large_real_test30_beam4": {
+        "n": 120,
+        "cleared": 43,
+        "star3": 26,
+        "avg_score": 28.31
+      },
+      "warning": "placement model results on 12-operator real TEST30; not comparable to tactical timing RL on 6-op tutorial low-star episodes."
+    },
+    "overall": "RL numerical stability was repaired and confirmed across 180 updates, but there is no evidence yet that the tactical policy beats same-placement upstream default/BC on the current paired evaluation. PR #15 placement gains are strong on a distinct real-large-squad beam task and should not be conflated with RL timing control."
+  }
+}

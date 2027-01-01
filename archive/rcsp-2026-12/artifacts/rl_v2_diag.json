@@ -1,0 +1,80 @@
+{
+  "v2_short_horizon": {
+    "clear": 0.6,
+    "star3": 0.5333,
+    "decisions_per_env": 24.65,
+    "outcomes": {
+      "0-1|101": true,
+      "0-1|202": true,
+      "0-1|303": true,
+      "0-7|101": true,
+      "0-7|202": true,
+      "0-7|303": true,
+      "1-8|101": false,
+      "1-8|202": false,
+      "1-8|303": false,
+      "2-3|101": false,
+      "2-3|202": false,
+      "2-3|303": false,
+      "TR-5|101": true,
+      "TR-5|202": true,
+      "TR-5|303": true
+    },
+    "star3_outcomes": {
+      "0-1|101": true,
+      "0-1|202": true,
+      "0-1|303": true,
+      "0-7|101": true,
+      "0-7|202": true,
+      "0-7|303": false,
+      "1-8|101": false,
+      "1-8|202": false,
+      "1-8|303": false,
+      "2-3|101": false,
+      "2-3|202": false,
+      "2-3|303": false,
+      "TR-5|101": true,
+      "TR-5|202": true,
+      "TR-5|303": true
+    }
+  },
+  "v2_no_shaping": {
+    "clear": 0.6,
+    "star3": 0.2,
+    "decisions_per_env": 23.69,
+    "outcomes": {
+      "0-1|101": true,
+      "0-1|202": true,
+      "0-1|303": true,
+      "0-7|101": true,
+      "0-7|202": true,
+      "0-7|303": true,
+      "1-8|101": false,
+      "1-8|202": false,
+      "1-8|303": false,
+      "2-3|101": false,
+      "2-3|202": false,
+      "2-3|303": false,
+      "TR-5|101": true,
+      "TR-5|202": true,
+      "TR-5|303": true
+    },
+    "star3_outcomes": {
+      "0-1|101": false,
+      "0-1|202": true,
+      "0-1|303": false,
+      "0-7|101": false,
+      "0-7|202": false,
+      "0-7|303": false,
+      "1-8|101": false,
+      "1-8|202": false,
+      "1-8|303": false,
+      "2-3|101": false,
+      "2-3|202": false,
+      "2-3|303": false,
+      "TR-5|101": false,
+      "TR-5|202": true,
+      "TR-5|303": true
+    }
+  }
+}
