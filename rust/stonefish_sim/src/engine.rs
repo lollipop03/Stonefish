@@ -644,6 +644,7 @@ impl TickBuffs {
     }
 }
 
+#[derive(Clone)]
 pub struct SimWorld {
     pub stage: Arc<StageData>,
     pub live_routes: Option<Vec<RouteSpec>>,

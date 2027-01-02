@@ -1097,6 +1097,7 @@ class TacticalTransformer(nn.Module):
         *,
         deterministic: bool = False,
         temperature: float = 1.0,
+        hierarchical_argmax: bool = False,
     ) -> list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]]:
         """Select interactive actions for `B` active envs in one batched forward pass.
 
@@ -1150,7 +1151,34 @@ class TacticalTransformer(nn.Module):
         )
         p_dist_eval = _safe_categorical(p_logits, act_mask, temperature=1.0)
         if deterministic:
-            a_t = _masked_logits(p_logits, act_mask).argmax(dim=-1)
+            if hierarchical_argmax:
+                probs = p_dist_eval.probs
+                masked_l = _masked_logits(p_logits, act_mask)
+                dep_m = act_mask[:, :nu].any(dim=-1)
+                skl_m = act_mask[:, nu : 2 * nu].any(dim=-1)
+                ret_m = act_mask[:, 2 * nu : 3 * nu].any(dim=-1)
+                wait_m = act_mask[:, 3 * nu]
+                hold_m = act_mask[:, 3 * nu + 1]
+                cat_mass = torch.stack(
+                    [
+                        torch.where(dep_m, probs[:, :nu].sum(dim=-1), torch.full_like(probs[:, 0], -1.0)),
+                        torch.where(skl_m, probs[:, nu : 2 * nu].sum(dim=-1), torch.full_like(probs[:, 0], -1.0)),
+                        torch.where(ret_m, probs[:, 2 * nu : 3 * nu].sum(dim=-1), torch.full_like(probs[:, 0], -1.0)),
+                        torch.where(wait_m, probs[:, 3 * nu], torch.full_like(probs[:, 0], -1.0)),
+                        torch.where(hold_m, probs[:, 3 * nu + 1], torch.full_like(probs[:, 0], -1.0)),
+                    ],
+                    dim=-1,
+                )
+                best_cat = cat_mass.argmax(dim=-1)
+                dep_best = masked_l[:, :nu].argmax(dim=-1)
+                skl_best = nu + masked_l[:, nu : 2 * nu].argmax(dim=-1)
+                ret_best = 2 * nu + masked_l[:, 2 * nu : 3 * nu].argmax(dim=-1)
+                wait_idx = torch.full_like(dep_best, 3 * nu)
+                hold_idx = torch.full_like(dep_best, 3 * nu + 1)
+                cat_actions = torch.stack([dep_best, skl_best, ret_best, wait_idx, hold_idx], dim=-1)
+                a_t = cat_actions.gather(1, best_cat.unsqueeze(1)).squeeze(1)
+            else:
+                a_t = _masked_logits(p_logits, act_mask).argmax(dim=-1)
         elif temperature != 1.0:
             a_t = _safe_categorical(p_logits, act_mask, temperature=temperature).sample()
         else:
@@ -1244,9 +1272,15 @@ class TacticalTransformer(nn.Module):
         *,
         deterministic: bool = False,
         temperature: float = 1.0,
+        hierarchical_argmax: bool = False,
     ) -> tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]:
         return self.act_batch(
-            [obs], [pair_feat_fn], [dir_feat_fn], deterministic=deterministic, temperature=temperature
+            [obs],
+            [pair_feat_fn],
+            [dir_feat_fn],
+            deterministic=deterministic,
+            temperature=temperature,
+            hierarchical_argmax=hierarchical_argmax,
         )[0]
 
     def evaluate_actions(

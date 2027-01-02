@@ -458,6 +458,18 @@ impl RlEnvCore {
 }
 
 #[pyclass]
+#[derive(Clone)]
+pub struct NativeEnvSnapshot {
+    world: SimWorld,
+    prev_killed: i32,
+    prev_lp: i32,
+    prev_ally_deaths: i32,
+    terminal_scored: bool,
+    #[pyo3(get)]
+    pub time_sec: f64,
+}
+
+#[pyclass]
 pub struct NativeBattleEnv {
     core: RlEnvCore,
 }
@@ -591,6 +603,31 @@ impl NativeBattleEnv {
 
     pub fn is_done(&self) -> bool {
         self.core.world.is_done()
+    }
+
+    /// Capture a lightweight deterministic snapshot of the full battle state (`SimWorld` + reward counters).
+    pub fn snapshot(&self) -> NativeEnvSnapshot {
+        NativeEnvSnapshot {
+            world: self.core.world.clone(),
+            prev_killed: self.core.prev_killed,
+            prev_lp: self.core.prev_lp,
+            prev_ally_deaths: self.core.prev_ally_deaths,
+            terminal_scored: self.core.terminal_scored,
+            time_sec: self.core.world.t,
+        }
+    }
+
+    /// Restore the battle environment to a previously captured `NativeEnvSnapshot`, returning `(obs, mask)`.
+    pub fn restore(&mut self, snap: &NativeEnvSnapshot) -> (Vec<f32>, Vec<bool>) {
+        self.core.world = snap.world.clone();
+        self.core.prev_killed = snap.prev_killed;
+        self.core.prev_lp = snap.prev_lp;
+        self.core.prev_ally_deaths = snap.prev_ally_deaths;
+        self.core.terminal_scored = snap.terminal_scored;
+        (
+            extract_obs(&self.core.world),
+            compute_tile_aware_action_mask(&self.core.world),
+        )
     }
 
     /// Terminal (or current) simulation result — required by the Python rollout/eval stack

@@ -204,6 +204,15 @@ class NativeTacticalEnv:
     def is_done(self) -> bool:
         return self._env.is_done()
 
+    def snapshot(self) -> Any:
+        """Capture an exact deterministic snapshot of the native battle state."""
+        return self._env.snapshot()
+
+    def restore(self, snap: Any) -> tuple[list[float], list[bool]]:
+        """Restore the native battle state from a snapshot, returning `(obs, mask)`."""
+        obs, mask = self._env.restore(snap)
+        return list(obs), list(mask)
+
     # -- tile-aware deploy ---------------------------------------------------------------------
     def step_deploy(self, uid: int, row: int, col: int, direction: int) -> DeployCall:
         """Deploy slot `uid` on `(row, col)` facing `direction`, then advance one step."""

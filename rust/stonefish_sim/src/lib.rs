@@ -10,8 +10,9 @@ use rayon::prelude::*;
 
 use engine::SimWorld;
 use rl_env::{
-    NativeBattleEnv, NativeVecEnv, RL_EVENT_ALL, RL_EVENT_ALLY_DOWN, RL_EVENT_ALLY_LOW_HP,
-    RL_EVENT_ENEMY_SPAWN, RL_EVENT_LEAK, RL_EVENT_MASK_CHANGE, RL_EVENT_SKILL_READY,
+    NativeBattleEnv, NativeEnvSnapshot, NativeVecEnv, RL_EVENT_ALL, RL_EVENT_ALLY_DOWN,
+    RL_EVENT_ALLY_LOW_HP, RL_EVENT_ENEMY_SPAWN, RL_EVENT_LEAK, RL_EVENT_MASK_CHANGE,
+    RL_EVENT_SKILL_READY,
 };
 use types::{
     materialize_gene_episode, CompiledLoadoutPool, CompiledStage, EpisodeInput, GeneEpisodeInput,
@@ -249,6 +250,7 @@ fn stonefish_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeSimEvent>()?;
     m.add_class::<NativeSimResult>()?;
     m.add_class::<NativeBattleEnv>()?;
+    m.add_class::<NativeEnvSnapshot>()?;
     m.add_class::<NativeVecEnv>()?;
     m.add("RL_EVENT_MASK_CHANGE", RL_EVENT_MASK_CHANGE)?;
     m.add("RL_EVENT_ENEMY_SPAWN", RL_EVENT_ENEMY_SPAWN)?;

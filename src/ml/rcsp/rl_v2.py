@@ -220,6 +220,8 @@ def collect_rollout(
     update_index: int = 0,
     generator: torch.Generator | None = None,
     deterministic: bool = False,
+    temperature: float = 1.0,
+    hierarchical_argmax: bool = False,
 ) -> list[Transition]:
     """Collect rollouts; tile-aware envs choose a real map tile and facing on DEPLOY."""
     transitions: list[Transition] = []
@@ -274,6 +276,8 @@ def collect_rollout(
                     pair_fn,
                     dir_fn,
                     deterministic=deterministic,
+                    temperature=temperature,
+                    hierarchical_argmax=hierarchical_argmax,
                 )
 
             if builder is not None:

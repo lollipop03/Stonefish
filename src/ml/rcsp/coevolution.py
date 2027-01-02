@@ -1160,7 +1160,13 @@ def run_coevolution_train(
         old_values = arrays["values"].to(device)
 
         with torch.no_grad():
-            ref_lp_all, _, _ = ref_model.evaluate_actions(batch)
+            ref_chunks = []
+            for r_start in range(0, n, 256):
+                r_end = min(n, r_start + 256)
+                r_sub = {k: v[r_start:r_end] for k, v in batch.items()}
+                r_lp_c, _, _ = ref_model.evaluate_actions(r_sub)
+                ref_chunks.append(r_lp_c)
+            ref_lp_all = torch.cat(ref_chunks, dim=0)
 
         model.train()
         tot_pg = tot_v = tot_kl_ref = tot_kl_old = tot_ent = 0.0

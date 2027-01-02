@@ -182,12 +182,14 @@ class TileAwareObservationBuilder:
         *,
         max_units: int = 24,
         level_json: dict[str, Any] | None = None,
+        enrich_skill_features: bool = False,
     ) -> None:
         if max_units <= 0:
             raise ValueError("max_units must be positive")
         self.stage = stage
         self.hints = list(hints)
         self.max_units = int(max_units)
+        self.enrich_skill_features = bool(enrich_skill_features)
         self.rows = len(stage.tile_grid)
         self.cols = len(stage.tile_grid[0]) if self.rows else 0
         if self.rows > GRID_H or self.cols > GRID_W:
@@ -217,6 +219,7 @@ class TileAwareObservationBuilder:
             (self.max_units, MAX_TILE_TOKENS, NUM_DIRS), dtype=torch.bool
         )
         self.unit_static = torch.zeros((self.max_units, UNIT_STATIC_DIM), dtype=torch.float32)
+        self.unit_skill_extra = torch.zeros((self.max_units, 4), dtype=torch.float32)  # duration, burst_ratio, targets, cc/arts/sp_type
         self._init_unit_directions = [int(getattr(h, "direction", 0)) % NUM_DIRS for h in self.hints]
         self.unit_directions = list(self._init_unit_directions)
         self._best_base_cells: dict[tuple[int, int], tuple[tuple[int, int], ...]] = {}
@@ -246,6 +249,23 @@ class TileAwareObservationBuilder:
         self.deploy_counts = [0 for _ in range(self.max_units)]
         self.last_deploy_time = [0.0 for _ in range(self.max_units)]
         self.current_time = 0.0
+
+    def snapshot(self) -> tuple[list[int], list[int], list[float], float]:
+        """Capture mutable episode-dynamic builder state for deterministic rewind."""
+        return (
+            list(self.unit_directions),
+            list(self.deploy_counts),
+            list(self.last_deploy_time),
+            float(self.current_time),
+        )
+
+    def restore(self, snap: tuple[list[int], list[int], list[float], float]) -> None:
+        """Restore mutable episode-dynamic builder state from `snapshot()`."""
+        dirs, counts, times, cur_t = snap
+        self.unit_directions = list(dirs)
+        self.deploy_counts = list(counts)
+        self.last_deploy_time = list(times)
+        self.current_time = float(cur_t)
 
     @staticmethod
     def _tile_flat(row: int, col: int) -> int:
@@ -332,6 +352,23 @@ class TileAwareObservationBuilder:
         self.unit_static[unit_idx, 21] = float(feat.get("is_manual", 0.0))
         self.unit_static[unit_idx, 22] = min(1.5, float(feat.get("sp_cost", 0.0)) / 100.0)
         self.unit_static[unit_idx, 23] = min(1.5, float(feat.get("dp_refund_ratio", 0.0)))
+        if self.enrich_skill_features:
+            dur = min(2.0, float(feat.get("active_duration_sec", 0.0)) / 40.0)
+            inact_dps = max(80.0, float(feat.get("inactive_single_dps", 200.0)))
+            act_dps = float(feat.get("active_single_dps", inact_dps))
+            burst = min(2.0, (act_dps / inact_dps) / 2.5)
+            targets = min(1.5, float(feat.get("max_targets", 1.0)) / 4.0)
+            cc_arts_sp = min(
+                2.0,
+                0.6 * float(feat.get("cap_crowd_control", 0.0))
+                + 0.4 * float(feat.get("cap_slow", 0.0))
+                + 0.5 * float(feat.get("active_is_arts", 0.0))
+                + 0.5 * float(feat.get("is_attack_sp", 0.0) + feat.get("is_defensive_sp", 0.0)),
+            )
+            self.unit_skill_extra[unit_idx, 0] = dur
+            self.unit_skill_extra[unit_idx, 1] = burst
+            self.unit_skill_extra[unit_idx, 2] = targets
+            self.unit_skill_extra[unit_idx, 3] = cc_arts_sp
 
     def _build_operator_tokens_and_candidates(self) -> None:
         empty: set[tuple[int, int]] = set()
@@ -492,6 +529,11 @@ class TileAwareObservationBuilder:
                 units[u, dyn + 6] = chunk[1]                    # HP ratio
                 units[u, dyn + 9] = chunk[2]                    # SP fraction / readiness proxy
                 units[u, dyn + 5] = chunk[5]                    # current deploy cost / 40
+                if self.enrich_skill_features and u < self.n_hints:
+                    units[u, dyn + 4] = self.unit_skill_extra[u, 0]
+                    units[u, dyn + 8] = self.unit_skill_extra[u, 1]
+                    units[u, dyn + 10] = self.unit_skill_extra[u, 2]
+                    units[u, dyn + 11] = self.unit_skill_extra[u, 3]
                 if is_dep:
                     row_i = int(round(float(chunk[7]) * self.rows))
                     col_i = int(round(float(chunk[8]) * self.cols))
