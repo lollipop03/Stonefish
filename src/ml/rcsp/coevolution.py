@@ -266,9 +266,10 @@ class _StageT0Ctx:
 class StageT0CriticCache:
     """Fast batched `t=0` encoder inputs matching `NativeTacticalEnv` + `TileAwareObservationBuilder`."""
 
-    def __init__(self, eng: LoadoutSimilarityEngine, *, max_units: int = 24) -> None:
+    def __init__(self, eng: LoadoutSimilarityEngine, *, max_units: int = 24, tile_packing: str = "fixed192") -> None:
         self.eng = eng
         self.max_units = int(max_units)
+        self.tile_packing = str(tile_packing)
         self._loadouts: dict[tuple[str, int], _LoadoutMeta] = {}
         self._by_prof: dict[str, list[tuple[str, int]]] = defaultdict(list)
         self._stages: dict[str, _StageT0Ctx] = {}
@@ -335,7 +336,9 @@ class StageT0CriticCache:
         sid = str(stage.stage_id)
         if sid in self._stages:
             return self._stages[sid]
-        b = TileAwareObservationBuilder(stage, [], max_units=self.max_units, level_json=level_json)
+        b = TileAwareObservationBuilder(
+            stage, [], max_units=self.max_units, level_json=level_json, tile_packing=self.tile_packing
+        )
         tiles_t0 = b.tiles_static.clone()
         if b._spawn_times:
             lo = bisect_right(b._spawn_times, 0.0)
@@ -343,8 +346,8 @@ class StageT0CriticCache:
             for st, w, cells in b._upcoming_spawns[lo:hi]:
                 decay = max(0.0, 1.0 - st / 15.0)
                 inc = 0.25 * w * decay
-                for flat in cells:
-                    tiles_t0[flat, 15] = min(1.0, float(tiles_t0[flat, 15]) + inc)
+                for pidx in cells:
+                    tiles_t0[pidx, 15] = min(1.0, float(tiles_t0[pidx, 15]) + inc)
         has_melee = any(
             str(getattr(cell, "buildable_type", "NONE")) in ("MELEE", "ALL")
             for row in stage.tile_grid
@@ -385,9 +388,10 @@ class StageT0CriticCache:
         device: torch.device,
     ) -> dict[str, torch.Tensor]:
         bsz = len(items)
+        max_nt = max((int(ctx.tiles_t0.shape[0]) for ctx, _ in items), default=MAX_TILE_TOKENS)
         meta = torch.zeros((bsz, META_DIM), dtype=torch.float32)
-        tiles = torch.zeros((bsz, MAX_TILE_TOKENS, TILE_DIM), dtype=torch.float32)
-        tile_valid = torch.zeros((bsz, MAX_TILE_TOKENS), dtype=torch.bool)
+        tiles = torch.zeros((bsz, max_nt, TILE_DIM), dtype=torch.float32)
+        tile_valid = torch.zeros((bsz, max_nt), dtype=torch.bool)
         units = torch.zeros((bsz, self.max_units, UNIT_DIM), dtype=torch.float32)
         unit_valid = torch.zeros((bsz, self.max_units), dtype=torch.bool)
         enemies = torch.zeros((bsz, NUM_ENEMY_SPECS, ENEMY_DIM), dtype=torch.float32)
@@ -402,8 +406,9 @@ class StageT0CriticCache:
             meta[bi, 9] = ctx.cols / GRID_W
             meta[bi, 10] = min(1.0, ctx.n_tactical / MAX_TILE_TOKENS)
             meta[bi, 11] = min(1.0, k / max(1, self.max_units))
-            tiles[bi] = ctx.tiles_t0
-            tile_valid[bi] = ctx.tile_valid
+            nt_i = int(ctx.tiles_t0.shape[0])
+            tiles[bi, :nt_i] = ctx.tiles_t0
+            tile_valid[bi, :nt_i] = ctx.tile_valid
             for u in range(k):
                 m = self.get_meta(squad[u])
                 if m is None:

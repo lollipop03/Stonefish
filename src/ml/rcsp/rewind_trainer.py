@@ -155,7 +155,7 @@ def collect_rollout_batched(
                 dt=cfg.dt,
             )
             if int(action) < cfg.max_units and deploy_ok:
-                rw, cl = divmod(int(tile_idx), GRID_W)
+                rw, cl = b.decode_tile(int(tile_idx))
                 b.record_deploy(int(action), rw, cl, int(direction), float(raw_env.current_time()))
 
             bs_prev = boss_seen[i]
@@ -263,7 +263,7 @@ def chunked_ref_logprobs(
     with torch.no_grad():
         for start in range(0, n, chunk_size):
             end = min(n, start + chunk_size)
-            sub = {k: v[start:end] for k, v in batch.items()}
+            sub = _trim_minibatch_tiles({k: v[start:end] for k, v in batch.items()})
             lp, _, _ = ref_model.evaluate_actions(sub)
             outs.append(lp)
     return torch.cat(outs, dim=0)
@@ -324,7 +324,35 @@ class V2TrainConfig:
     traj_buffer_cap: int = 240
     # Shared
     enrich_skill_features: bool = False
+    tile_packing: str = "fixed192"
     seed: int = 42
+
+
+def _trim_minibatch_tiles(mb_batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Trim trailing all-pad tile columns in a minibatch to minimize quadratic attention work."""
+    tv = mb_batch.get("tile_valid")
+    if tv is None or tv.ndim != 2:
+        return mb_batch
+    cur_nt = int(tv.size(1))
+    any_valid = tv.any(dim=0)
+    nz = any_valid.nonzero(as_tuple=False)
+    if nz.numel() == 0:
+        return mb_batch
+    need_nt = int(nz[-1].item()) + 1
+    if "t_act" in mb_batch and mb_batch["t_act"].numel() > 0:
+        need_nt = max(need_nt, int(mb_batch["t_act"].max().item()) + 1)
+    if need_nt >= cur_nt:
+        return mb_batch
+    out = dict(mb_batch)
+    out["tiles"] = mb_batch["tiles"][:, :need_nt]
+    out["tile_valid"] = tv[:, :need_nt]
+    if "tile_action_mask" in mb_batch:
+        out["tile_action_mask"] = mb_batch["tile_action_mask"][:, :need_nt]
+    if "tile_mask_all" in mb_batch:
+        out["tile_mask_all"] = mb_batch["tile_mask_all"][:, :, :need_nt]
+    if "tile_pair_feats" in mb_batch:
+        out["tile_pair_feats"] = mb_batch["tile_pair_feats"][:, :need_nt]
+    return out
 
 
 def _batch_from_transitions(transitions: Sequence[Transition], device: torch.device) -> tuple[dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
@@ -373,7 +401,7 @@ def _ppo_update_step(
         perm = torch.randperm(n)
         for start in range(0, n, v2_cfg.minibatch):
             mb = perm[start : start + v2_cfg.minibatch]
-            mb_batch = {k: v[mb] for k, v in batch.items()}
+            mb_batch = _trim_minibatch_tiles({k: v[mb] for k, v in batch.items()})
             lp, ent, val, s3_logit = model.evaluate_actions(mb_batch, return_star3_logit=True)
             vp = policy_valid[mb].float()
             vc = vp.sum().clamp_min(1.0)
@@ -463,7 +491,7 @@ def distill_filtered_bc_step(
         perm = torch.randperm(n)
         for start in range(0, n, minibatch):
             mb = perm[start : start + minibatch]
-            mb_batch = {k: v[mb] for k, v in batch.items()}
+            mb_batch = _trim_minibatch_tiles({k: v[mb] for k, v in batch.items()})
             lp, _ent, _val, s3_logit = model.evaluate_actions(mb_batch, return_star3_logit=True)
             w = weights[mb]
             w_sum = w.sum().clamp_min(1.0)
@@ -708,6 +736,7 @@ class Track12V2Trainer:
                 dt=cfg.dt, ticks_per_step=cfg.ticks_per_step, max_units=cfg.max_units,
                 shuffle_rng=self.rng,
                 enrich_skill_features=cfg.enrich_skill_features,
+                tile_packing=cfg.tile_packing,
             )
             if built is not None:
                 envs.append(built[0])
@@ -800,6 +829,7 @@ class Track12V2Trainer:
                 shuffle_rng=self.rng,
                 keep_transitions=True,
                 enrich_skill_features=cfg.enrich_skill_features,
+                tile_packing=cfg.tile_packing,
             )
             total_ep += 1
             total_ticks += rw.total_ticks

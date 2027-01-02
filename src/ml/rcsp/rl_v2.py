@@ -314,7 +314,7 @@ def collect_rollout(
                 )
 
             if builder is not None and int(action) < cfg.max_units and deploy_ok:
-                row, col = divmod(int(tile_idx), GRID_W)
+                row, col = builder.decode_tile(int(tile_idx))
                 builder.record_deploy(int(action), row, col, int(direction), float(raw_env.current_time()))
 
             boss_seen_prev = boss_seen
@@ -447,14 +447,43 @@ def transitions_to_arrays(transitions: Sequence[Transition]) -> dict[str, Any]:
     }
 
 
+def _stack_pad_tiles(
+    tensors: Sequence[torch.Tensor],
+    axis: int,
+    max_nt: int,
+    pad_value: float | bool = 0.0,
+) -> torch.Tensor:
+    if all(int(t.size(axis)) == max_nt for t in tensors):
+        return torch.stack(list(tensors))
+    t0 = tensors[0]
+    shape = list(t0.shape)
+    shape[axis] = max_nt
+    out = t0.new_full((len(tensors), *shape), pad_value)
+    for i, t in enumerate(tensors):
+        n = int(t.size(axis))
+        if axis == 0:
+            out[i, :n] = t
+        elif axis == 1:
+            out[i, :, :n] = t
+        else:
+            sl = [slice(None)] * (t.ndim + 1)
+            sl[0] = i
+            sl[axis + 1] = slice(0, n)
+            out[tuple(sl)] = t
+    return out
+
+
 def _collate_tile_aware_batch(arrays: dict[str, Any]) -> dict[str, torch.Tensor]:
-    """Collate fixed-size TileAwareTokens and the chosen action's candidate features."""
+    """Collate TileAwareTokens (supporting variable active tile counts `Nt`) and chosen action features."""
     tokens: list[TileAwareTokens | None] = arrays["model_tokens"]
     if not tokens or any(t is None for t in tokens):
         raise ValueError("tile-aware PPO batch must contain TileAwareTokens for every transition")
     rows: list[TileAwareTokens] = [t for t in tokens if t is not None]
-    keys = ("meta", "tiles", "tile_valid", "units", "unit_valid", "enemies", "enemy_valid", "action_mask")
-    batch = {key: torch.stack([getattr(t, key) for t in rows]) for key in keys}
+    max_nt = max(int(t.tiles.shape[0]) for t in rows)
+    fixed_keys = ("meta", "units", "unit_valid", "enemies", "enemy_valid", "action_mask")
+    batch = {key: torch.stack([getattr(t, key) for t in rows]) for key in fixed_keys}
+    batch["tiles"] = _stack_pad_tiles([t.tiles for t in rows], axis=0, max_nt=max_nt, pad_value=0.0)
+    batch["tile_valid"] = _stack_pad_tiles([t.tile_valid for t in rows], axis=0, max_nt=max_nt, pad_value=False)
 
     selected_masks: list[torch.Tensor] = []
     selected_dir_masks: list[torch.Tensor] = []
@@ -463,36 +492,37 @@ def _collate_tile_aware_batch(arrays: dict[str, Any]) -> dict[str, torch.Tensor]
     saved_pf = arrays.get("tile_pair_feats") or [None] * len(rows)
     saved_df = arrays.get("dir_feats") or [None] * len(rows)
     for token, action, tile, pf_item, df_item in zip(rows, arrays["actions"], arrays["tiles"], saved_pf, saved_df):
+        nt_i = int(token.tile_action_mask.shape[1])
         if 0 <= int(action) < token.tile_action_mask.shape[0]:
             mask = token.tile_action_mask[int(action)].clone()
             if not bool(mask.any()):
                 # Non-deploy actions use a harmless fallback; their pointer terms are gated out.
                 mask[0] = True
         else:
-            mask = torch.zeros(token.tile_action_mask.shape[1], dtype=torch.bool)
+            mask = torch.zeros(nt_i, dtype=torch.bool)
             mask[0] = True
         selected_masks.append(mask)
-        if 0 <= int(action) < token.tile_action_mask.shape[0] and 0 <= int(tile) < token.tile_action_mask.shape[1]:
+        if 0 <= int(action) < token.tile_action_mask.shape[0] and 0 <= int(tile) < nt_i:
             dm = token.direction_action_mask[int(action), int(tile)].clone()
             if not bool(dm.any()):
                 dm[0] = True
             selected_dir_masks.append(dm)
-            pair_features.append(pf_item.float() if pf_item is not None else token.pair_feats[int(action)].float())
+            pf_use = pf_item.float() if (pf_item is not None and pf_item.shape[0] == nt_i) else token.pair_feats[int(action)].float()
+            pair_features.append(pf_use)
             dir_features.append(df_item.float() if df_item is not None else token.dir_feats[int(action), int(tile)].float())
         else:
             dm = torch.zeros(NUM_DIRS, dtype=torch.bool)
             dm[0] = True
             selected_dir_masks.append(dm)
-            pair_features.append(
-                pf_item.float() if pf_item is not None else torch.zeros((token.tile_action_mask.shape[1], 12), dtype=torch.float32)
-            )
+            pf_use = pf_item.float() if (pf_item is not None and pf_item.shape[0] == nt_i) else torch.zeros((nt_i, 12), dtype=torch.float32)
+            pair_features.append(pf_use)
             dir_features.append(
                 df_item.float() if df_item is not None else torch.zeros((NUM_DIRS, 9), dtype=torch.float32)
             )
-    batch["tile_action_mask"] = torch.stack(selected_masks)
-    batch["tile_mask_all"] = torch.stack([t.tile_action_mask for t in rows])
+    batch["tile_action_mask"] = _stack_pad_tiles(selected_masks, axis=0, max_nt=max_nt, pad_value=False)
+    batch["tile_mask_all"] = _stack_pad_tiles([t.tile_action_mask for t in rows], axis=1, max_nt=max_nt, pad_value=False)
     batch["direction_action_mask"] = torch.stack(selected_dir_masks)
-    batch["tile_pair_feats"] = torch.stack(pair_features)
+    batch["tile_pair_feats"] = _stack_pad_tiles(pair_features, axis=0, max_nt=max_nt, pad_value=0.0)
     batch["dir_feats"] = torch.stack(dir_features)
     batch["act_id"] = torch.tensor(arrays["actions"], dtype=torch.long)
     batch["t_act"] = torch.tensor(arrays["tiles"], dtype=torch.long)

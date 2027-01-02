@@ -146,10 +146,16 @@ class TileAwareTokens:
     action_mask: torch.Tensor             # (3*max_units+2,)
     tile_action_mask: torch.Tensor        # (max_units, 192)
     direction_action_mask: torch.Tensor   # (max_units, 192, 4)
-    pair_feats: torch.Tensor              # (max_units, 192, 12), episode-static cache
-    dir_feats: torch.Tensor               # (max_units, 192, 4, 9), episode-static cache
+    pair_feats: torch.Tensor              # (max_units, Nt, 12), episode-static cache
+    dir_feats: torch.Tensor               # (max_units, Nt, 4, 9), episode-static cache
     native_units: int                     # current Rust slot count (operators + runtime tokens)
     controllable_units: int               # initial operator slots with known loadouts
+    tile_coords: tuple[tuple[int, int], ...] | None = None
+
+    def decode_tile(self, tile_idx: int) -> tuple[int, int]:
+        if self.tile_coords is not None:
+            return self.tile_coords[int(tile_idx)]
+        return divmod(int(tile_idx), GRID_W)
 
     def obs_dict(self) -> dict[str, torch.Tensor]:
         return {
@@ -172,6 +178,9 @@ class TileAwareTokens:
         return self.dir_feats[unit_idx, tile_idx]
 
 
+VALID_TILE_PACKING: tuple[str, ...] = ("fixed192", "valid_grid", "active")
+
+
 class TileAwareObservationBuilder:
     """Stage-static candidate cache + native-observation-to-token projection."""
 
@@ -183,13 +192,17 @@ class TileAwareObservationBuilder:
         max_units: int = 24,
         level_json: dict[str, Any] | None = None,
         enrich_skill_features: bool = False,
+        tile_packing: str = "fixed192",
     ) -> None:
         if max_units <= 0:
             raise ValueError("max_units must be positive")
+        if tile_packing not in VALID_TILE_PACKING:
+            raise ValueError(f"tile_packing must be one of {VALID_TILE_PACKING}, got {tile_packing!r}")
         self.stage = stage
         self.hints = list(hints)
         self.max_units = int(max_units)
         self.enrich_skill_features = bool(enrich_skill_features)
+        self.tile_packing = str(tile_packing)
         self.rows = len(stage.tile_grid)
         self.cols = len(stage.tile_grid[0]) if self.rows else 0
         if self.rows > GRID_H or self.cols > GRID_W:
@@ -205,24 +218,81 @@ class TileAwareObservationBuilder:
             if danger_map is not None
             else extract_stage_map_context(stage)
         )
+        wave_forecast = _build_wave_forecast(stage, level_json) if level_json is not None else None
+
+        # Determine tile token layout:
+        #   - "fixed192"   : legacy 12x16 flat indexing (row * GRID_W + col)
+        #   - "valid_grid" : exact rows*cols packing (bit-equivalent to fixed192 on masked encoders)
+        #   - "active"     : packed tactical + wave-forecast cells only (~40-60 tokens vs 192)
+        self._flat_to_idx: list[int] = [-1] * MAX_TILE_TOKENS
+        if self.tile_packing == "fixed192":
+            self.tile_coords: tuple[tuple[int, int], ...] | None = None
+            self.num_tile_tokens = MAX_TILE_TOKENS
+            for r in range(self.rows):
+                for c in range(self.cols):
+                    flat = r * GRID_W + c
+                    self._flat_to_idx[flat] = flat
+            src_idx = torch.zeros((self.num_tile_tokens,), dtype=torch.long)
+            in_bounds = torch.zeros((self.num_tile_tokens,), dtype=torch.bool)
+            for r in range(self.rows):
+                for c in range(self.cols):
+                    flat = r * GRID_W + c
+                    src_idx[flat] = r * self.cols + c
+                    in_bounds[flat] = True
+            self._packed_source_idx = src_idx
+            self._packed_in_bounds = in_bounds
+        else:
+            if self.tile_packing == "valid_grid":
+                coords = [(r, c) for r in range(self.rows) for c in range(self.cols)]
+            else:
+                active_set: set[tuple[int, int]] = set(self.map_ctx.tactical_tiles)
+                if wave_forecast is not None:
+                    first_arrival_wf, rush_30s_wf, _st_wf, upcoming_wf = wave_forecast
+                    for flat in first_arrival_wf:
+                        rr, cc = divmod(int(flat), GRID_W)
+                        if 0 <= rr < self.rows and 0 <= cc < self.cols:
+                            active_set.add((rr, cc))
+                    for flat in rush_30s_wf:
+                        rr, cc = divmod(int(flat), GRID_W)
+                        if 0 <= rr < self.rows and 0 <= cc < self.cols:
+                            active_set.add((rr, cc))
+                    for _t_sp, _w_sp, cells_sp in upcoming_wf:
+                        for flat in cells_sp:
+                            rr, cc = divmod(int(flat), GRID_W)
+                            if 0 <= rr < self.rows and 0 <= cc < self.cols:
+                                active_set.add((rr, cc))
+                if not active_set and self.rows > 0 and self.cols > 0:
+                    active_set.add((0, 0))
+                coords = sorted(active_set)
+            self.tile_coords = tuple(coords)
+            self.num_tile_tokens = len(self.tile_coords)
+            src_idx = torch.zeros((self.num_tile_tokens,), dtype=torch.long)
+            for i, (r, c) in enumerate(self.tile_coords):
+                self._flat_to_idx[r * GRID_W + c] = i
+                src_idx[i] = r * self.cols + c
+            self._packed_source_idx = src_idx
+            self._packed_in_bounds = torch.ones((self.num_tile_tokens,), dtype=torch.bool)
+
+        nt = self.num_tile_tokens
         self.n_hints = len(self.hints)
-        self.tiles_static = torch.zeros((MAX_TILE_TOKENS, TILE_DIM), dtype=torch.float32)
-        self.tile_valid = torch.zeros((MAX_TILE_TOKENS,), dtype=torch.bool)
-        self.base_tile_legal = torch.zeros((self.max_units, MAX_TILE_TOKENS), dtype=torch.bool)
+        self.tiles_static = torch.zeros((nt, TILE_DIM), dtype=torch.float32)
+        self.tile_valid = torch.zeros((nt,), dtype=torch.bool)
+        self.base_tile_legal = torch.zeros((self.max_units, nt), dtype=torch.bool)
         self.base_pair_feats = torch.zeros(
-            (self.max_units, MAX_TILE_TOKENS, PAIR_TILE_FEAT_DIM), dtype=torch.float32
+            (self.max_units, nt, PAIR_TILE_FEAT_DIM), dtype=torch.float32
         )
         self.base_dir_feats = torch.zeros(
-            (self.max_units, MAX_TILE_TOKENS, NUM_DIRS, DIR_FEAT_DIM), dtype=torch.float32
+            (self.max_units, nt, NUM_DIRS, DIR_FEAT_DIM), dtype=torch.float32
         )
         self.base_dir_legal = torch.zeros(
-            (self.max_units, MAX_TILE_TOKENS, NUM_DIRS), dtype=torch.bool
+            (self.max_units, nt, NUM_DIRS), dtype=torch.bool
         )
         self.unit_static = torch.zeros((self.max_units, UNIT_STATIC_DIM), dtype=torch.float32)
         self.unit_skill_extra = torch.zeros((self.max_units, 4), dtype=torch.float32)  # duration, burst_ratio, targets, cc/arts/sp_type
         self._init_unit_directions = [int(getattr(h, "direction", 0)) % NUM_DIRS for h in self.hints]
         self.unit_directions = list(self._init_unit_directions)
         self._best_base_cells: dict[tuple[int, int], tuple[tuple[int, int], ...]] = {}
+        self._range_cache: dict[tuple[int, int, int, int, bool], tuple[frozenset[tuple[int, int]], tuple[int, ...]]] = {}
         self._is_heal: list[bool] = [False for _ in range(self.n_hints)]
         self._is_ranged: list[bool] = [False for _ in range(self.n_hints)]
         self._spawn_times: list[float] = []
@@ -231,16 +301,26 @@ class TileAwareObservationBuilder:
         self.last_deploy_time = [0.0 for _ in range(self.max_units)]
         self.current_time = 0.0
         self._build_map_tokens()
-        if level_json is not None:
-            first_arrival, rush_30s, spawn_times, upcoming = _build_wave_forecast(stage, level_json)
+        if wave_forecast is not None:
+            first_arrival, rush_30s, spawn_times, upcoming = wave_forecast
             self._spawn_times = spawn_times
-            self._upcoming_spawns = upcoming
+            mapped_upcoming: list[tuple[float, float, tuple[int, ...]]] = []
+            for st_val, w_val, cells_flat in upcoming:
+                packed_cells = tuple(
+                    pidx for fl in cells_flat if 0 <= fl < MAX_TILE_TOKENS and (pidx := self._flat_to_idx[fl]) >= 0
+                )
+                mapped_upcoming.append((st_val, w_val, packed_cells))
+            self._upcoming_spawns = mapped_upcoming
             for flat, t_arr in first_arrival.items():
                 if 0 <= flat < MAX_TILE_TOKENS:
-                    self.tiles_static[flat, 24] = float(math.exp(-max(0.0, t_arr) / 45.0))
+                    pidx = self._flat_to_idx[flat]
+                    if pidx >= 0:
+                        self.tiles_static[pidx, 24] = float(math.exp(-max(0.0, t_arr) / 45.0))
             for flat, rush_w in rush_30s.items():
                 if 0 <= flat < MAX_TILE_TOKENS:
-                    self.tiles_static[flat, 25] = min(1.0, float(rush_w) / 4.0)
+                    pidx = self._flat_to_idx[flat]
+                    if pidx >= 0:
+                        self.tiles_static[pidx, 25] = min(1.0, float(rush_w) / 4.0)
         self._build_operator_tokens_and_candidates()
 
     def reset(self) -> None:
@@ -271,55 +351,69 @@ class TileAwareObservationBuilder:
     def _tile_flat(row: int, col: int) -> int:
         return int(row) * GRID_W + int(col)
 
+    def encode_tile(self, row: int, col: int) -> int | None:
+        if not (0 <= row < self.rows and 0 <= col < self.cols):
+            return None
+        idx = self._flat_to_idx[int(row) * GRID_W + int(col)]
+        return idx if idx >= 0 else None
+
+    def decode_tile(self, tile_idx: int) -> tuple[int, int]:
+        if self.tile_coords is not None:
+            return self.tile_coords[int(tile_idx)]
+        return divmod(int(tile_idx), GRID_W)
+
     def _build_map_tokens(self) -> None:
         """Use the repository's actual StageProfile/map features, not a synthetic 10x15 grid."""
         ctx = self.map_ctx
         rows, cols = self.rows, self.cols
         diag = max(1.0, float(np.hypot(rows, cols)))
-        for r in range(rows):
-            for c in range(cols):
-                idx = self._tile_flat(r, c)
-                cell = self.stage.tile_grid[r][c]
-                buildable = str(getattr(cell, "buildable_type", "NONE"))
-                feats = self.tiles_static[idx]
-                feats[0] = r / max(1.0, rows - 1.0)
-                feats[1] = c / max(1.0, cols - 1.0)
-                feats[2] = float(buildable in ("MELEE", "ALL"))
-                feats[3] = float(buildable in ("RANGED", "ALL"))
-                ground = float(ctx.ground_hits[r, c])
-                fly = float(ctx.fly_hits[r, c])
-                feats[4] = min(1.0, (ground + fly) / 3.0)
-                feats[5] = min(1.0, ground / 3.0)
-                feats[6] = min(1.0, fly / 3.0)
-                feats[7] = float(ctx.danger_map.threat_at(r, c))
-                feats[8] = float(ctx.danger_map.exposure_at(r, c))
-                r0, r1 = max(0, r - 1), min(rows, r + 2)
-                c0, c1 = max(0, c - 1), min(cols, c + 2)
-                local = ctx.danger_map.enemy_threat[r0:r1, c0:c1]
-                feats[9] = float(local.mean()) if local.size else 0.0
-                exact = ctx.tile_to_idx.get((r, c))
-                if exact is not None:
-                    static = ctx.tile_features[exact]
-                    feats[10] = float(static[18])
-                    feats[11] = float(static[19])
-                    # Same two urgency channels as the existing RL model. The placement map
-                    # encoder does not expose first-arrival-by-tile, so leave them zero rather
-                    # than invent timing labels.
-                else:
-                    goals = ctx.goal_cells
-                    spawns = ctx.spawn_cells
-                    feats[10] = min(
-                        (float(np.hypot(r - gr, c - gc)) / diag for gr, gc in goals),
-                        default=1.0,
-                    )
-                    feats[11] = min(
-                        (float(np.hypot(r - sr, c - sc)) / diag for sr, sc in spawns),
-                        default=1.0,
-                    )
-                # Tile feature 12 is a choke indicator. We leave it neutral (0) until the
-                # stage parser supplies a verified movement-connectivity mask.
-                feats[12] = 0.0
-                self.tile_valid[idx] = True
+        coord_iter = (
+            ((self._tile_flat(r, c), r, c) for r in range(rows) for c in range(cols))
+            if self.tile_coords is None
+            else ((i, r, c) for i, (r, c) in enumerate(self.tile_coords))
+        )
+        for idx, r, c in coord_iter:
+            cell = self.stage.tile_grid[r][c]
+            buildable = str(getattr(cell, "buildable_type", "NONE"))
+            feats = self.tiles_static[idx]
+            feats[0] = r / max(1.0, rows - 1.0)
+            feats[1] = c / max(1.0, cols - 1.0)
+            feats[2] = float(buildable in ("MELEE", "ALL"))
+            feats[3] = float(buildable in ("RANGED", "ALL"))
+            ground = float(ctx.ground_hits[r, c])
+            fly = float(ctx.fly_hits[r, c])
+            feats[4] = min(1.0, (ground + fly) / 3.0)
+            feats[5] = min(1.0, ground / 3.0)
+            feats[6] = min(1.0, fly / 3.0)
+            feats[7] = float(ctx.danger_map.threat_at(r, c))
+            feats[8] = float(ctx.danger_map.exposure_at(r, c))
+            r0, r1 = max(0, r - 1), min(rows, r + 2)
+            c0, c1 = max(0, c - 1), min(cols, c + 2)
+            local = ctx.danger_map.enemy_threat[r0:r1, c0:c1]
+            feats[9] = float(local.mean()) if local.size else 0.0
+            exact = ctx.tile_to_idx.get((r, c))
+            if exact is not None:
+                static = ctx.tile_features[exact]
+                feats[10] = float(static[18])
+                feats[11] = float(static[19])
+                # Same two urgency channels as the existing RL model. The placement map
+                # encoder does not expose first-arrival-by-tile, so leave them zero rather
+                # than invent timing labels.
+            else:
+                goals = ctx.goal_cells
+                spawns = ctx.spawn_cells
+                feats[10] = min(
+                    (float(np.hypot(r - gr, c - gc)) / diag for gr, gc in goals),
+                    default=1.0,
+                )
+                feats[11] = min(
+                    (float(np.hypot(r - sr, c - sc)) / diag for sr, sc in spawns),
+                    default=1.0,
+                )
+            # Tile feature 12 is a choke indicator. We leave it neutral (0) until the
+            # stage parser supplies a verified movement-connectivity mask.
+            feats[12] = 0.0
+            self.tile_valid[idx] = True
 
     def _encode_unit_static(self, unit_idx: int, hint: Any) -> None:
         """A documented semantic layout; keep the model's relied-on columns stable.
@@ -400,10 +494,10 @@ class TileAwareObservationBuilder:
                 melee_engage_tiles=empty,
                 all_placed=empty,
             )
-            best_score = np.full((MAX_TILE_TOKENS,), -np.inf, dtype=np.float32)
+            best_score = np.full((self.num_tile_tokens,), -np.inf, dtype=np.float32)
             for candidate in candidates:
-                tile_idx = self._tile_flat(candidate.row, candidate.col)
-                if not (0 <= tile_idx < MAX_TILE_TOKENS):
+                tile_idx = self.encode_tile(candidate.row, candidate.col)
+                if tile_idx is None or not (0 <= tile_idx < self.num_tile_tokens):
                     continue
                 # An empty range projection means deploy_at would silently retain the template
                 # range; do not expose that no-op facing as a policy action.
@@ -579,11 +673,11 @@ class TileAwareObservationBuilder:
             hp_ratio = float(native_obs_t[start + 1])
             if 0 <= row < self.rows and 0 <= col < self.cols:
                 deployed.append((u, row, col, hp_ratio))
-                flat = self._tile_flat(row, col)
-                tiles[flat, 13] = 1.0
-                tiles[flat, 16] = min(1.0, float(tiles[flat, 16]) + 0.5)
-                for u_other in range(self.n_hints):
-                    tile_action_mask[u_other, flat] = False
+                pidx = self._flat_to_idx[row * GRID_W + col]
+                if pidx >= 0:
+                    tiles[pidx, 13] = 1.0
+                    tiles[pidx, 16] = min(1.0, float(tiles[pidx, 16]) + 0.5)
+                    tile_action_mask[: self.n_hints, pidx] = False
 
         enemies_live: list[tuple[int, int, float]] = []
         for e in range(NUM_ENEMY_SPECS):
@@ -594,25 +688,33 @@ class TileAwareObservationBuilder:
             hp_ratio = float(enemies[e, 1])
             if 0 <= er < self.rows and 0 <= ec < self.cols:
                 enemies_live.append((er, ec, hp_ratio))
-                flat = self._tile_flat(er, ec)
-                tiles[flat, 14] = min(1.0, float(tiles[flat, 14]) + 0.25)
+                pidx = self._flat_to_idx[er * GRID_W + ec]
+                if pidx >= 0:
+                    tiles[pidx, 14] = min(1.0, float(tiles[pidx, 14]) + 0.25)
 
         for uid, row, col, _hp in deployed:
             if uid >= self.n_hints:
                 continue
             hint = self.hints[uid]
-            base_cells, skill_cells = range_cells_for(
-                self.stage, hint.loadout, row, col, self.unit_directions[uid]
-            )
-            active_cells = set(skill_cells if native_obs_t[ally_start + uid * ALLY_FLAT_DIM + 3] > 0.5 else base_cells)
-            active_cells.update(base_cells)
-            is_healer = float(hint.loadout.features.get("active_is_heal", 0.0)) >= 0.5
-            for rr, cc in active_cells:
-                if not (0 <= rr < self.rows and 0 <= cc < self.cols):
-                    continue
-                flat = self._tile_flat(rr, cc)
-                cov_col = 18 if is_healer else 17
-                tiles[flat, cov_col] = min(1.0, float(tiles[flat, cov_col]) + 0.25)
+            sk_active = bool(native_obs_t[ally_start + uid * ALLY_FLAT_DIM + 3] > 0.5)
+            rc_key = (uid, row, col, self.unit_directions[uid], sk_active)
+            cached_rng = self._range_cache.get(rc_key)
+            if cached_rng is None:
+                base_cells, skill_cells = range_cells_for(
+                    self.stage, hint.loadout, row, col, self.unit_directions[uid]
+                )
+                active_set = frozenset(skill_cells if sk_active else base_cells) | frozenset(base_cells)
+                packed_cov = tuple(
+                    pidx
+                    for rr, cc in active_set
+                    if 0 <= rr < self.rows and 0 <= cc < self.cols and (pidx := self._flat_to_idx[rr * GRID_W + cc]) >= 0
+                )
+                cached_rng = (active_set, packed_cov)
+                self._range_cache[rc_key] = cached_rng
+            active_cells, packed_cov = cached_rng
+            cov_col = 18 if self._is_heal[uid] else 17
+            for pidx in packed_cov:
+                tiles[pidx, cov_col] = min(1.0, float(tiles[pidx, cov_col]) + 0.25)
 
             # The Rust observation omits exact in-range counts, but map geometry + current enemy
             # and ally positions are enough for coarse policy features.
@@ -628,15 +730,22 @@ class TileAwareObservationBuilder:
                 units[uid, UNIT_STATIC_DIM + 14] = min(1.0, len(injured) / 4.0)
 
         action_mask = torch.zeros((3 * self.max_units + 2,), dtype=torch.bool)
+        grid_cells = self.rows * self.cols
         for u in range(min(k, self.n_hints)):
             if legal_deploy_tile_masks is not None and u < len(legal_deploy_tile_masks):
                 legal = legal_deploy_tile_masks[u]
-                native_tiles = torch.zeros((MAX_TILE_TOKENS,), dtype=torch.bool)
-                for r in range(self.rows):
-                    for c in range(self.cols):
-                        source_idx = r * self.cols + c
-                        if source_idx < len(legal) and bool(legal[source_idx]):
-                            native_tiles[self._tile_flat(r, c)] = True
+                legal_t = torch.as_tensor(legal, dtype=torch.bool)
+                if int(legal_t.numel()) >= grid_cells:
+                    native_tiles = legal_t[self._packed_source_idx] & self._packed_in_bounds
+                else:
+                    native_tiles = torch.zeros((self.num_tile_tokens,), dtype=torch.bool)
+                    for r in range(self.rows):
+                        for c in range(self.cols):
+                            source_idx = r * self.cols + c
+                            if source_idx < len(legal) and bool(legal[source_idx]):
+                                pidx = self._flat_to_idx[r * GRID_W + c]
+                                if pidx >= 0:
+                                    native_tiles[pidx] = True
                 tile_action_mask[u] &= native_tiles
             else:
                 native_deploy = (
@@ -733,6 +842,7 @@ class TileAwareObservationBuilder:
             dir_feats=self.base_dir_feats,
             native_units=k_native,
             controllable_units=min(k, self.n_hints),
+            tile_coords=self.tile_coords,
         )
 
 
@@ -748,6 +858,7 @@ def dispatch_tile_aware_action(
     max_ticks: int,
     event_mask: int,
     dt: float,
+    tile_coords: Sequence[tuple[int, int]] | None = None,
 ) -> tuple[list[float], float, bool, list[bool], float, bool]:
     """Execute one sampled model action, returning (obs, reward, done, mask, Δt_sec, valid).
 
@@ -763,7 +874,16 @@ def dispatch_tile_aware_action(
         loadouts = getattr(env, "loadouts", None)
         if loadouts is None or uid >= native_units or uid >= len(loadouts):
             raise ValueError(f"DEPLOY selected unmapped slot {uid} (native={native_units})")
-        row, col = divmod(int(tile_idx), GRID_W)
+        coords = tile_coords
+        if coords is None:
+            b_ref = getattr(env, "tile_observation_builder", None)
+            coords = getattr(b_ref, "tile_coords", None)
+        if coords is not None:
+            if not (0 <= int(tile_idx) < len(coords)):
+                raise ValueError(f"packed tile index {tile_idx} outside 0..{len(coords)}")
+            row, col = coords[int(tile_idx)]
+        else:
+            row, col = divmod(int(tile_idx), GRID_W)
         if not (0 <= row < getattr(env, "stage").tiles.rows and 0 <= col < getattr(env, "stage").tiles.cols):
             raise ValueError(f"tile index {tile_idx} decodes outside the stage grid")
         if event_mode:

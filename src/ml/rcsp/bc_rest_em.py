@@ -352,22 +352,33 @@ def _tokens_to_sample(
     )
 
 
+def _pad_stack_samples(tensors: list[torch.Tensor], max_nt: int, pad_value: float | bool = 0.0) -> torch.Tensor:
+    if all(int(t.size(0)) == max_nt for t in tensors):
+        return torch.stack(tensors)
+    t0 = tensors[0]
+    out = t0.new_full((len(tensors), max_nt, *t0.shape[1:]), pad_value)
+    for i, t in enumerate(tensors):
+        out[i, : int(t.size(0))] = t
+    return out
+
+
 def _collate_samples(samples: Sequence[SupervisedSample], device: torch.device) -> dict[str, torch.Tensor]:
-    keys = (
+    fixed_keys = (
         "meta",
-        "tiles",
-        "tile_valid",
         "units",
         "unit_valid",
         "enemies",
         "enemy_valid",
         "action_mask",
-        "tile_action_mask",
         "direction_action_mask",
-        "tile_pair_feats",
         "dir_feats",
     )
-    batch = {k: torch.stack([getattr(s, k) for s in samples]).to(device) for k in keys}
+    max_nt = max(int(s.tiles.shape[0]) for s in samples)
+    batch = {k: torch.stack([getattr(s, k) for s in samples]).to(device) for k in fixed_keys}
+    batch["tiles"] = _pad_stack_samples([s.tiles for s in samples], max_nt, 0.0).to(device)
+    batch["tile_valid"] = _pad_stack_samples([s.tile_valid for s in samples], max_nt, False).to(device)
+    batch["tile_action_mask"] = _pad_stack_samples([s.tile_action_mask for s in samples], max_nt, False).to(device)
+    batch["tile_pair_feats"] = _pad_stack_samples([s.tile_pair_feats for s in samples], max_nt, 0.0).to(device)
     batch["act_id"] = torch.tensor([s.act_id for s in samples], dtype=torch.long, device=device)
     batch["t_act"] = torch.tensor([s.t_act for s in samples], dtype=torch.long, device=device)
     batch["d_act"] = torch.tensor([s.d_act for s in samples], dtype=torch.long, device=device)
@@ -505,11 +516,14 @@ def replay_record_to_bc_samples(
                 if nxt["kind"] == "deploy":
                     rr, cc, dd = nxt["row"], nxt["col"], int(nxt["direction"]) % NUM_DIRS
                     if rr is not None and cc is not None and 0 <= int(rr) < builder.rows and 0 <= int(cc) < builder.cols:
-                        flat = int(rr) * GRID_W + int(cc)
-                        a_ok = bool(tokens.action_mask[uid])
-                        t_ok = bool(tokens.tile_action_mask[uid, flat])
-                        d_ok = bool(tokens.direction_action_mask[uid, flat, dd])
-                        if a_ok and t_ok and d_ok:
+                        flat = builder.encode_tile(int(rr), int(cc))
+                        if flat is not None:
+                            a_ok = bool(tokens.action_mask[uid])
+                            t_ok = bool(tokens.tile_action_mask[uid, flat])
+                            d_ok = bool(tokens.direction_action_mask[uid, flat, dd])
+                        else:
+                            a_ok = t_ok = d_ok = False
+                        if a_ok and t_ok and d_ok and flat is not None:
                             act_id, t_act, d_act = uid, flat, dd
                             popped = True
                         else:
@@ -573,7 +587,7 @@ def replay_record_to_bc_samples(
         )
         if act_id < cfg.max_units:
             if ok:
-                row, col = divmod(t_act, GRID_W)
+                row, col = builder.decode_tile(t_act)
                 builder.record_deploy(act_id, row, col, d_act, float(env.current_time()))
             else:
                 invalid_deploys += 1
@@ -878,7 +892,7 @@ def _rollout_episode_samples(
         )
         if int(act_id) < cfg.max_units:
             if ok:
-                row, col = divmod(int(tile_idx), GRID_W)
+                row, col = builder.decode_tile(int(tile_idx))
                 builder.record_deploy(int(act_id), row, col, int(direction), float(env.current_time()))
             else:
                 invalid_deploys += 1

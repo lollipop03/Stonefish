@@ -172,6 +172,7 @@ def build_tactical_env_and_builder(
     max_units: int = 24,
     shuffle_rng: random.Random | None = None,
     enrich_skill_features: bool = False,
+    tile_packing: str = "fixed192",
 ) -> tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[tuple[str, int]]] | None:
     """Build NativeTacticalEnv + TileAwareObservationBuilder, returning actual aligned squad keys."""
     sq_dicts = _squad_to_dicts(squad, eng, shuffle_rng=shuffle_rng)
@@ -192,7 +193,12 @@ def build_tactical_env_and_builder(
         ticks_per_step=ticks_per_step,
     )
     builder = TileAwareObservationBuilder(
-        stage, hints, max_units=max_units, level_json=level_json, enrich_skill_features=enrich_skill_features
+        stage,
+        hints,
+        max_units=max_units,
+        level_json=level_json,
+        enrich_skill_features=enrich_skill_features,
+        tile_packing=tile_packing,
     )
     env.tile_observation_builder = builder
     return env, builder, aligned_keys
@@ -281,7 +287,7 @@ def _step_policy_loop(
         )
         ticks += max(1, int(round(dt_sec / dt_safe)))
         if int(action) < cfg.max_units and deploy_ok:
-            row, col = divmod(int(tile_idx), GRID_W)
+            row, col = builder.decode_tile(int(tile_idx))
             builder.record_deploy(int(action), row, col, int(direction), float(raw_env.current_time()))
 
         if first_leak_t is None and len(obs2) > 2 and float(obs2[2]) < 0.9999:
@@ -348,6 +354,7 @@ def rewind_search_episode(
     keep_transitions: bool = True,
     pre_built: tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[tuple[str, int]]] | None = None,
     enrich_skill_features: bool = False,
+    tile_packing: str = "fixed192",
 ) -> RewindEpisodeResult:
     """Run det rollout with snapshots; on fail/leak, rewind before first leak & sample tail."""
     built = pre_built or build_tactical_env_and_builder(
@@ -362,6 +369,7 @@ def rewind_search_episode(
         max_units=max_units,
         shuffle_rng=shuffle_rng,
         enrich_skill_features=enrich_skill_features,
+        tile_packing=tile_packing,
     )
     if built is None:
         return RewindEpisodeResult(
@@ -494,10 +502,12 @@ def replay_action_timeline(
     dt: float = 0.20,
     max_ticks: int = 300,
     pre_built: tuple[NativeTacticalEnv, TileAwareObservationBuilder, list[tuple[str, int]]] | None = None,
+    tile_packing: str = "fixed192",
 ) -> tuple[bool, int, int, int]:
     """Deterministically replay a sequence of `(action, tile_idx, direction)`, returning `(cleared, stars, leaks, clicks)`."""
     built = pre_built or build_tactical_env_and_builder(
-        stage, level_json, squad, repo, eng, roster, dt=dt, ticks_per_step=1, max_units=max_units
+        stage, level_json, squad, repo, eng, roster, dt=dt, ticks_per_step=1, max_units=max_units,
+        tile_packing=tile_packing,
     )
     if built is None:
         return False, 0, 99, 0
@@ -570,6 +580,7 @@ def prune_solution_lexicographic(
     max_units: int = 24,
     dt: float = 0.20,
     initial_result: RewindEpisodeResult | None = None,
+    tile_packing: str = "fixed192",
 ) -> dict[str, Any]:
     """Post-hoc deterministic lexicographic pruner: strictly preserves 3* while minimizing
     (1) rarity (n6, n5, n4), (2) squad/deployed size, (3) player clicks.
@@ -589,6 +600,7 @@ def prune_solution_lexicographic(
             max_units=max_units,
             dt=dt,
             keep_transitions=True,
+            tile_packing=tile_packing,
         )
 
     cur_res = initial_result
@@ -705,7 +717,8 @@ def prune_solution_lexicographic(
     final_actions = [(int(t.action), int(t.tile), int(t.direction)) for t in cur_res.transitions if int(t.action) >= 0]
     if enable_click_prune and final_actions:
         built_replay = build_tactical_env_and_builder(
-            stage, level_json, cur_squad, repo, eng, roster, dt=dt, ticks_per_step=1, max_units=max_units
+            stage, level_json, cur_squad, repo, eng, roster, dt=dt, ticks_per_step=1, max_units=max_units,
+            tile_packing=tile_packing,
         )
         if built_replay is not None:
             # Verify baseline replay matches 3* first

@@ -1088,6 +1088,34 @@ class TacticalTransformer(nn.Module):
         ctx = self.dir_ctx(torch.cat([h_cls, h_unit_sel, h_tile_sel], dim=-1)).unsqueeze(1)
         return self.dir_score(F.gelu(ctx + self.dir_feat_proj(dir_feats))).squeeze(-1)
 
+    @staticmethod
+    def _stack_pad_axis(
+        tensors: list[torch.Tensor],
+        axis: int,
+        target_len: int | None = None,
+        pad_value: float | bool = 0.0,
+    ) -> torch.Tensor:
+        """Stack tensors that may differ along `axis` (e.g., variable active tile count `Nt`)."""
+        max_len = max(int(t.size(axis)) for t in tensors) if target_len is None else int(target_len)
+        if all(int(t.size(axis)) == max_len for t in tensors):
+            return torch.stack(tensors)
+        t0 = tensors[0]
+        shape = list(t0.shape)
+        shape[axis] = max_len
+        out = t0.new_full((len(tensors), *shape), pad_value)
+        for i, t in enumerate(tensors):
+            n = int(t.size(axis))
+            if axis == 0:
+                out[i, :n] = t
+            elif axis == 1:
+                out[i, :, :n] = t
+            else:
+                sl = [slice(None)] * (t.ndim + 1)
+                sl[0] = i
+                sl[axis + 1] = slice(0, n)
+                out[tuple(sl)] = t
+        return out
+
     @torch.inference_mode()
     def act_batch(
         self,
@@ -1101,7 +1129,9 @@ class TacticalTransformer(nn.Module):
     ) -> list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]]:
         """Select interactive actions for `B` active envs in one batched forward pass.
 
-        Returns per-env `(act_id, tile_idx, dir_idx, log_prob, value, tile_pair_feats[Nt,Fp], dir_feats[4,Fd])`.
+        Supports heterogeneous active tile counts `Nt` across `obs_list` via dynamic right-padding.
+
+        Returns per-env `(act_id, tile_idx, dir_idx, log_prob, value, tile_pair_feats[Nt_i,Fp], dir_feats[4,Fd])`.
         `act_id` lies in `[0 .. 3*Nu + 1]`:
           - `< Nu`            : DEPLOY(u = act_id) at `(tile_idx, dir_idx)`
           - `[Nu, 2*Nu)`      : SKILL(u = act_id - Nu)
@@ -1110,16 +1140,17 @@ class TacticalTransformer(nn.Module):
           - `3*Nu + 1`        : HOLD
         """
         bsz = len(obs_list)
+        env_nts = [int(o["tiles"].size(0)) for o in obs_list]
+        nt = max(env_nts)
         meta = torch.stack([o["meta"] for o in obs_list])
-        tiles = torch.stack([o["tiles"] for o in obs_list])
-        tile_valid = torch.stack([o["tile_valid"] for o in obs_list])
+        tiles = self._stack_pad_axis([o["tiles"] for o in obs_list], axis=0, target_len=nt, pad_value=0.0)
+        tile_valid = self._stack_pad_axis([o["tile_valid"] for o in obs_list], axis=0, target_len=nt, pad_value=False)
         units = torch.stack([o["units"] for o in obs_list])
         unit_valid = torch.stack([o["unit_valid"] for o in obs_list])
         enemies = torch.stack([o["enemies"] for o in obs_list])
         enemy_valid = torch.stack([o["enemy_valid"] for o in obs_list])
         act_mask = torch.stack([o["action_mask"] for o in obs_list])
 
-        nt = tiles.size(1)
         nu = units.size(1)
         o0 = obs_list[0]
         need_adj = self.arch in ("gnn", "hybrid_gnn_attn") and ("tile_adj_up" in o0)
@@ -1128,11 +1159,15 @@ class TacticalTransformer(nn.Module):
         need_grid = self.use_grid_cnn and ("grid_static" in o0) and ("grid_dyn" in o0) and ("tile_rc" in o0)
         g_static = torch.stack([o["grid_static"] for o in obs_list]) if need_grid else None
         g_dyn = torch.stack([o["grid_dyn"] for o in obs_list]) if need_grid else None
-        t_rc = torch.stack([o["tile_rc"] for o in obs_list]) if need_grid else None
+        t_rc = self._stack_pad_axis([o["tile_rc"] for o in obs_list], axis=0, target_len=nt, pad_value=0) if need_grid else None
         need_lanes = self.use_lanes and ("lanes" in o0) and ("lane_valid" in o0)
         lanes = torch.stack([o["lanes"] for o in obs_list]) if need_lanes else None
         lane_valid = torch.stack([o["lane_valid"] for o in obs_list]) if need_lanes else None
-        t_lane_inc = torch.stack([o["tile_lane_inc"] for o in obs_list]) if (need_lanes and "tile_lane_inc" in o0) else None
+        t_lane_inc = (
+            self._stack_pad_axis([o["tile_lane_inc"] for o in obs_list], axis=0, target_len=nt, pad_value=0.0)
+            if (need_lanes and "tile_lane_inc" in o0)
+            else None
+        )
         h_cls, h_tile, h_unit, h_ctx, values, _ = self.encode(
             meta, tiles, tile_valid, units, unit_valid, enemies, enemy_valid,
             tile_adj_up=adj_up, tile_adj_dn=adj_dn,
@@ -1140,7 +1175,11 @@ class TacticalTransformer(nn.Module):
             lanes=lanes, lane_valid=lane_valid, tile_lane_inc=t_lane_inc,
         )
 
-        tile_mask_all = torch.stack([o["tile_action_mask"] for o in obs_list]) if self.joint_unit_tile else None
+        tile_mask_all = (
+            self._stack_pad_axis([o["tile_action_mask"] for o in obs_list], axis=1, target_len=nt, pad_value=False)
+            if self.joint_unit_tile
+            else None
+        )
         joint_ut = (
             self.compute_joint_ut(h_cls, h_ctx, h_tile, h_unit, tiles, units)
             if self.joint_unit_tile
@@ -1189,12 +1228,16 @@ class TacticalTransformer(nn.Module):
         lp_list = lp.tolist()
         val_list = values.tolist()
 
-        zero_pf = torch.zeros((nt, self.cfg.pair_tile_dim), dtype=torch.float32)
         zero_df = torch.zeros((NUM_DIRS, self.cfg.dir_feat_dim), dtype=torch.float32)
-        results: list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]] = [
-            (a_list[i], 0, 0, float(lp_list[i]), float(val_list[i]), zero_pf, zero_df)
-            for i in range(bsz)
-        ]
+        zero_pf_cache: dict[int, torch.Tensor] = {}
+        results: list[tuple[int, int, int, float, float, torch.Tensor, torch.Tensor]] = []
+        for i in range(bsz):
+            nti = env_nts[i]
+            zpf = zero_pf_cache.get(nti)
+            if zpf is None:
+                zpf = torch.zeros((nti, self.cfg.pair_tile_dim), dtype=torch.float32)
+                zero_pf_cache[nti] = zpf
+            results.append((a_list[i], 0, 0, float(lp_list[i]), float(val_list[i]), zpf, zero_df))
 
         dep_indices = [i for i, ai in enumerate(a_list) if ai < nu]
         if not dep_indices:
@@ -1205,9 +1248,14 @@ class TacticalTransformer(nn.Module):
         h_cls_d = h_cls[dep_t]
         h_tile_d = h_tile[dep_t]
         h_u_d = h_unit[dep_t, sel_u]
-        t_mask_d = torch.stack([obs_list[i]["tile_action_mask"][a_list[i]] for i in dep_indices])
+        t_mask_d = self._stack_pad_axis(
+            [obs_list[i]["tile_action_mask"][a_list[i]] for i in dep_indices],
+            axis=0,
+            target_len=nt,
+            pad_value=False,
+        )
         pf_list = [pair_feat_fns[i](a_list[i]) for i in dep_indices]
-        pf_d = torch.stack(pf_list)
+        pf_d = self._stack_pad_axis(pf_list, axis=0, target_len=nt, pad_value=0.0)
         js_d = joint_ut[dep_t, sel_u] if joint_ut is not None else None
 
         t_logits = self.tile_logits(h_cls_d, h_u_d, h_tile_d, pf_d, joint_scores_sel=js_d)
