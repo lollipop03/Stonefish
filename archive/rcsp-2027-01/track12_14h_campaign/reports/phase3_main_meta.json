@@ -1,0 +1,9 @@
+{
+  "init_from": "exp2b_pure_ppo",
+  "pool_mode": "legacy",
+  "human_pool_cap": 14,
+  "enrich_skill_features": false,
+  "best_val_score": 0.595,
+  "final_cal_temp": 1.861,
+  "final_cal_bias": 0.002
+}

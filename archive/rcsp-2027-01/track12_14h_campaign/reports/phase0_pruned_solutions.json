@@ -1,0 +1,1731 @@
+[
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 9,
+      "n5": 2,
+      "n4": 1,
+      "n3": 0,
+      "star_sum": 68,
+      "avg_rarity": 5.667,
+      "clicks": 23,
+      "n_deploy": 8,
+      "n_skill": 15,
+      "n_retreat": 0,
+      "lex_tuple": [
+        9,
+        2,
+        1,
+        12,
+        8,
+        23
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 1,
+      "n5": 1,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 14,
+      "avg_rarity": 4.667,
+      "clicks": 7,
+      "n_deploy": 3,
+      "n_skill": 4,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        1,
+        0,
+        3,
+        3,
+        7
+      ]
+    },
+    "clicks_removed_phase_c": 1,
+    "pruned_squad": [
+      [
+        "char_192_falco",
+        1
+      ],
+      [
+        "char_243_waaifu",
+        2
+      ],
+      [
+        "char_4228_closur",
+        3
+      ]
+    ],
+    "sim_evals": 28,
+    "elapsed_sec": 15.26,
+    "stage_id": "act17d0_03"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 23,
+      "n_deploy": 8,
+      "n_skill": 15,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        23
+      ]
+    },
+    "after": {
+      "squad_size": 7,
+      "deployed_unique": 7,
+      "n6": 4,
+      "n5": 2,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 37,
+      "avg_rarity": 5.286,
+      "clicks": 14,
+      "n_deploy": 7,
+      "n_skill": 7,
+      "n_retreat": 0,
+      "lex_tuple": [
+        4,
+        2,
+        0,
+        7,
+        7,
+        14
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_492_quercu",
+        1
+      ],
+      [
+        "char_1044_hsgma2",
+        3
+      ],
+      [
+        "char_1045_svash2",
+        3
+      ],
+      [
+        "char_4055_bgsnow",
+        1
+      ],
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4124_iana",
+        1
+      ],
+      [
+        "char_283_midn",
+        1
+      ]
+    ],
+    "sim_evals": 67,
+    "elapsed_sec": 76.69,
+    "stage_id": "act17d0_ex06"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 48,
+      "n_deploy": 9,
+      "n_skill": 39,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        9,
+        48
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 2,
+      "n5": 0,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 15,
+      "avg_rarity": 5.0,
+      "clicks": 13,
+      "n_deploy": 3,
+      "n_skill": 10,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        0,
+        0,
+        3,
+        3,
+        13
+      ]
+    },
+    "clicks_removed_phase_c": 10,
+    "pruned_squad": [
+      [
+        "char_1041_angel2",
+        3
+      ],
+      [
+        "char_240_wyvern",
+        1
+      ],
+      [
+        "char_2026_yu",
+        2
+      ]
+    ],
+    "sim_evals": 45,
+    "elapsed_sec": 20.15,
+    "stage_id": "act17d0_ex08"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 29,
+      "n_deploy": 9,
+      "n_skill": 20,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        9,
+        29
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 2,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 17,
+      "avg_rarity": 5.667,
+      "clicks": 13,
+      "n_deploy": 3,
+      "n_skill": 10,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        1,
+        0,
+        3,
+        3,
+        13
+      ]
+    },
+    "clicks_removed_phase_c": 2,
+    "pruned_squad": [
+      [
+        "char_344_beewax",
+        2
+      ],
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4228_closur",
+        3
+      ]
+    ],
+    "sim_evals": 35,
+    "elapsed_sec": 14.34,
+    "stage_id": "act17mini_04"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 9,
+      "n5": 3,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 69,
+      "avg_rarity": 5.75,
+      "clicks": 13,
+      "n_deploy": 9,
+      "n_skill": 4,
+      "n_retreat": 0,
+      "lex_tuple": [
+        9,
+        3,
+        0,
+        12,
+        9,
+        13
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 0,
+      "n5": 2,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 13,
+      "avg_rarity": 4.333,
+      "clicks": 3,
+      "n_deploy": 3,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        0,
+        2,
+        0,
+        3,
+        3,
+        3
+      ]
+    },
+    "clicks_removed_phase_c": 1,
+    "pruned_squad": [
+      [
+        "char_492_quercu",
+        1
+      ],
+      [
+        "char_192_falco",
+        1
+      ],
+      [
+        "char_4124_iana",
+        1
+      ]
+    ],
+    "sim_evals": 18,
+    "elapsed_sec": 8.64,
+    "stage_id": "act17mini_07"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 12,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 72,
+      "avg_rarity": 6.0,
+      "clicks": 21,
+      "n_deploy": 8,
+      "n_skill": 13,
+      "n_retreat": 0,
+      "lex_tuple": [
+        12,
+        0,
+        0,
+        12,
+        8,
+        21
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 3,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 18,
+      "avg_rarity": 6.0,
+      "clicks": 10,
+      "n_deploy": 3,
+      "n_skill": 7,
+      "n_retreat": 0,
+      "lex_tuple": [
+        3,
+        0,
+        0,
+        3,
+        3,
+        10
+      ]
+    },
+    "clicks_removed_phase_c": 2,
+    "pruned_squad": [
+      [
+        "char_003_kalts",
+        3
+      ],
+      [
+        "char_1015_aglna2",
+        3
+      ],
+      [
+        "char_4204_mantra",
+        3
+      ]
+    ],
+    "sim_evals": 31,
+    "elapsed_sec": 9.43,
+    "stage_id": "act18mini_01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 12,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 72,
+      "avg_rarity": 6.0,
+      "clicks": 14,
+      "n_deploy": 8,
+      "n_skill": 6,
+      "n_retreat": 0,
+      "lex_tuple": [
+        12,
+        0,
+        0,
+        12,
+        8,
+        14
+      ]
+    },
+    "after": {
+      "squad_size": 2,
+      "deployed_unique": 2,
+      "n6": 1,
+      "n5": 0,
+      "n4": 1,
+      "n3": 0,
+      "star_sum": 10,
+      "avg_rarity": 5.0,
+      "clicks": 5,
+      "n_deploy": 2,
+      "n_skill": 3,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        0,
+        1,
+        2,
+        2,
+        5
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_4165_ctrail",
+        2
+      ],
+      [
+        "char_1052_kalts2",
+        2
+      ]
+    ],
+    "sim_evals": 22,
+    "elapsed_sec": 5.0,
+    "stage_id": "act18mini_04"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 18,
+      "n_deploy": 8,
+      "n_skill": 10,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        18
+      ]
+    },
+    "after": {
+      "squad_size": 8,
+      "deployed_unique": 8,
+      "n6": 1,
+      "n5": 3,
+      "n4": 0,
+      "n3": 4,
+      "star_sum": 33,
+      "avg_rarity": 4.125,
+      "clicks": 8,
+      "n_deploy": 8,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        3,
+        0,
+        8,
+        8,
+        8
+      ]
+    },
+    "clicks_removed_phase_c": 22,
+    "pruned_squad": [
+      [
+        "char_492_quercu",
+        1
+      ],
+      [
+        "char_284_spot",
+        1
+      ],
+      [
+        "char_4045_heidi",
+        1
+      ],
+      [
+        "char_283_midn",
+        1
+      ],
+      [
+        "char_240_wyvern",
+        1
+      ],
+      [
+        "char_4124_iana",
+        1
+      ],
+      [
+        "char_4145_ulpia",
+        3
+      ],
+      [
+        "char_121_lava",
+        1
+      ]
+    ],
+    "sim_evals": 62,
+    "elapsed_sec": 40.2,
+    "stage_id": "act18mini_07"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 13,
+      "n_deploy": 8,
+      "n_skill": 5,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        13
+      ]
+    },
+    "after": {
+      "squad_size": 2,
+      "deployed_unique": 2,
+      "n6": 1,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 11,
+      "avg_rarity": 5.5,
+      "clicks": 2,
+      "n_deploy": 2,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        1,
+        0,
+        2,
+        2,
+        2
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4124_iana",
+        1
+      ]
+    ],
+    "sim_evals": 16,
+    "elapsed_sec": 3.07,
+    "stage_id": "act1vecb_01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 2,
+      "n6": 12,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 72,
+      "avg_rarity": 6.0,
+      "clicks": 2,
+      "n_deploy": 2,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        12,
+        0,
+        0,
+        12,
+        2,
+        2
+      ]
+    },
+    "after": {
+      "squad_size": 2,
+      "deployed_unique": 2,
+      "n6": 2,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 12,
+      "avg_rarity": 6.0,
+      "clicks": 2,
+      "n_deploy": 2,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        0,
+        0,
+        2,
+        2,
+        2
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_1028_texas2",
+        2
+      ],
+      [
+        "char_4087_ines",
+        3
+      ]
+    ],
+    "sim_evals": 12,
+    "elapsed_sec": 1.03,
+    "stage_id": "act1vecb_sp01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 6,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 12,
+      "n_deploy": 7,
+      "n_skill": 5,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        6,
+        12
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 1,
+      "n5": 0,
+      "n4": 2,
+      "n3": 0,
+      "star_sum": 14,
+      "avg_rarity": 4.667,
+      "clicks": 6,
+      "n_deploy": 4,
+      "n_skill": 2,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        0,
+        2,
+        3,
+        3,
+        6
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_350_surtr",
+        3
+      ],
+      [
+        "char_302_glaze",
+        2
+      ]
+    ],
+    "sim_evals": 31,
+    "elapsed_sec": 5.3,
+    "stage_id": "act1vecb_sp02"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 17,
+      "n_deploy": 9,
+      "n_skill": 8,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        9,
+        17
+      ]
+    },
+    "after": {
+      "squad_size": 7,
+      "deployed_unique": 7,
+      "n6": 2,
+      "n5": 1,
+      "n4": 2,
+      "n3": 2,
+      "star_sum": 31,
+      "avg_rarity": 4.429,
+      "clicks": 12,
+      "n_deploy": 8,
+      "n_skill": 4,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        1,
+        2,
+        7,
+        7,
+        12
+      ]
+    },
+    "clicks_removed_phase_c": 5,
+    "pruned_squad": [
+      [
+        "char_127_estell",
+        1
+      ],
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_4232_hbound",
+        2
+      ],
+      [
+        "char_4055_bgsnow",
+        1
+      ],
+      [
+        "char_192_falco",
+        1
+      ],
+      [
+        "char_211_adnach",
+        1
+      ],
+      [
+        "char_4145_ulpia",
+        3
+      ]
+    ],
+    "sim_evals": 49,
+    "elapsed_sec": 23.37,
+    "stage_id": "act22side_06"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 9,
+      "n5": 3,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 69,
+      "avg_rarity": 5.75,
+      "clicks": 19,
+      "n_deploy": 8,
+      "n_skill": 11,
+      "n_retreat": 0,
+      "lex_tuple": [
+        9,
+        3,
+        0,
+        12,
+        8,
+        19
+      ]
+    },
+    "after": {
+      "squad_size": 6,
+      "deployed_unique": 6,
+      "n6": 3,
+      "n5": 2,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 31,
+      "avg_rarity": 5.167,
+      "clicks": 7,
+      "n_deploy": 6,
+      "n_skill": 1,
+      "n_retreat": 0,
+      "lex_tuple": [
+        3,
+        2,
+        0,
+        6,
+        6,
+        7
+      ]
+    },
+    "clicks_removed_phase_c": 9,
+    "pruned_squad": [
+      [
+        "char_1041_angel2",
+        3
+      ],
+      [
+        "char_243_waaifu",
+        2
+      ],
+      [
+        "char_4055_bgsnow",
+        1
+      ],
+      [
+        "char_192_falco",
+        1
+      ],
+      [
+        "char_4124_iana",
+        1
+      ],
+      [
+        "char_4145_ulpia",
+        3
+      ]
+    ],
+    "sim_evals": 49,
+    "elapsed_sec": 26.84,
+    "stage_id": "act22side_ex03"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 10,
+      "n6": 9,
+      "n5": 3,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 69,
+      "avg_rarity": 5.75,
+      "clicks": 17,
+      "n_deploy": 10,
+      "n_skill": 7,
+      "n_retreat": 0,
+      "lex_tuple": [
+        9,
+        3,
+        0,
+        12,
+        10,
+        17
+      ]
+    },
+    "after": {
+      "squad_size": 7,
+      "deployed_unique": 7,
+      "n6": 2,
+      "n5": 3,
+      "n4": 1,
+      "n3": 1,
+      "star_sum": 34,
+      "avg_rarity": 4.857,
+      "clicks": 16,
+      "n_deploy": 7,
+      "n_skill": 9,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        3,
+        1,
+        7,
+        7,
+        16
+      ]
+    },
+    "clicks_removed_phase_c": 14,
+    "pruned_squad": [
+      [
+        "char_4124_iana",
+        2
+      ],
+      [
+        "char_284_spot",
+        1
+      ],
+      [
+        "char_344_beewax",
+        2
+      ],
+      [
+        "char_301_cutter",
+        2
+      ],
+      [
+        "char_4045_heidi",
+        1
+      ],
+      [
+        "char_4055_bgsnow",
+        1
+      ],
+      [
+        "char_4087_ines",
+        3
+      ]
+    ],
+    "sim_evals": 73,
+    "elapsed_sec": 50.74,
+    "stage_id": "act22side_ex04"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 13,
+      "n_deploy": 8,
+      "n_skill": 5,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        8,
+        13
+      ]
+    },
+    "after": {
+      "squad_size": 1,
+      "deployed_unique": 1,
+      "n6": 0,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 5,
+      "avg_rarity": 5.0,
+      "clicks": 1,
+      "n_deploy": 1,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        0,
+        1,
+        0,
+        1,
+        1,
+        1
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_4124_iana",
+        1
+      ]
+    ],
+    "sim_evals": 11,
+    "elapsed_sec": 2.99,
+    "stage_id": "act23side_01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 21,
+      "n_deploy": 8,
+      "n_skill": 13,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        21
+      ]
+    },
+    "after": {
+      "squad_size": 4,
+      "deployed_unique": 4,
+      "n6": 1,
+      "n5": 1,
+      "n4": 0,
+      "n3": 2,
+      "star_sum": 17,
+      "avg_rarity": 4.25,
+      "clicks": 5,
+      "n_deploy": 4,
+      "n_skill": 1,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        1,
+        0,
+        4,
+        4,
+        5
+      ]
+    },
+    "clicks_removed_phase_c": 5,
+    "pruned_squad": [
+      [
+        "char_1041_angel2",
+        3
+      ],
+      [
+        "char_4045_heidi",
+        1
+      ],
+      [
+        "char_282_catap",
+        1
+      ],
+      [
+        "char_121_lava",
+        1
+      ]
+    ],
+    "sim_evals": 26,
+    "elapsed_sec": 10.51,
+    "stage_id": "act23side_03"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 16,
+      "n_deploy": 8,
+      "n_skill": 8,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        8,
+        16
+      ]
+    },
+    "after": {
+      "squad_size": 4,
+      "deployed_unique": 4,
+      "n6": 1,
+      "n5": 1,
+      "n4": 1,
+      "n3": 1,
+      "star_sum": 18,
+      "avg_rarity": 4.5,
+      "clicks": 4,
+      "n_deploy": 4,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        1,
+        1,
+        1,
+        4,
+        4,
+        4
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_212_ansel",
+        1
+      ],
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4124_iana",
+        1
+      ]
+    ],
+    "sim_evals": 28,
+    "elapsed_sec": 9.94,
+    "stage_id": "act23side_05"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 8,
+      "n5": 4,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 68,
+      "avg_rarity": 5.667,
+      "clicks": 13,
+      "n_deploy": 8,
+      "n_skill": 5,
+      "n_retreat": 0,
+      "lex_tuple": [
+        8,
+        4,
+        0,
+        12,
+        8,
+        13
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 2,
+      "n5": 0,
+      "n4": 0,
+      "n3": 1,
+      "star_sum": 15,
+      "avg_rarity": 5.0,
+      "clicks": 7,
+      "n_deploy": 3,
+      "n_skill": 4,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        0,
+        0,
+        3,
+        3,
+        7
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_278_orchid",
+        1
+      ],
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4204_mantra",
+        2
+      ]
+    ],
+    "sim_evals": 34,
+    "elapsed_sec": 11.11,
+    "stage_id": "act23side_ex01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 5,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 15,
+      "n_deploy": 5,
+      "n_skill": 10,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        5,
+        15
+      ]
+    },
+    "after": {
+      "squad_size": 4,
+      "deployed_unique": 4,
+      "n6": 2,
+      "n5": 0,
+      "n4": 1,
+      "n3": 1,
+      "star_sum": 19,
+      "avg_rarity": 4.75,
+      "clicks": 16,
+      "n_deploy": 4,
+      "n_skill": 12,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        0,
+        1,
+        4,
+        4,
+        16
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_1015_aglna2",
+        2
+      ],
+      [
+        "char_185_frncat",
+        2
+      ],
+      [
+        "char_240_wyvern",
+        1
+      ],
+      [
+        "char_4204_mantra",
+        3
+      ]
+    ],
+    "sim_evals": 44,
+    "elapsed_sec": 17.89,
+    "stage_id": "act25side_05"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 20,
+      "n_deploy": 8,
+      "n_skill": 12,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        20
+      ]
+    },
+    "after": {
+      "squad_size": 8,
+      "deployed_unique": 8,
+      "n6": 3,
+      "n5": 2,
+      "n4": 1,
+      "n3": 2,
+      "star_sum": 38,
+      "avg_rarity": 4.75,
+      "clicks": 21,
+      "n_deploy": 8,
+      "n_skill": 13,
+      "n_retreat": 0,
+      "lex_tuple": [
+        3,
+        2,
+        1,
+        8,
+        8,
+        21
+      ]
+    },
+    "clicks_removed_phase_c": 8,
+    "pruned_squad": [
+      [
+        "char_243_waaifu",
+        2
+      ],
+      [
+        "char_1041_angel2",
+        3
+      ],
+      [
+        "char_282_catap",
+        1
+      ],
+      [
+        "char_240_wyvern",
+        1
+      ],
+      [
+        "char_4124_iana",
+        1
+      ],
+      [
+        "char_4145_ulpia",
+        3
+      ],
+      [
+        "char_4204_mantra",
+        2
+      ],
+      [
+        "char_452_bstalk",
+        2
+      ]
+    ],
+    "sim_evals": 68,
+    "elapsed_sec": 34.47,
+    "stage_id": "act25side_06"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 10,
+      "n6": 12,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 72,
+      "avg_rarity": 6.0,
+      "clicks": 45,
+      "n_deploy": 10,
+      "n_skill": 35,
+      "n_retreat": 0,
+      "lex_tuple": [
+        12,
+        0,
+        0,
+        12,
+        10,
+        45
+      ]
+    },
+    "after": {
+      "squad_size": 4,
+      "deployed_unique": 4,
+      "n6": 2,
+      "n5": 0,
+      "n4": 2,
+      "n3": 0,
+      "star_sum": 20,
+      "avg_rarity": 5.0,
+      "clicks": 17,
+      "n_deploy": 4,
+      "n_skill": 13,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        0,
+        2,
+        4,
+        4,
+        17
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_4165_ctrail",
+        2
+      ],
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_1038_whitw2",
+        2
+      ],
+      [
+        "char_4204_mantra",
+        3
+      ]
+    ],
+    "sim_evals": 51,
+    "elapsed_sec": 25.11,
+    "stage_id": "act25side_10"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 11,
+      "n5": 1,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 71,
+      "avg_rarity": 5.917,
+      "clicks": 38,
+      "n_deploy": 9,
+      "n_skill": 29,
+      "n_retreat": 0,
+      "lex_tuple": [
+        11,
+        1,
+        0,
+        12,
+        9,
+        38
+      ]
+    },
+    "after": {
+      "squad_size": 4,
+      "deployed_unique": 4,
+      "n6": 2,
+      "n5": 1,
+      "n4": 1,
+      "n3": 0,
+      "star_sum": 21,
+      "avg_rarity": 5.25,
+      "clicks": 19,
+      "n_deploy": 4,
+      "n_skill": 15,
+      "n_retreat": 0,
+      "lex_tuple": [
+        2,
+        1,
+        1,
+        4,
+        4,
+        19
+      ]
+    },
+    "clicks_removed_phase_c": 4,
+    "pruned_squad": [
+      [
+        "char_1015_aglna2",
+        2
+      ],
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_349_chiave",
+        2
+      ],
+      [
+        "char_4146_nymph",
+        3
+      ]
+    ],
+    "sim_evals": 56,
+    "elapsed_sec": 19.46,
+    "stage_id": "act25side_ex04"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 12,
+      "n5": 0,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 72,
+      "avg_rarity": 6.0,
+      "clicks": 27,
+      "n_deploy": 8,
+      "n_skill": 19,
+      "n_retreat": 0,
+      "lex_tuple": [
+        12,
+        0,
+        0,
+        12,
+        8,
+        27
+      ]
+    },
+    "after": {
+      "squad_size": 5,
+      "deployed_unique": 5,
+      "n6": 4,
+      "n5": 0,
+      "n4": 1,
+      "n3": 0,
+      "star_sum": 28,
+      "avg_rarity": 5.6,
+      "clicks": 14,
+      "n_deploy": 5,
+      "n_skill": 9,
+      "n_retreat": 0,
+      "lex_tuple": [
+        4,
+        0,
+        1,
+        5,
+        5,
+        14
+      ]
+    },
+    "clicks_removed_phase_c": 3,
+    "pruned_squad": [
+      [
+        "char_003_kalts",
+        3
+      ],
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_4087_ines",
+        3
+      ],
+      [
+        "char_4146_nymph",
+        3
+      ],
+      [
+        "char_4204_mantra",
+        3
+      ]
+    ],
+    "sim_evals": 56,
+    "elapsed_sec": 22.13,
+    "stage_id": "act25side_ex05"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 9,
+      "n6": 9,
+      "n5": 3,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 69,
+      "avg_rarity": 5.75,
+      "clicks": 27,
+      "n_deploy": 9,
+      "n_skill": 18,
+      "n_retreat": 0,
+      "lex_tuple": [
+        9,
+        3,
+        0,
+        12,
+        9,
+        27
+      ]
+    },
+    "after": {
+      "squad_size": 2,
+      "deployed_unique": 2,
+      "n6": 0,
+      "n5": 1,
+      "n4": 1,
+      "n3": 0,
+      "star_sum": 9,
+      "avg_rarity": 4.5,
+      "clicks": 3,
+      "n_deploy": 2,
+      "n_skill": 1,
+      "n_retreat": 0,
+      "lex_tuple": [
+        0,
+        1,
+        1,
+        2,
+        2,
+        3
+      ]
+    },
+    "clicks_removed_phase_c": 9,
+    "pruned_squad": [
+      [
+        "char_4170_hdbell",
+        2
+      ],
+      [
+        "char_476_blkngt",
+        1
+      ]
+    ],
+    "sim_evals": 28,
+    "elapsed_sec": 7.14,
+    "stage_id": "act26side_01"
+  },
+  {
+    "skipped_not_3star": false,
+    "before": {
+      "squad_size": 12,
+      "deployed_unique": 8,
+      "n6": 10,
+      "n5": 2,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 70,
+      "avg_rarity": 5.833,
+      "clicks": 20,
+      "n_deploy": 8,
+      "n_skill": 12,
+      "n_retreat": 0,
+      "lex_tuple": [
+        10,
+        2,
+        0,
+        12,
+        8,
+        20
+      ]
+    },
+    "after": {
+      "squad_size": 3,
+      "deployed_unique": 3,
+      "n6": 0,
+      "n5": 3,
+      "n4": 0,
+      "n3": 0,
+      "star_sum": 15,
+      "avg_rarity": 5.0,
+      "clicks": 3,
+      "n_deploy": 3,
+      "n_skill": 0,
+      "n_retreat": 0,
+      "lex_tuple": [
+        0,
+        3,
+        0,
+        3,
+        3,
+        3
+      ]
+    },
+    "clicks_removed_phase_c": 0,
+    "pruned_squad": [
+      [
+        "char_4191_tippi",
+        2
+      ],
+      [
+        "char_243_waaifu",
+        2
+      ],
+      [
+        "char_4124_iana",
+        1
+      ]
+    ],
+    "sim_evals": 24,
+    "elapsed_sec": 9.82,
+    "stage_id": "act26side_ex03"
+  }
+]
