@@ -15,7 +15,7 @@ Decides live timing for ALL core Arknights player controls with ZERO operator-ID
     around preserving 0-leak / 0-death 3★ clears.
 
 Presets:
-  - `nano` : d=32, heads=2, layers=1, ff=64
+  - `nano` : d=32, heads=4, layers=2, ff=64
   - `micro`: d=40, heads=4, layers=2, ff=80
   - `tiny` : d=48, heads=4, layers=2, ff=96  [default]
   - `small`: d=64, heads=4, layers=2, ff=128
@@ -84,7 +84,7 @@ NUM_DIRS = 4
 CHECKPOINT_FORMAT = "stonefish-rl-transformer-v3"
 
 MODEL_PRESETS: dict[str, dict[str, Any]] = {
-    "nano": {"d_model": 32, "n_heads": 2, "n_layers": 1, "dim_ff": 64},
+    "nano": {"d_model": 32, "n_heads": 4, "n_layers": 2, "dim_ff": 64},
     "micro": {"d_model": 40, "n_heads": 4, "n_layers": 2, "dim_ff": 80},
     "tiny": {"d_model": 48, "n_heads": 4, "n_layers": 2, "dim_ff": 96},
     "small": {"d_model": 64, "n_heads": 4, "n_layers": 2, "dim_ff": 128},
