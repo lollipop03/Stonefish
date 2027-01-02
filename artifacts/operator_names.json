@@ -1614,6 +1614,11 @@
   "en": "Tin Man",
   "cn": "锡人"
  },
+ "char_4152_morphs": {
+  "kr": "",
+  "en": "Morpheus",
+  "cn": "莫菲丝"
+ },
  "char_4155_talr": {
   "kr": "피구리노",
   "en": "Figurino",
@@ -1885,7 +1890,7 @@
   "cn": "可露希尔"
  },
  "char_4229_aphris": {
-  "kr": "",
+  "kr": "아프리사",
   "en": "Aphrissa",
   "cn": "谬因"
  },
@@ -1895,7 +1900,7 @@
   "cn": "极光"
  },
  "char_4230_mcnist": {
-  "kr": "",
+  "kr": "메커니스트",
   "en": "Mechanist",
   "cn": "机械师"
  },
@@ -1910,7 +1915,7 @@
   "cn": "旅骨"
  },
  "char_4234_pedro": {
-  "kr": "",
+  "kr": "페드로",
   "en": "Pedro",
   "cn": "佩德洛"
  },
@@ -1933,6 +1938,16 @@
   "kr": "블레미샤인",
   "en": "Blemishine",
   "cn": "瑕光"
+ },
+ "char_4240_roland": {
+  "kr": "",
+  "en": "Roland",
+  "cn": "罗兰"
+ },
+ "char_4241_renatu": {
+  "kr": "",
+  "en": "Renature",
+  "cn": "初旬"
  },
  "char_4244_tocka": {
   "kr": "",

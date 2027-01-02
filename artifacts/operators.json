@@ -1385,7 +1385,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -4400,18 +4400,21 @@
     "range_back_reach": 0,
     "range_has_blind_spot": 0.0,
     "modules": {
-      "count": 1,
+      "count": 2,
       "equip_ids": [
-        "uniequip_002_reed2"
+        "uniequip_002_reed2",
+        "uniequip_003_reed2"
       ],
       "names": [
-        "'붉은 용에게 주는 화관'"
+        "'붉은 용에게 주는 화관'",
+        "'나만의 작은 공간'"
       ],
       "type_names": [
-        "INC-X"
+        "INC-X",
+        "INC-Y"
       ],
       "best_hp_bonus": 160.0,
-      "best_atk_bonus": 50.0,
+      "best_atk_bonus": 67.0,
       "best_def_bonus": 0.0,
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
@@ -4602,7 +4605,7 @@
     "talents": [
       {
         "name": "화흔",
-        "description": "적에게 대미지를 입히면 30% 확률로 화흔 효과 부여: 공격력 -22%(+2), [마법 취약] 32%(+2), 6초간 지속, 중첩 불가",
+        "description": "적에게 대미지를 입히면 30% 확률로 화흔 효과 부여: 공격력 -22%(+2%), [마법 취약] 32%(+2%), 6초간 지속, 중첩 불가",
         "blackboard": {
           "prob": 0.3,
           "atk": -0.22,
@@ -4614,7 +4617,7 @@
       },
       {
         "name": "눈부심",
-        "description": "아군을 치료할 때 자신에게도 55%(+5)의 치료 효과 적용",
+        "description": "아군을 치료할 때 자신에게도 55%(+5%)의 치료 효과 적용",
         "blackboard": {
           "scale": 0.55
         }
@@ -4679,7 +4682,7 @@
       "cap_summon": 0.0,
       "cap_stealth_reveal": 0.0,
       "cap_survivability_kit": 0.0,
-      "module_count": 1.0
+      "module_count": 2.0
     },
     "phases": [
       {
@@ -5592,7 +5595,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격 딜레이 증가, 저지하고 있는 모든 적 동시 공격, 공격력 +260%, 최대 HP +200%, HP 비율이 자신과 같거나 높은 적 공격 시 공격력의 70%에 해당하는 추가 물리 대미지를 입히며, 아닐 경우 자신의 HP가 3% 감소",
+        "description": "공격 딜레이 증가, 저지 중인 모든 적을 동시에 공격, 공격력 +260%, 최대 HP +200%, HP 비율이 자신과 같거나 높은 적 공격 시 공격력의 70%에 해당하는 추가 물리 대미지를 입히며, 아닐 경우 자신의 HP가 3% 감소",
         "blackboard": {
           "atk": 2.6,
           "max_hp": 2.0,
@@ -5625,7 +5628,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -6165,7 +6168,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -7648,7 +7651,7 @@
         "uniequip_002_texas"
       ],
       "names": [
-        "외근용 개인 보급 팩"
+        "외근용 개인 보급팩"
       ],
       "type_names": [
         "SOL-Y"
@@ -10450,7 +10453,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격력 +120%, 방어력 +40%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격",
+        "description": "공격력 +120%, 방어력 +40%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 1.2,
           "def": 0.4,
@@ -10481,7 +10484,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -10535,7 +10538,7 @@
       "max_atk_multiplier": 2.2,
       "max_target_count": 1.0,
       "peak_skill_dps": 2304.0,
-      "peak_skill_total_dps": 2816.0,
+      "peak_skill_total_dps": 2304.0,
       "has_manual_skill": 0.0,
       "has_auto_skill": 1.0,
       "has_passive_skill": 1.0,
@@ -10773,7 +10776,7 @@
         "range_id": "3-18",
         "range_tiles": 14,
         "override_token_id": null,
-        "description": "공중 유닛 +3, 공격 범위 확대, 공격력 +120%, 공중 유닛을 사용하여 무작위로 적을 지정해 공격, 공중 유닛이 공격 시 10% 확률로 목표에 1초간 공포 효과 부여 공중 유닛은 목표 지정 후 목표가 쓰러지면 다시 지정, 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공중 유닛 +3, 공격 범위 확대, 공격력 +120%, 공중 유닛을 사용하여 무작위로 적을 지정해 공격, 공중 유닛이 공격 시 10% 확률로 목표에 1초간 공포 효과 부여 공중 유닛은 목표 지정 후 목표가 쓰러지면 다시 목표 지정, 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 1.2,
           "attack@cnt": 3.0,
@@ -10831,7 +10834,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공중 유닛 +2, 공격력 +80%, 특별한 형태의 공중 유닛을 사용하여 산개시키고, 전장 전체에 있는 비교적 가까운 적을 각자 추격, 추격 후 목표에게 3초간 공포 효과 부여, 공중 유닛 주변 적의 이동 속도 -50%, 초당 공격력의 120%에 해당하는 마법 대미지를 입힘(중첩 불가) 공중 유닛은 목표 지정 후 목표가 쓰러지면 다시 지정, 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공중 유닛 +2, 공격력 +80%, 특별한 형태의 공중 유닛을 사용하여 산개시키고, 전장 전체에 있는 비교적 가까운 적을 각자 추격, 추격 후 목표에게 3초간 공포 효과 부여, 공중 유닛 주변 적의 이동 속도 -50%, 초당 공격력의 120%에 해당하는 마법 대미지를 입힘(중첩 불가) 공중 유닛은 목표 지정 후 목표가 쓰러지면 다시 목표 지정, 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 0.8,
           "attack@cnt": 2.0,
@@ -11864,18 +11867,21 @@
     "range_back_reach": 0,
     "range_has_blind_spot": 0.0,
     "modules": {
-      "count": 1,
+      "count": 2,
       "equip_ids": [
-        "uniequip_002_blaze2"
+        "uniequip_002_blaze2",
+        "uniequip_003_blaze2"
       ],
       "names": [
-        "간절한 희망"
+        "간절한 희망",
+        "소통 도우미"
       ],
       "type_names": [
-        "PRI-X"
+        "PRI-X",
+        "PRI-Y"
       ],
-      "best_hp_bonus": 0.0,
-      "best_atk_bonus": 82.0,
+      "best_hp_bonus": 120.0,
+      "best_atk_bonus": 87.0,
       "best_def_bonus": 25.0,
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
@@ -12077,7 +12083,7 @@
       },
       {
         "name": "절망 속 재점화",
-        "description": "쓰러지면 6000의 보호막 획득, 쓰러져 있는 동안 공격할 수 없고 치료받을 수 없으며, 초당 최대 HP의 3.5%(+0.5%) 회복, HP 전부 회복 후 부활하고 주변 적을 5초간 기절시킴",
+        "description": "쓰러지면 6000의 보호막 획득, 쓰러져 있는 동안 공격할 수 없고 치료받을 수 없으며, 초당 최대 HP의 3.5%(+0.5%) 회복, HP 전부 회복 후 부활 및 주변 적을 5초간 기절시킴",
         "blackboard": {
           "hp_recovery_per_sec_by_max_hp_ratio": 0.035,
           "stun": 5.0,
@@ -12144,7 +12150,7 @@
       "cap_summon": 0.0,
       "cap_stealth_reveal": 0.0,
       "cap_survivability_kit": 1.0,
-      "module_count": 1.0
+      "module_count": 2.0
     },
     "phases": [
       {
@@ -13610,7 +13616,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "방패를 투척, 자신은 공격력 90%의 3연 공격으로 저지하고 있는 모든 적 공격, 방패는 호시구마 더 브리처의 주변을 1바퀴 회전. 방패가 적과 부딪히면 목표를 정지시키고, 0.5초마다 목표에게 공격력의 130%에 해당하는 마법 대미지를 입히며, 자신은 방패가 입힌 대미지의 15%에 해당하는 HP 회복",
+        "description": "방패를 투척, 자신은 공격력 90%의 3연 공격으로 저지 중인 모든 적을 동시에 공격, 방패는 호시구마 더 브리처의 주변을 1바퀴 회전. 방패가 적과 부딪히면 목표를 정지시키고, 0.5초마다 목표에게 공격력의 130%에 해당하는 마법 대미지를 입히며, 자신은 방패가 입힌 대미지의 15%에 해당하는 HP 회복",
         "blackboard": {
           "attack@atk_scale": 0.9,
           "shield_atk_scale": 1.3,
@@ -13643,7 +13649,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -15623,7 +15629,7 @@
         "range_id": "2-2",
         "range_tiles": 3,
         "override_token_id": null,
-        "description": "배치 코스트 20 소모, 공격 딜레이 증가, 5연 공격과 10연 공격을 교대로 사용하여 저지하고 있는 모든 적 동시에 공격, 공격 1회당 공격력의 35%에 해당하는 마법 대미지를 입힘 5회 충전 가능",
+        "description": "배치 코스트 20 소모, 공격 딜레이 증가, 5연 공격과 10연 공격을 교대로 사용하여 저지 중인 모든 적을 동시에 공격, 공격 1회당 공격력의 35%에 해당하는 마법 대미지를 입힘 5회 충전 가능",
         "blackboard": {
           "attack@atk_magic": 0.35,
           "base_attack_time": 1.0,
@@ -15655,7 +15661,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -15772,7 +15778,7 @@
       "max_atk_multiplier": 2.0,
       "max_target_count": 1.0,
       "peak_skill_dps": 1266.18,
-      "peak_skill_total_dps": 2532.35,
+      "peak_skill_total_dps": 1266.18,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -21011,7 +21017,7 @@
     ],
     "talents": [
       {
-        "name": "방어력 상승",
+        "name": "방어력 증가",
         "description": "방어력 +10%",
         "blackboard": {
           "def": 0.1
@@ -21972,7 +21978,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -25910,7 +25916,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -29025,7 +29031,7 @@
       },
       {
         "name": "홈 어드밴티지",
-        "description": "메인 에피소드 [천둥 속의 고요]에서, 배치 가능 인원수를 소모하지 않음",
+        "description": "메인 에피소드 [천둥 속의 고요]에서, 배치 인원수를 소모하지 않음",
         "blackboard": {}
       }
     ],
@@ -30561,7 +30567,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "저지 가능 수 -1, 공격 딜레이 소폭 증가, 공격력 +150%, 공격할 때마다 최대 HP의 10%만큼 HP 회복, 저지하고 있는 모든 적 동시에 공격",
+        "description": "저지 가능 수 -1, 공격 딜레이 소폭 증가, 공격력 +150%, 공격할 때마다 최대 HP의 10%만큼 HP 회복, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 1.5,
           "base_attack_time": 0.4,
@@ -30593,7 +30599,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -30647,7 +30653,7 @@
       "max_atk_multiplier": 2.5,
       "max_target_count": 1.0,
       "peak_skill_dps": 1087.5,
-      "peak_skill_total_dps": 2175.0,
+      "peak_skill_total_dps": 1087.5,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -35605,7 +35611,7 @@
     ],
     "talents": [
       {
-        "name": "공격력 상승",
+        "name": "공격력 증가",
         "description": "공격력 +8%",
         "blackboard": {
           "atk": 0.08
@@ -40042,7 +40048,7 @@
         "is_invulnerable": false,
         "can_attack": true,
         "dps_raw": 548.67,
-        "description": "저지하고 있는 모든 적 동시 공격"
+        "description": "저지 중인 모든 적을 동시에 공격"
       }
     ],
     "skills": [
@@ -40610,7 +40616,7 @@
     "talents": [
       {
         "name": "지과위무",
-        "description": "일반 공격 시 25%(+2%) 확률로 2.5초간 총웨의 공격 대미지가 70%(+5%)로 증가",
+        "description": "일반 공격 시 25%(+2%) 확률로 2.5초간 총웨가 대상에게 입히는 대미지가 70%(+5%) 증가",
         "blackboard": {
           "prob": 0.25,
           "damage_scale": 1.7,
@@ -43159,7 +43165,7 @@
     ],
     "talents": [
       {
-        "name": "공격력 상승",
+        "name": "공격력 증가",
         "description": "공격력 +8%",
         "blackboard": {
           "atk": 0.08
@@ -43391,7 +43397,7 @@
     ],
     "talents": [
       {
-        "name": "최대 HP 상승",
+        "name": "최대 HP 증가",
         "description": "최대 HP +12%",
         "blackboard": {
           "max_hp": 0.12
@@ -44964,7 +44970,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
@@ -45996,7 +46002,7 @@
         "range_id": "0-1",
         "range_tiles": 1,
         "override_token_id": null,
-        "description": "공격 거리 감소, 공격력 및 방어력 +80%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격",
+        "description": "공격 거리 감소, 공격력 및 방어력 +80%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 0.8,
           "def": 0.8,
@@ -46027,7 +46033,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -46080,7 +46086,7 @@
       "max_atk_multiplier": 1.8,
       "max_target_count": 1.0,
       "peak_skill_dps": 993.6,
-      "peak_skill_total_dps": 1987.2,
+      "peak_skill_total_dps": 993.6,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -47328,7 +47334,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -48650,7 +48656,7 @@
     ],
     "talents": [
       {
-        "name": "공격력 상승",
+        "name": "공격력 증가",
         "description": "공격력 +8%",
         "blackboard": {
           "atk": 0.08
@@ -48827,7 +48833,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격 고지대 위치에 배치 가능",
+    "trait_description": "저지 중인 모든 적을 동시에 공격 고지대 위치에 배치 가능",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -50286,7 +50292,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": "token_10005_mgllan_drone1",
-        "description": "패시브 효과: 자신과 드론 공격 범위 내 적이 3초마다 1초",
+        "description": "패시브 효과: 자신과 드론 공격 범위 내 적이 3초마다 1초간 정지 액티브 효과: 정지 효과가 2.5초간 속박 효과로 변경 스킬 종료 시 모든 드론 회수",
         "blackboard": {
           "attack@interval": 3.0,
           "attack@frozen_duration": 2.5,
@@ -50499,7 +50505,7 @@
       "cap_elemental": 0.0,
       "cap_healing": 0.0,
       "cap_aoe": 0.0,
-      "cap_crowd_control": 0.0,
+      "cap_crowd_control": 1.0,
       "cap_slow": 1.0,
       "cap_debuff": 0.0,
       "cap_buff_support": 1.0,
@@ -52835,7 +52841,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격력 +80%, 저지하고 있는 모든 적 동시에 공격",
+        "description": "공격력 +80%, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 0.8
         },
@@ -52864,7 +52870,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -52918,7 +52924,7 @@
       "max_atk_multiplier": 1.8,
       "max_target_count": 1.0,
       "peak_skill_dps": 729.0,
-      "peak_skill_total_dps": 2187.0,
+      "peak_skill_total_dps": 729.0,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -53856,7 +53862,7 @@
         "range_id": "0-1",
         "range_tiles": 1,
         "override_token_id": null,
-        "description": "초기 상태와 다음 상태 간 전환 가능: 방어력 -20%, 공격 거리 감소, 공격력 +80%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격, 초당 최대 HP의 7%만큼 HP 회복",
+        "description": "초기 상태와 다음 상태 간 전환 가능: 방어력 -20%, 공격 거리 감소, 공격력 +80%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격, 초당 최대 HP의 7%만큼 HP 회복",
         "blackboard": {
           "atk": 0.8,
           "def": -0.2,
@@ -53888,7 +53894,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -54245,7 +54251,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "제1재능 효과가 2배로 증가. 공격력 +60%, 공격 범위 +1, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격",
+        "description": "제1재능 효과가 2배로 증가. 공격력 +60%, 공격 범위 +1, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "talent_scale": 2.0,
           "atk": 0.6,
@@ -54277,7 +54283,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -54333,7 +54339,7 @@
       "max_atk_multiplier": 1.6,
       "max_target_count": 1.0,
       "peak_skill_dps": 1012.5,
-      "peak_skill_total_dps": 3037.5,
+      "peak_skill_total_dps": 1012.5,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -55201,7 +55207,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격력 +80%, 방어력 +80%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격",
+        "description": "공격력 +80%, 방어력 +80%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 0.8,
           "def": 0.8,
@@ -55232,7 +55238,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -55287,7 +55293,7 @@
       "max_atk_multiplier": 1.8,
       "max_target_count": 1.0,
       "peak_skill_dps": 980.53,
-      "peak_skill_total_dps": 1961.05,
+      "peak_skill_total_dps": 980.53,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -55757,7 +55763,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격 고지대 위치에 배치 가능",
+    "trait_description": "저지 중인 모든 적을 동시에 공격 고지대 위치에 배치 가능",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -56617,7 +56623,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -56679,7 +56685,7 @@
     ],
     "talents": [
       {
-        "name": "HP & 공격력 상승",
+        "name": "HP & 공격력 증가",
         "description": "최대 HP +8%(+2%), 공격력 +8%(+2%)",
         "blackboard": {
           "atk": 0.08,
@@ -57553,7 +57559,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "아군 유닛의 HP 회복, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "아군 유닛의 HP 회복, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -57710,7 +57716,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "적 1명 저지 가능, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "적 1명 저지 가능, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -59368,7 +59374,7 @@
         "range_id": "3-1",
         "range_tiles": 10,
         "override_token_id": null,
-        "description": "공격 범위 확대, 대미지 유형이 마법 대미지로 변경, 공격 시 주변 8칸의 아군이 저지하고 있는 모든 적에게 공격력의 170%에 해당하는 마법 대미지를 추가로 입힘 (근거리 공격으로 간주)",
+        "description": "공격 범위 확대, 대미지 유형이 마법 대미지로 변경, 공격 시 주변 8칸의 아군이 저지 중인 모든 적에게 공격력의 170%에 해당하는 마법 대미지를 추가로 입힘 (근거리 공격으로 간주)",
         "blackboard": {
           "attack@atk_scale": 1.0,
           "atk_scale": 1.7
@@ -59398,7 +59404,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -62353,7 +62359,7 @@
         "range_id": "x-1",
         "range_tiles": 13,
         "override_token_id": null,
-        "description": "스킬 발동 시 행동 불가, 10초간 대미지를 받지 않으며, 주변 적의 이동 속도 -60%. 해당 상태 종료 후 주변의 지상 적을 5초간 기절시킴, 공격 딜레이 감소, 공격력 +140%, 방어력 +80%, 저지하고 있는 모든 적 공격",
+        "description": "스킬 발동 시 행동 불가, 10초간 대미지를 받지 않으며, 주변 적의 이동 속도 -60%. 해당 상태 종료 후 주변의 지상 적을 5초간 기절시킴, 공격 딜레이 감소, 공격력 +140%, 방어력 +80%, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 1.4,
           "def": 0.8,
@@ -62388,7 +62394,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -63720,7 +63726,7 @@
         "range_id": "3-3",
         "range_tiles": 12,
         "override_token_id": null,
-        "description": "공격 범위 확대, 공격력 +70%, 공중 유닛을 사용하여 적을 지정해 공격, 자신과 공중 유닛이 27% 확률로 적을 1초간 기절시킴 공중 유닛은 목표 지정 후 목표가 쓰러지거나, 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공격 범위 확대, 공격력 +70%, 공중 유닛을 사용하여 적을 지정해 공격, 자신과 공중 유닛이 27% 확률로 적을 1초간 기절시킴 공중 유닛은 목표 지정 후 목표가 쓰러지거나 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 0.7,
           "attack@prob": 0.27,
@@ -68992,7 +68998,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
@@ -69311,7 +69317,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -70153,7 +70159,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "스킬 지속 시간 동안 점진적으로 배치 코스트 20 획득, 공격 딜레이 약간 증가, 공격 거리 +1, 공격력 +130%, 저지하고 있는 모든 적 동시에 공격, 목표의 HP가 절반 미만일 시 추가로 1회 공격",
+        "description": "스킬 지속 시간 동안 점진적으로 배치 코스트 20 획득, 공격 딜레이 약간 증가, 공격 거리 +1, 공격력 +130%, 저지 중인 모든 적을 동시에 공격, 목표의 HP가 절반 미만일 시 추가로 1회 공격",
         "blackboard": {
           "atk": 1.3,
           "cost": 1.0,
@@ -70188,7 +70194,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -72307,7 +72313,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격을 진행하지 않으며, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공격을 진행하지 않으며, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -72502,7 +72508,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격력 +40%, 공격 속도 +50 공중 유닛은 목표 지정 후 목표가 쓰러지거나, 공중 유닛이 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격력 +40%, 공격 속도 +50 공중 유닛은 목표 지정 후 목표가 쓰러지거나 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 0.4,
           "attack_speed": 50.0,
@@ -72559,7 +72565,7 @@
         "range_id": "3-18",
         "range_tiles": 14,
         "override_token_id": null,
-        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격 범위 확대, 공격력 +60% 공중 유닛은 목표 지정 후 목표가 쓰러지거나, 공중 유닛이 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀 무한 지속",
+        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격 범위 확대, 공격력 +60% 공중 유닛은 목표 지정 후 목표가 쓰러지거나 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀 무한 지속",
         "blackboard": {
           "atk": 0.6,
           "attack@cnt": 1.0
@@ -72615,7 +72621,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격 중지, 공중 유닛 +2, 공중 유닛을 사용하여 적을 지정해 공격, 공격 범위가 전장 전체로 확대, 공격력 +80%, 공중 유닛의 공격이 적을 0.5초간 정지시킴 공중 유닛은 목표 지정 후 목표가 쓰러지거나, 공중 유닛이 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공격 중지, 공중 유닛 +2, 공중 유닛을 사용하여 적을 지정해 공격, 공격 범위가 전장 전체로 확대, 공격력 +80%, 공중 유닛의 공격이 적을 0.5초간 정지시킴 공중 유닛은 목표 지정 후 목표가 쓰러지거나 자폭, 또는 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 0.8,
           "attack@cnt": 2.0,
@@ -74937,7 +74943,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": "token_10012_rosmon_shield",
-        "description": "공격 딜레이 감소, 공격력 +75%, 동시에 목표 2개 공격, 단 저지하고 있는 적만 해당, 공격 범위 내 지상에 전술 장비 2개 배치 (배치 후 주변 적 3초간 기절, 저지당한 적의 방어력 -160)",
+        "description": "공격 딜레이 감소, 공격력 +75%, 동시에 목표 2개 공격, 단 저지 중인 적만 해당, 공격 범위 내 지상에 전술 장비 2개 배치 (배치 후 주변 적 3초간 기절, 저지당한 적의 방어력 -160)",
         "blackboard": {
           "base_attack_time": -0.5,
           "atk": 0.75,
@@ -75496,7 +75502,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공중 유닛 우선 공격, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공중 유닛 우선 공격, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -76691,7 +76697,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격 고지대 위치에 배치 가능",
+    "trait_description": "저지 중인 모든 적을 동시에 공격 고지대 위치에 배치 가능",
     "trait_blackboard": {},
     "tokens": [
       {
@@ -77957,7 +77963,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격력 +55%, 자신과 공중 유닛이 22% 확률로 적에게 2.5초간 냉기 효과 부여 공중 유닛은 목표 지정 후 목표가 쓰러지거나, 스킬이 종료되면 오퍼레이터에게 복귀",
+        "description": "공중 유닛 +1, 공중 유닛을 사용하여 적을 지정해 공격, 공격력 +55%, 자신과 공중 유닛이 22% 확률로 적에게 2.5초간 냉기 효과 부여 공중 유닛은 목표 지정 후 목표가 쓰러지거나 스킬이 종료되면 오퍼레이터에게 복귀",
         "blackboard": {
           "atk": 0.55,
           "attack@cnt": 1.0,
@@ -80470,7 +80476,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격 딜레이 많이 감소, 최대 HP +50%, 저지하고 있는 모든 적 동시에 공격",
+        "description": "공격 딜레이 많이 감소, 최대 HP +50%, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "base_attack_time": -0.45,
           "max_hp": 0.5
@@ -80500,7 +80506,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -80917,7 +80923,7 @@
         "range_id": "2-2",
         "range_tiles": 3,
         "override_token_id": null,
-        "description": "스킬 발동 즉시 배치 코스트 9 획득, 공격 거리 +1, 공격력 +110%, 공격 속도가 +180에서 +0까지 점차 감소, 저지하고 있는 모든 적 동시에 공격, 공격할 때마다 적을 0.2초간 기절시킴 스킬 지속 시간 동안 적을 처치할 경우, 스킬 종료 후 다음 스킬 발동 전까지 위장 효과 획득",
+        "description": "스킬 발동 즉시 배치 코스트 9 획득, 공격 거리 +1, 공격력 +110%, 공격 속도가 +180에서 +0까지 점차 감소, 저지 중인 모든 적을 동시에 공격, 공격할 때마다 적을 0.2초간 기절시킴 스킬 지속 시간 동안 적을 처치할 경우, 스킬 종료 후 다음 스킬 발동 전까지 위장 효과 획득",
         "blackboard": {
           "cost": 9.0,
           "atk": 1.1,
@@ -80949,7 +80955,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -82514,7 +82520,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격 고지대 위치에 배치 가능",
+    "trait_description": "저지 중인 모든 적을 동시에 공격 고지대 위치에 배치 가능",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -83731,7 +83737,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격 속도 +80, 공중 유닛으로 지정된 적을 공격 과부하: 특성 중의 공중 유닛 최대 대미지가 2배로 증가, 공격력 +50%, 스킬 종료 후 과부하 지속 시간만큼 기절 공중 유닛은 적을 지정한 뒤 적을 처치 또는 스킬이 종료되어야 오퍼레이터에게 복귀, 수동 종료 가능",
+        "description": "공격 속도 +80, 공중 유닛으로 지정된 적을 공격 과부하: 특성 중의 공중 유닛 최대 대미지가 2배로 증가, 공격력 +50%, 스킬 종료 후 과부하 지속 시간만큼 기절 공중 유닛은 목표 지정 후 목표가 쓰러지거나 스킬이 종료되면 오퍼레이터에게 복귀, 수동 종료 가능",
         "blackboard": {
           "atk": 0.5,
           "attack_speed": 80.0,
@@ -89254,7 +89260,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -90701,7 +90707,7 @@
         "range_id": "x-5",
         "range_tiles": 5,
         "override_token_id": null,
-        "description": "초기 상태와 다음 상태 간 전환 가능: 공격 범위가 주변 4칸으로 변경, 공격 속도 +40, 물리 회피 +45%, 저지하고 있는 모든 적 동시에 공격",
+        "description": "초기 상태와 다음 상태 간 전환 가능: 공격 범위가 주변 4칸으로 변경, 공격 속도 +40, 물리 회피 +45%, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "prob": 0.45,
           "attack_speed": 40.0
@@ -90731,7 +90737,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -90822,7 +90828,7 @@
       "max_atk_multiplier": 1.7,
       "max_target_count": 1.0,
       "peak_skill_dps": 952.0,
-      "peak_skill_total_dps": 1560.0,
+      "peak_skill_total_dps": 952.0,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -91447,7 +91453,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": "token_10027_ironmn_pile2",
-        "description": "해당 스킬 선택 시 장치가 오퍼레이터 1명의 SP를 3.5초마다 +1 스킬 발동 시 공격력 +60%, 방어력 +60%, 저지하고 있는 모든 적 동시 공격, 장치가 2초마다 목표의 SP +1 상태로 강화, 단 장치의 HP 소모가 2배로 증가 스킬 종료 시 장치 1대 획득",
+        "description": "해당 스킬 선택 시 장치가 오퍼레이터 1명의 SP를 3.5초마다 +1 스킬 발동 시 공격력 +60%, 방어력 +60%, 저지 중인 모든 적을 동시에 공격, 장치가 2초마다 목표의 SP +1 상태로 강화, 단 장치의 HP 소모가 2배로 증가 스킬 종료 시 장치 1대 획득",
         "blackboard": {
           "atk": 0.6,
           "def": 0.6,
@@ -91478,7 +91484,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -91595,7 +91601,7 @@
       "max_atk_multiplier": 2.0,
       "max_target_count": 1.0,
       "peak_skill_dps": 1014.98,
-      "peak_skill_total_dps": 1350.4,
+      "peak_skill_total_dps": 1014.98,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -91743,7 +91749,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "작은 범위 내 지상 적에게 물리 대미지를 2회 입히며(2회차부터는 여진으로써 대미지가 공격력의 절반으로 감소), 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "작은 범위 내 지상 적에게 물리 대미지를 2회 입히며(2회차부터는 여진으로써 대미지가 공격력의 절반으로 감소), 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {
       "attack@append_atk_scale": 0.5
     },
@@ -93646,7 +93652,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -94356,7 +94362,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -94737,7 +94743,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격을 진행하지 않으며, 범위 내 모든 아군의 HP를 초당 자신 공격력의 10%만큼 회복, 자신은 격려의 영향을 받지 않음, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공격을 진행하지 않으며, 범위 내 모든 아군의 HP를 초당 자신 공격력의 10%만큼 회복, 자신은 격려의 영향을 받지 않음, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {
       "atk_to_hp_recovery_ratio": 0.1
     },
@@ -94897,7 +94903,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "적 3명 저지 가능, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "적 3명 저지 가능, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -95141,7 +95147,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격력 +40%, 방어력 +160%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격, 공격할 때마다 20% 확률로 150% 공격력의 2연 공격으로 변경, 목표의 공격 속도 40 탈취 (최대 40, 스킬 종료 또는 비비아나가 퇴각할 때까지 지속)",
+        "description": "공격력 +40%, 방어력 +160%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격, 공격할 때마다 20% 확률로 150% 공격력의 2연 공격으로 변경, 목표의 공격 속도 40 탈취 (최대 40, 스킬 종료 또는 비비아나가 퇴각할 때까지 지속)",
         "blackboard": {
           "atk": 0.4,
           "def": 1.6,
@@ -95177,7 +95183,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -95301,7 +95307,7 @@
       "max_atk_multiplier": 2.1,
       "max_target_count": 1.0,
       "peak_skill_dps": 2355.79,
-      "peak_skill_total_dps": 3298.11,
+      "peak_skill_total_dps": 2355.79,
       "has_manual_skill": 1.0,
       "has_auto_skill": 1.0,
       "has_passive_skill": 0.0,
@@ -98418,7 +98424,7 @@
         "range_id": "1-4",
         "range_tiles": 6,
         "override_token_id": null,
-        "description": "전방 범위 내 최대 6명의 지상 적에게 2회 참격 시전, 저지하고 있는 적 공격 시 참격이 3회로 변경, 재능의 발동 확률이 100%로 증가, 참격 1회당 공격력의 310%에 해당하는 물리 대미지를 입힘 2회 충전 가능",
+        "description": "전방 범위 내 최대 6명의 지상 적에게 2회 참격 시전, 저지 중인 적 공격 시 참격이 3회로 변경, 재능의 발동 확률이 100%로 증가, 참격 1회당 공격력의 310%에 해당하는 물리 대미지를 입힘 2회 충전 가능",
         "blackboard": {
           "dot_scale": 3.1,
           "max_target": 6.0,
@@ -99866,7 +99872,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "즉시 현재 HP의 50% 감소, 최대 HP의 120%에 해당하는 보호막 획득, 공격력 +170%, 저지 가능 수 +1, 저지하고 있는 모든 적 동시에 공격 보호막은 최대 HP의 2배까지 중첩되며, 스킬 종료 후 점진적으로 감소",
+        "description": "즉시 현재 HP의 50% 감소, 최대 HP의 120%에 해당하는 보호막 획득, 공격력 +170%, 저지 가능 수 +1, 저지 중인 모든 적을 동시에 공격 보호막은 최대 HP의 2배까지 중첩되며, 스킬 종료 후 점진적으로 감소",
         "blackboard": {
           "atk": 1.7,
           "hp_ratio": 0.5,
@@ -99900,7 +99906,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -100026,7 +100032,7 @@
       "max_atk_multiplier": 2.7,
       "max_target_count": 1.0,
       "peak_skill_dps": 1845.0,
-      "peak_skill_total_dps": 3690.0,
+      "peak_skill_total_dps": 1845.0,
       "has_manual_skill": 1.0,
       "has_auto_skill": 1.0,
       "has_passive_skill": 0.0,
@@ -101571,7 +101577,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -102532,7 +102538,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
@@ -103702,7 +103708,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 시 마법 대미지를 입히며, 원소 손상을 입힐 수 있음, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공격 시 마법 대미지를 입히며, 원소 손상을 입힐 수 있음, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -106609,7 +106615,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [
       {
@@ -106869,8 +106875,8 @@
       "skill_range_expansion": 5.0,
       "max_atk_multiplier": 3.6,
       "max_target_count": 2.0,
-      "peak_skill_dps": 3799.3,
-      "peak_skill_total_dps": 22795.78,
+      "peak_skill_dps": 2374.56,
+      "peak_skill_total_dps": 5144.88,
       "has_manual_skill": 1.0,
       "has_auto_skill": 1.0,
       "has_passive_skill": 0.0,
@@ -110370,7 +110376,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "저지하고 있는 모든 적 동시에 공격",
+    "trait_description": "저지 중인 모든 적을 동시에 공격",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [
@@ -110772,7 +110778,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "공격 딜레이 소폭 증가, 공격력 +180%, 스킬 지속 시간 동안 저지하고 있는 적을 전부 기절시킴",
+        "description": "공격 딜레이 소폭 증가, 공격력 +180%, 스킬 지속 시간 동안 저지 중인 적을 전부 기절시킴",
         "blackboard": {
           "atk": 1.8,
           "base_attack_time": 0.4
@@ -112885,7 +112891,7 @@
         "range_id": "x-4",
         "range_tiles": 9,
         "override_token_id": null,
-        "description": "공격 범위 변경, 스킬 발동 시 재구성체의 위치로 이동, 공격력 +330%, 공격 딜레이 감소, 저지 가능 수 +2, 최대 HP +5000, 초당 HP 80 감소, 저지하고 있는 모든 적 동시에 공격, 대미지 유형이 트루 대미지로 변경, 공격 시 자신은 공격력의 50%에 해당하는 HP 회복 스킬 종료 또는 치명상을 입을 시 초기 위치로 복귀",
+        "description": "공격 범위 변경, 스킬 발동 시 재구성체의 위치로 이동, 공격력 +330%, 공격 딜레이 감소, 저지 가능 수 +2, 최대 HP +5000, 초당 HP 80 감소, 저지 중인 모든 적을 동시에 공격, 대미지 유형이 트루 대미지로 변경, 공격 시 자신은 공격력의 50%에 해당하는 HP 회복 스킬 종료 또는 치명상을 입을 시 초기 위치로 복귀",
         "blackboard": {
           "atk": 3.3,
           "damage_per_second": 80.0,
@@ -112919,7 +112925,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -112981,7 +112987,7 @@
       "max_atk_multiplier": 4.3,
       "max_target_count": 1.0,
       "peak_skill_dps": 1755.66,
-      "peak_skill_total_dps": 5266.98,
+      "peak_skill_total_dps": 4059.96,
       "has_manual_skill": 1.0,
       "has_auto_skill": 1.0,
       "has_passive_skill": 0.0,
@@ -114526,7 +114532,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 7.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
@@ -115163,7 +115169,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "적 2명 저지 가능, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "적 2명 저지 가능, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
@@ -119038,7 +119044,7 @@
         "range_id": "x-4",
         "range_tiles": 9,
         "override_token_id": null,
-        "description": "스킬 발동 시 자신 주변의 지상 적에게 5초간 전율 효과 부여, 공격력 +150%, 방어력 +50%, 저지하고 있는 모든 적 동시에 공격",
+        "description": "스킬 발동 시 자신 주변의 지상 적에게 5초간 전율 효과 부여, 공격력 +150%, 방어력 +50%, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {
           "atk": 1.5,
           "not_combat": 5.0,
@@ -119069,7 +119075,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -119122,7 +119128,7 @@
       "max_atk_multiplier": 2.5,
       "max_target_count": 1.0,
       "peak_skill_dps": 1351.56,
-      "peak_skill_total_dps": 4054.69,
+      "peak_skill_total_dps": 1351.56,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -119780,7 +119786,7 @@
     "talents": [
       {
         "name": "선봉의 검술",
-        "description": "회피 시 다음 공격이 2연 공격으로 변경, 저지하고 있는 모든 적 동시 공격",
+        "description": "회피 시 다음 공격이 2연 공격으로 변경, 저지 중인 모든 적을 동시에 공격",
         "blackboard": {}
       },
       {
@@ -120393,7 +120399,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": "token_10059_nasti_nstdef",
-        "description": "해당 스킬 선택 시 장치가 전방 오퍼레이터의 방어력 증가 공격력 +80%, 방어력 +80%, 저지하고 있는 모든 적 동시에 공격, 장치 효과가 전방 오퍼레이터의 저지 가능 수 +1, 방어력 +55%로 변경, 장치는 초당 최대 HP의 2%씩 감소 스킬 발동 시 장치 1개 획득",
+        "description": "해당 스킬 선택 시 장치가 전방 오퍼레이터의 방어력 증가 공격력 +80%, 방어력 +80%, 저지 중인 모든 적을 동시에 공격, 장치 효과가 전방 오퍼레이터의 저지 가능 수 +1, 방어력 +55%로 변경, 장치는 초당 최대 HP의 2%씩 감소 스킬 발동 시 장치 1개 획득",
         "blackboard": {
           "talent@def": 0.55,
           "atk": 0.8,
@@ -120424,7 +120430,7 @@
           "body_stops_drones_attack": false,
           "extra_drones": 0,
           "aoe_all_in_range": false,
-          "aoe_all_blocked": true,
+          "aoe_all_blocked": false,
           "trait_up": 1.0,
           "zone_dps_atk_ratio": 0.0,
           "end_burst_atk_scale": 0.0,
@@ -120601,7 +120607,7 @@
       "max_atk_multiplier": 2.6,
       "max_target_count": 1.0,
       "peak_skill_dps": 1064.27,
-      "peak_skill_total_dps": 1473.6,
+      "peak_skill_total_dps": 1064.27,
       "has_manual_skill": 1.0,
       "has_auto_skill": 0.0,
       "has_passive_skill": 0.0,
@@ -121376,7 +121382,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 범위 내의 전술 포인트에 지원군 소환 가능, 지원군이 저지한 적 공격 시 공격력이 150%로 증가, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공격 범위 내의 전술 포인트에 지원군 소환 가능, 지원군이 저지한 적 공격 시 공격력이 150%로 증가, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {
       "atk_scale": 1.5
     },
@@ -123869,13 +123875,13 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 시 마법 대미지를 입힘, 배치 가능 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
+    "trait_description": "공격 시 마법 대미지를 입힘, 배치 인원수 제약을 받지 않으나, 재배치 시간이 매우 김",
     "trait_blackboard": {},
     "tokens": [],
     "skills": [],
     "talents": [
       {
-        "name": "'나 잡아봐라'",
+        "name": "'나 잡아봐라' VI",
         "description": "배치 후 20초간 공격 시 적의 마법 저항 -25%(10초간 지속), 해당 효과를 받지 않은 적 우선 공격",
         "blackboard": {
           "duration": 20.0,
@@ -124405,6 +124411,419 @@
     "hp_per_cost": 117.47
   },
   {
+    "char_id": "char_4229_aphris",
+    "name": "아프리사",
+    "appellation": "Aphrissa",
+    "rarity": 6,
+    "profession": "CASTER",
+    "sub_profession_id": "blastcaster",
+    "sub_profession_name": "블래스트 캐스터",
+    "position": "RANGED",
+    "nation_id": "columbia",
+    "group_id": "",
+    "team_id": "",
+    "tags": [
+      "범위공격",
+      "딜러"
+    ],
+    "max_phase": 2,
+    "max_level": 90,
+    "max_hp": 1660,
+    "atk": 876,
+    "defense": 128,
+    "magic_resistance": 20.0,
+    "cost": 34,
+    "block_cnt": 1,
+    "attack_speed": 100.0,
+    "base_attack_time": 2.9,
+    "respawn_time": 70,
+    "taunt_level": 0,
+    "basic_damage_type": "ARTS",
+    "favor_max_hp": 0,
+    "favor_atk": 110,
+    "favor_def": 0,
+    "favor_magic_resistance": 0.0,
+    "range_id": "5-1",
+    "range_tiles": 6,
+    "range_max_forward": 5,
+    "range_lateral_width": 0,
+    "range_back_reach": 0,
+    "range_has_blind_spot": 0.0,
+    "modules": {
+      "count": 1,
+      "equip_ids": [
+        "uniequip_002_aphris"
+      ],
+      "names": [
+        "제3위상"
+      ],
+      "type_names": [
+        "BLA-Y"
+      ],
+      "best_hp_bonus": 200.0,
+      "best_atk_bonus": 70.0,
+      "best_def_bonus": 0.0,
+      "best_res_bonus": 0.0,
+      "best_aspd_bonus": 0.0
+    },
+    "trait_description": "공격 시 초원거리 광역 마법 대미지를 입힘",
+    "trait_blackboard": {},
+    "tokens": [
+      {
+        "token_id": "token_10070_aphris_pc",
+        "name": "중계기",
+        "kind": "SUPPORT_DEVICE",
+        "position": "ALL",
+        "damage_type": "PHYSICAL",
+        "max_hp": 500,
+        "atk": 0,
+        "defense": 0,
+        "magic_resistance": 0.0,
+        "cost": 3,
+        "block_cnt": 0,
+        "base_attack_time": 1.0,
+        "respawn_time": 30,
+        "taunt_level": 0,
+        "range_id": "0-1",
+        "range_tiles": 1,
+        "is_aoe": false,
+        "is_invulnerable": true,
+        "can_attack": false,
+        "dps_raw": 0.0,
+        "description": "공격받지 않음, 지상 및 고지대에 배치 가능"
+      }
+    ],
+    "skills": [
+      {
+        "slot": 1,
+        "skill_id": "skchr_aphris_1",
+        "name": "연속 투영",
+        "max_level": 10,
+        "skill_type": "AUTO",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 35,
+        "init_sp": 0,
+        "max_charge": 1,
+        "duration": -1.0,
+        "is_ammo": false,
+        "ammo_count": 0,
+        "is_infinite": true,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "공격력 +165%, '중계기' 지속 시간이 무한으로 변경 무한 지속",
+        "blackboard": {
+          "atk": 1.65
+        },
+        "modifiers": {
+          "atk_pct": 1.65,
+          "atk_scale": 1.0,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 0.0,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": null,
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      },
+      {
+        "slot": 2,
+        "skill_id": "skchr_aphris_2",
+        "name": "임계 폭발",
+        "max_level": 10,
+        "skill_type": "MANUAL",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 18,
+        "init_sp": 16,
+        "max_charge": 1,
+        "duration": 8.0,
+        "is_ammo": false,
+        "ammo_count": 0,
+        "is_infinite": false,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "전방을 향해 무한으로 뻗어나가는 레이저를 발사해 적에게 0.5초마다 공격력의 150%에 해당하는 마법 대미지를 입힘, 레이저의 방향은 아군 오퍼레이터를 통해 변경 가능",
+        "blackboard": {
+          "atk_scale": 1.5,
+          "interval": 0.5
+        },
+        "modifiers": {
+          "atk_pct": 0.0,
+          "atk_scale": 1.5,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 0.0,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "ARTS",
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      },
+      {
+        "slot": 3,
+        "skill_id": "skchr_aphris_3",
+        "name": "혼돈의 본질",
+        "max_level": 10,
+        "skill_type": "MANUAL",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 40,
+        "init_sp": 33,
+        "max_charge": 1,
+        "duration": -1.0,
+        "is_ammo": true,
+        "ammo_count": 20,
+        "is_infinite": false,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "스킬 발동 후 3초간 공격 중지, 배치된 '중계기' 회수 및 재배치 가능. 공격 딜레이 많이 감소, 공격력 +145%, 공격 시 공격력의 200%에 해당하는 마법 대미지를 입히며, 동시에 목표를 0.4초간 정지시킴. 공격이 '중계기'를 통과한 후, 추가로 공격력의 30%에 해당하는 마법 대미지를 1회 입히며, 정지 시간 +0.4초 스킬 지속 시간 동안 추가로 '중계기' 2개 배치 가능, '중계기'는 퇴각 불가, 스킬 종료 후 자동으로 퇴각 스킬 발동 시 20발의 탄약이 장전되며, 탄약 소진 시 스킬 종료 (수동 종료 가능)",
+        "blackboard": {
+          "charge_time": 3.0,
+          "atk": 1.45,
+          "attack@max_times": 1.0,
+          "mode_default": 2.0,
+          "token_recharge_cnt": 2.0,
+          "mode_down": 3.0,
+          "attack@atk_scale": 2.0,
+          "attack@origin_sluggish": 0.4,
+          "attack@extra_atk_scale": 0.3,
+          "attack@extra_sluggish": 0.4,
+          "base_attack_time": -1.1,
+          "attack@trigger_time": 20.0
+        },
+        "modifiers": {
+          "atk_pct": 1.45,
+          "atk_scale": 2.0,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": -1.1,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "ARTS",
+          "stops_attacking": true,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      }
+    ],
+    "talents": [
+      {
+        "name": "링크 프로토콜",
+        "description": "25초간 지속되는 '중계기'를 사용해 공격 방향 변경 가능, 동시에 해당 공격의 공격 거리 +2. 전장에 '중계기' 존재 시 자신의 공격력 +25%",
+        "blackboard": {
+          "cnt": 1.0,
+          "atk": 0.25
+        }
+      },
+      {
+        "name": "샘플링 최적화",
+        "description": "공격 범위 내 아군 오퍼레이터가 공격 시 적의 마법 저항 13(+3) 무시",
+        "blackboard": {
+          "magic_resist_penetrate_fixed": 13.0
+        }
+      }
+    ],
+    "potentials": [
+      {
+        "rank": 2,
+        "description": "배치 코스트 -1"
+      },
+      {
+        "rank": 3,
+        "description": "재배치 시간 -4초"
+      },
+      {
+        "rank": 4,
+        "description": "공격력 +35"
+      },
+      {
+        "rank": 5,
+        "description": "배치 코스트 -1"
+      },
+      {
+        "rank": 6,
+        "description": "제2재능 강화"
+      }
+    ],
+    "kit": {
+      "skill_count": 3.0,
+      "talent_count": 2.0,
+      "avg_sp_cost": 31.0,
+      "min_sp_cost": 18.0,
+      "max_init_sp_ratio": 0.8889,
+      "helidrop_time": 2.0,
+      "best_uptime": 1.0,
+      "max_duration": 8.0,
+      "skill_range_expansion": 0.0,
+      "max_atk_multiplier": 2.65,
+      "max_target_count": 1.0,
+      "peak_skill_dps": 901.0,
+      "peak_skill_total_dps": 5406.0,
+      "has_manual_skill": 1.0,
+      "has_auto_skill": 1.0,
+      "has_passive_skill": 0.0,
+      "has_infinite_skill": 1.0,
+      "has_ammo_skill": 1.0,
+      "has_multi_charge": 0.0,
+      "has_attack_sp": 0.0,
+      "has_defensive_sp": 0.0,
+      "cap_arts_damage": 1.0,
+      "cap_true_damage": 0.0,
+      "cap_elemental": 0.0,
+      "cap_healing": 0.0,
+      "cap_aoe": 1.0,
+      "cap_crowd_control": 0.0,
+      "cap_slow": 1.0,
+      "cap_debuff": 0.0,
+      "cap_buff_support": 0.0,
+      "cap_dp_gen": 0.0,
+      "cap_fast_redeploy": 0.0,
+      "cap_shift": 0.0,
+      "cap_summon": 0.0,
+      "cap_stealth_reveal": 0.0,
+      "cap_survivability_kit": 0.0,
+      "module_count": 1.0
+    },
+    "phases": [
+      {
+        "phase": 0,
+        "max_level": 50,
+        "min_hp": 679,
+        "max_hp": 970,
+        "min_atk": 379,
+        "max_atk": 567,
+        "min_def": 51,
+        "max_def": 78,
+        "min_magic_resistance": 10.0,
+        "max_magic_resistance": 10.0,
+        "cost": 31,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.9,
+        "respawn_time": 70,
+        "range_id": "4-1",
+        "range_tiles": 5,
+        "range_max_forward": 4
+      },
+      {
+        "phase": 1,
+        "max_level": 80,
+        "min_hp": 970,
+        "max_hp": 1261,
+        "min_atk": 567,
+        "max_atk": 727,
+        "min_def": 78,
+        "max_def": 107,
+        "min_magic_resistance": 15.0,
+        "max_magic_resistance": 15.0,
+        "cost": 34,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.9,
+        "respawn_time": 70,
+        "range_id": "5-1",
+        "range_tiles": 6,
+        "range_max_forward": 5
+      },
+      {
+        "phase": 2,
+        "max_level": 90,
+        "min_hp": 1261,
+        "max_hp": 1660,
+        "min_atk": 727,
+        "max_atk": 876,
+        "min_def": 107,
+        "max_def": 128,
+        "min_magic_resistance": 20.0,
+        "max_magic_resistance": 20.0,
+        "cost": 34,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.9,
+        "respawn_time": 70,
+        "range_id": "5-1",
+        "range_tiles": 6,
+        "range_max_forward": 5
+      }
+    ],
+    "effective_hp": 1660,
+    "effective_atk": 986,
+    "effective_def": 128,
+    "effective_magic_resistance": 20.0,
+    "dps_raw": 340.0,
+    "is_ranged": 1.0,
+    "is_arts_basic": 1.0,
+    "is_heal_basic": 0.0,
+    "dps_per_cost": 10.0,
+    "hp_per_cost": 48.82
+  },
+  {
     "char_id": "char_422_aurora",
     "name": "오로라",
     "appellation": "Aurora",
@@ -124724,6 +125143,736 @@
     "is_heal_basic": 0.0,
     "dps_per_cost": 18.672,
     "hp_per_cost": 125.84
+  },
+  {
+    "char_id": "char_4230_mcnist",
+    "name": "메커니스트",
+    "appellation": "Mechanist",
+    "rarity": 6,
+    "profession": "TANK",
+    "sub_profession_id": "shotprotector",
+    "sub_profession_name": "센트리 프로텍터",
+    "position": "MELEE",
+    "nation_id": "rhodes",
+    "group_id": "elite",
+    "team_id": "",
+    "tags": [
+      "생존형",
+      "소환",
+      "딜러"
+    ],
+    "max_phase": 2,
+    "max_level": 90,
+    "max_hp": 3631,
+    "atk": 513,
+    "defense": 705,
+    "magic_resistance": 0.0,
+    "cost": 23,
+    "block_cnt": 3,
+    "attack_speed": 100.0,
+    "base_attack_time": 1.2,
+    "respawn_time": 70,
+    "taunt_level": 0,
+    "basic_damage_type": "PHYSICAL",
+    "favor_max_hp": 0,
+    "favor_atk": 60,
+    "favor_def": 60,
+    "favor_magic_resistance": 0.0,
+    "range_id": "2-2",
+    "range_tiles": 3,
+    "range_max_forward": 2,
+    "range_lateral_width": 0,
+    "range_back_reach": 0,
+    "range_has_blind_spot": 0.0,
+    "modules": {
+      "count": 1,
+      "equip_ids": [
+        "uniequip_002_mcnist"
+      ],
+      "names": [
+        "메커니스트의 특근 배지"
+      ],
+      "type_names": [
+        "SO-A"
+      ],
+      "best_hp_bonus": 0.0,
+      "best_atk_bonus": 100.0,
+      "best_def_bonus": 80.0,
+      "best_res_bonus": 0.0,
+      "best_aspd_bonus": 0.0
+    },
+    "trait_description": "적 3명 저지 가능, 원거리 공격 가능",
+    "trait_blackboard": {},
+    "tokens": [
+      {
+        "token_id": "token_10069_mcnist_mcgraf",
+        "name": "구조적 원리",
+        "kind": "COMBAT_SUMMON",
+        "position": "MELEE",
+        "damage_type": "PHYSICAL",
+        "max_hp": 3500,
+        "atk": 600,
+        "defense": 550,
+        "magic_resistance": 0.0,
+        "cost": 10,
+        "block_cnt": 3,
+        "base_attack_time": 1.5,
+        "respawn_time": 40,
+        "taunt_level": 0,
+        "range_id": "0-1",
+        "range_tiles": 1,
+        "is_aoe": false,
+        "is_invulnerable": false,
+        "can_attack": true,
+        "dps_raw": 400.0,
+        "description": "적 3명 저지 가능"
+      }
+    ],
+    "skills": [
+      {
+        "slot": 1,
+        "skill_id": "skchr_mcnist_1",
+        "name": "군집 분석",
+        "max_level": 10,
+        "skill_type": "AUTO",
+        "sp_type": "INCREASE_WHEN_ATTACK",
+        "sp_cost": 7,
+        "init_sp": 0,
+        "max_charge": 1,
+        "duration": -1.0,
+        "is_ammo": true,
+        "ammo_count": 3,
+        "is_infinite": false,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "공격 딜레이 증가, 공격이 5연 공격의 광역 공격으로 변경, 공격 1회당 공격력의 155%에 해당하는 범위 물리 대미지를 입힘 스킬 발동 시 3발의 탄약이 장전되며, 탄약 소진 시 스킬 종료 (수동 종료 가능)",
+        "blackboard": {
+          "attack@atk_scale": 1.55,
+          "attack@trigger_time": 3.0,
+          "attack@times": 5.0,
+          "base_attack_time": 1.3,
+          "attack@projectile_delay_time": 1.3,
+          "attack@projectile_range": 1.1,
+          "attack@interval": 0.2
+        },
+        "modifiers": {
+          "atk_pct": 0.0,
+          "atk_scale": 1.55,
+          "hit_count": 5,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 1.3,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "PHYSICAL",
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      },
+      {
+        "slot": 2,
+        "skill_id": "skchr_mcnist_2",
+        "name": "협동방어 술식",
+        "max_level": 10,
+        "skill_type": "MANUAL",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 50,
+        "init_sp": 35,
+        "max_charge": 1,
+        "duration": -1.0,
+        "is_ammo": true,
+        "ammo_count": 8,
+        "is_infinite": false,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "공격력 +150%, 자신과 구조적 원리가 최대 HP의 10%에 해당하는 보호막 획득, 보호막 파괴 시 주변 적에게 공격력의 200%에 해당하는 마법 대미지를 입히고 상대를 3초간 전율시킴, 동시에 탄약 1발을 소모해 다시 보호막 획득 스킬 발동 시 8발의 탄약이 장전되며, 탄약 소진 시 스킬 종료 (수동 종료 가능)",
+        "blackboard": {
+          "atk": 1.5,
+          "hp_ratio": 0.1,
+          "trigger_time": 8.0,
+          "range_radius": 1.5,
+          "atk_scale": 2.0,
+          "not_combat": 3.0
+        },
+        "modifiers": {
+          "atk_pct": 1.5,
+          "atk_scale": 2.0,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 0.0,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "ARTS",
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      },
+      {
+        "slot": 3,
+        "skill_id": "skchr_mcnist_3",
+        "name": "공학 십자성",
+        "max_level": 10,
+        "skill_type": "MANUAL",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 35,
+        "init_sp": 25,
+        "max_charge": 1,
+        "duration": 40.0,
+        "is_ammo": false,
+        "ammo_count": 0,
+        "is_infinite": false,
+        "is_instant": false,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "공격력 +280%, 공격 딜레이 대폭 증가, 공격 시 십자 범위 내 모든 적에게 공격력의 260%에 해당하는 마법 대미지를 입힘, 구조적 원리가 저지한 목표 공격 가능 구조적 원리가 전방으로 돌진, 적 또는 고지대에 충돌 시 범위 내 모든 적에게 메커니스트 공격력의 300%에 해당하는 물리 대미지를 입히고 멈춤, 동시에 주변 적에게 점차 감소하는 50%의 약화 효과 부여",
+        "blackboard": {
+          "atk": 2.8,
+          "base_attack_time": 2.3,
+          "attack@atk_scale": 2.6,
+          "atk_scale": 3.0,
+          "projectile_range": 1.5,
+          "attack@projectile_range": 0.0
+        },
+        "modifiers": {
+          "atk_pct": 2.8,
+          "atk_scale": 2.6,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 2.3,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 1,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "ARTS",
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": true,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      }
+    ],
+    "talents": [
+      {
+        "name": "구조적 원리",
+        "description": "30초간 지속되는 구조적 원리 사용 가능, 별도의 재배치 시간 보유",
+        "blackboard": {}
+      },
+      {
+        "name": "생명 방정식",
+        "description": "자신과 구조적 원리가 배치 후 최대 HP의 40%(+10%)에 해당하는 보호막 획득, 자신이 생성한 보호막은 초과한 대미지 방어 가능",
+        "blackboard": {
+          "hp_ratio": 0.4
+        }
+      }
+    ],
+    "potentials": [
+      {
+        "rank": 2,
+        "description": "배치 코스트 -1"
+      },
+      {
+        "rank": 3,
+        "description": "재배치 시간 -4초"
+      },
+      {
+        "rank": 4,
+        "description": "방어력 +28"
+      },
+      {
+        "rank": 5,
+        "description": "제2재능 강화"
+      },
+      {
+        "rank": 6,
+        "description": "배치 코스트 -1"
+      }
+    ],
+    "kit": {
+      "skill_count": 3.0,
+      "talent_count": 2.0,
+      "avg_sp_cost": 30.67,
+      "min_sp_cost": 7.0,
+      "max_init_sp_ratio": 0.7143,
+      "helidrop_time": 7.0,
+      "best_uptime": 0.5333,
+      "max_duration": 40.0,
+      "skill_range_expansion": 0.0,
+      "max_atk_multiplier": 3.8,
+      "max_target_count": 1.0,
+      "peak_skill_dps": 2387.5,
+      "peak_skill_total_dps": 4852.49,
+      "has_manual_skill": 1.0,
+      "has_auto_skill": 1.0,
+      "has_passive_skill": 0.0,
+      "has_infinite_skill": 0.0,
+      "has_ammo_skill": 1.0,
+      "has_multi_charge": 0.0,
+      "has_attack_sp": 1.0,
+      "has_defensive_sp": 0.0,
+      "cap_arts_damage": 1.0,
+      "cap_true_damage": 0.0,
+      "cap_elemental": 0.0,
+      "cap_healing": 0.0,
+      "cap_aoe": 1.0,
+      "cap_crowd_control": 0.0,
+      "cap_slow": 0.0,
+      "cap_debuff": 0.0,
+      "cap_buff_support": 0.0,
+      "cap_dp_gen": 0.0,
+      "cap_fast_redeploy": 0.0,
+      "cap_shift": 0.0,
+      "cap_summon": 1.0,
+      "cap_stealth_reveal": 0.0,
+      "cap_survivability_kit": 1.0,
+      "module_count": 1.0
+    },
+    "phases": [
+      {
+        "phase": 0,
+        "max_level": 50,
+        "min_hp": 1470,
+        "max_hp": 1960,
+        "min_atk": 265,
+        "max_atk": 340,
+        "min_def": 254,
+        "max_def": 380,
+        "min_magic_resistance": 0.0,
+        "max_magic_resistance": 0.0,
+        "cost": 19,
+        "block_cnt": 3,
+        "attack_speed": 100.0,
+        "base_attack_time": 1.2,
+        "respawn_time": 70,
+        "range_id": "2-2",
+        "range_tiles": 3,
+        "range_max_forward": 2
+      },
+      {
+        "phase": 1,
+        "max_level": 80,
+        "min_hp": 1960,
+        "max_hp": 2614,
+        "min_atk": 340,
+        "max_atk": 425,
+        "min_def": 380,
+        "max_def": 514,
+        "min_magic_resistance": 0.0,
+        "max_magic_resistance": 0.0,
+        "cost": 21,
+        "block_cnt": 3,
+        "attack_speed": 100.0,
+        "base_attack_time": 1.2,
+        "respawn_time": 70,
+        "range_id": "2-2",
+        "range_tiles": 3,
+        "range_max_forward": 2
+      },
+      {
+        "phase": 2,
+        "max_level": 90,
+        "min_hp": 2614,
+        "max_hp": 3631,
+        "min_atk": 425,
+        "max_atk": 513,
+        "min_def": 514,
+        "max_def": 705,
+        "min_magic_resistance": 0.0,
+        "max_magic_resistance": 0.0,
+        "cost": 23,
+        "block_cnt": 3,
+        "attack_speed": 100.0,
+        "base_attack_time": 1.2,
+        "respawn_time": 70,
+        "range_id": "2-2",
+        "range_tiles": 3,
+        "range_max_forward": 2
+      }
+    ],
+    "effective_hp": 3631,
+    "effective_atk": 573,
+    "effective_def": 765,
+    "effective_magic_resistance": 0.0,
+    "dps_raw": 477.5,
+    "is_ranged": 0.0,
+    "is_arts_basic": 0.0,
+    "is_heal_basic": 0.0,
+    "dps_per_cost": 20.761,
+    "hp_per_cost": 157.87
+  },
+  {
+    "char_id": "char_4234_pedro",
+    "name": "페드로",
+    "appellation": "Pedro",
+    "rarity": 5,
+    "profession": "SUPPORT",
+    "sub_profession_id": "supportiveranger",
+    "sub_profession_name": "유격수",
+    "position": "RANGED",
+    "nation_id": "bolivar",
+    "group_id": "",
+    "team_id": "",
+    "tags": [
+      "딜러",
+      "지원"
+    ],
+    "max_phase": 2,
+    "max_level": 80,
+    "max_hp": 1580,
+    "atk": 765,
+    "defense": 210,
+    "magic_resistance": 10.0,
+    "cost": 16,
+    "block_cnt": 1,
+    "attack_speed": 100.0,
+    "base_attack_time": 2.1,
+    "respawn_time": 70,
+    "taunt_level": 0,
+    "basic_damage_type": "PHYSICAL",
+    "favor_max_hp": 225,
+    "favor_atk": 45,
+    "favor_def": 0,
+    "favor_magic_resistance": 0.0,
+    "range_id": "3-18",
+    "range_tiles": 14,
+    "range_max_forward": 3,
+    "range_lateral_width": 2,
+    "range_back_reach": 0,
+    "range_has_blind_spot": 0.0,
+    "modules": {
+      "count": 0,
+      "equip_ids": [],
+      "names": [],
+      "type_names": [],
+      "best_hp_bonus": 0.0,
+      "best_atk_bonus": 0.0,
+      "best_def_bonus": 0.0,
+      "best_res_bonus": 0.0,
+      "best_aspd_bonus": 0.0
+    },
+    "trait_description": "발동형 효과를 사용해 작전 지원",
+    "trait_blackboard": {},
+    "tokens": [],
+    "skills": [
+      {
+        "slot": 1,
+        "skill_id": "skchr_pedro_1",
+        "name": "표식 사격",
+        "max_level": 10,
+        "skill_type": "AUTO",
+        "sp_type": "INCREASE_WHEN_ATTACK",
+        "sp_cost": 4,
+        "init_sp": 0,
+        "max_charge": 1,
+        "duration": -1.0,
+        "is_ammo": false,
+        "ammo_count": 0,
+        "is_infinite": false,
+        "is_instant": true,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "다음 공격의 공격력이 135%로 증가, 동시에 목표 2개 공격, 목표에게 다음 발동형 효과(중첩 불가, 해당 효과가 없는 목표 우선) 부여: 목표가 마법 대미지를 받을 시 추가로 페드로 공격력의 220%에 해당하는 마법 대미지를 받음",
+        "blackboard": {
+          "max_target": 2.0,
+          "atk_scale": 1.35,
+          "debuff_atk_scale": 2.2
+        },
+        "modifiers": {
+          "atk_pct": 0.0,
+          "atk_scale": 1.35,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 0.0,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 2,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": "ARTS",
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      },
+      {
+        "slot": 2,
+        "skill_id": "skchr_pedro_2",
+        "name": "교대 철수",
+        "max_level": 10,
+        "skill_type": "MANUAL",
+        "sp_type": "INCREASE_WITH_TIME",
+        "sp_cost": 22,
+        "init_sp": 19,
+        "max_charge": 2,
+        "duration": -1.0,
+        "is_ammo": false,
+        "ammo_count": 0,
+        "is_infinite": false,
+        "is_instant": true,
+        "range_id": null,
+        "range_tiles": 0,
+        "override_token_id": null,
+        "description": "범위 내 3명의 오퍼레이터에게 다음 발동형 효과(중첩 불가, 해당 효과가 없는 목표 우선) 부여: 목표의 HP가 50% 미만일 시 페드로 공격력의 210%에 해당하는 HP만큼 치료, 동시에 8초간 쉽게 공격받지 않음 2회 충전 가능",
+        "blackboard": {
+          "atk_scale": 2.1,
+          "duration": 8.0,
+          "taunt_level": -1.0,
+          "max_target": 3.0,
+          "hp_ratio": 0.5
+        },
+        "modifiers": {
+          "atk_pct": 0.0,
+          "atk_scale": 2.1,
+          "hit_count": 1,
+          "hp_pct": 0.0,
+          "hp_flat": 0.0,
+          "def_pct": 0.0,
+          "def_flat": 0.0,
+          "res_pct": 0.0,
+          "res_flat": 0.0,
+          "aspd_flat": 0.0,
+          "bat_delta": 0.0,
+          "bat_multiplier": 1.0,
+          "block_delta": 0,
+          "max_targets": 3,
+          "range_forward_extend": 0,
+          "enemy_def_shred_flat": 0.0,
+          "enemy_def_shred_pct": 0.0,
+          "enemy_res_shred_flat": 0.0,
+          "enemy_res_shred_pct": 0.0,
+          "damage_type_override": null,
+          "stops_attacking": false,
+          "body_stops_drones_attack": false,
+          "extra_drones": 0,
+          "aoe_all_in_range": false,
+          "aoe_all_blocked": false,
+          "trait_up": 1.0,
+          "zone_dps_atk_ratio": 0.0,
+          "end_burst_atk_scale": 0.0,
+          "ramp_avg_factor": 1.0,
+          "ep_damage_ratio": 0.0
+        }
+      }
+    ],
+    "talents": [
+      {
+        "name": "엄호 전술",
+        "description": "공격 범위 내에 다른 오퍼레이터가 최소 2명 존재 시, 자신의 공격력 +12%(+2%)",
+        "blackboard": {
+          "cnt": 2.0,
+          "atk": 0.12
+        }
+      }
+    ],
+    "potentials": [
+      {
+        "rank": 2,
+        "description": "배치 코스트 -1"
+      },
+      {
+        "rank": 3,
+        "description": "재배치 시간 -4초"
+      },
+      {
+        "rank": 4,
+        "description": "공격력 +30"
+      },
+      {
+        "rank": 5,
+        "description": "재능 강화"
+      },
+      {
+        "rank": 6,
+        "description": "배치 코스트 -1"
+      }
+    ],
+    "kit": {
+      "skill_count": 2.0,
+      "talent_count": 1.0,
+      "avg_sp_cost": 13.0,
+      "min_sp_cost": 4.0,
+      "max_init_sp_ratio": 0.8636,
+      "helidrop_time": 3.0,
+      "best_uptime": 0.0,
+      "max_duration": 0.0,
+      "skill_range_expansion": 0.0,
+      "max_atk_multiplier": 2.1,
+      "max_target_count": 3.0,
+      "peak_skill_dps": 810.0,
+      "peak_skill_total_dps": 2430.0,
+      "has_manual_skill": 1.0,
+      "has_auto_skill": 1.0,
+      "has_passive_skill": 0.0,
+      "has_infinite_skill": 0.0,
+      "has_ammo_skill": 0.0,
+      "has_multi_charge": 1.0,
+      "has_attack_sp": 1.0,
+      "has_defensive_sp": 0.0,
+      "cap_arts_damage": 1.0,
+      "cap_true_damage": 0.0,
+      "cap_elemental": 0.0,
+      "cap_healing": 0.0,
+      "cap_aoe": 1.0,
+      "cap_crowd_control": 0.0,
+      "cap_slow": 0.0,
+      "cap_debuff": 0.0,
+      "cap_buff_support": 1.0,
+      "cap_dp_gen": 0.0,
+      "cap_fast_redeploy": 0.0,
+      "cap_shift": 0.0,
+      "cap_summon": 0.0,
+      "cap_stealth_reveal": 0.0,
+      "cap_survivability_kit": 0.0,
+      "module_count": 0.0
+    },
+    "phases": [
+      {
+        "phase": 0,
+        "max_level": 50,
+        "min_hp": 619,
+        "max_hp": 911,
+        "min_atk": 345,
+        "max_atk": 494,
+        "min_def": 97,
+        "max_def": 140,
+        "min_magic_resistance": 10.0,
+        "max_magic_resistance": 10.0,
+        "cost": 14,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.1,
+        "respawn_time": 70,
+        "range_id": "3-1",
+        "range_tiles": 10,
+        "range_max_forward": 3
+      },
+      {
+        "phase": 1,
+        "max_level": 70,
+        "min_hp": 911,
+        "max_hp": 1232,
+        "min_atk": 494,
+        "max_atk": 634,
+        "min_def": 140,
+        "max_def": 184,
+        "min_magic_resistance": 10.0,
+        "max_magic_resistance": 10.0,
+        "cost": 16,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.1,
+        "respawn_time": 70,
+        "range_id": "3-18",
+        "range_tiles": 14,
+        "range_max_forward": 3
+      },
+      {
+        "phase": 2,
+        "max_level": 80,
+        "min_hp": 1232,
+        "max_hp": 1580,
+        "min_atk": 634,
+        "max_atk": 765,
+        "min_def": 184,
+        "max_def": 210,
+        "min_magic_resistance": 10.0,
+        "max_magic_resistance": 10.0,
+        "cost": 16,
+        "block_cnt": 1,
+        "attack_speed": 100.0,
+        "base_attack_time": 2.1,
+        "respawn_time": 70,
+        "range_id": "3-18",
+        "range_tiles": 14,
+        "range_max_forward": 3
+      }
+    ],
+    "effective_hp": 1805,
+    "effective_atk": 810,
+    "effective_def": 210,
+    "effective_magic_resistance": 10.0,
+    "dps_raw": 385.7143,
+    "is_ranged": 1.0,
+    "is_arts_basic": 0.0,
+    "is_heal_basic": 0.0,
+    "dps_per_cost": 24.107,
+    "hp_per_cost": 112.81
   },
   {
     "char_id": "char_423_blemsh",
@@ -127335,7 +128484,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 7.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
@@ -130896,7 +132045,7 @@
         "range_id": null,
         "range_tiles": 0,
         "override_token_id": null,
-        "description": "저지한 모든 적에게 공격력의 200%에 해당하는 물리 대미지를 1회 입히고, 7초간 기절시킴, 자신의 공격 속도 +200, 제1재능 효과가 1.5배로 증가",
+        "description": "저지 중인 모든 적에게 공격력의 200%에 해당하는 물리 대미지를 1회 입히고, 7초간 기절시킴, 자신의 공격 속도 +200, 제1재능 효과가 1.5배로 증가",
         "blackboard": {
           "atk_scale": 2.0,
           "stun": 7.0,
@@ -134540,7 +135689,7 @@
       "best_res_bonus": 0.0,
       "best_aspd_bonus": 0.0
     },
-    "trait_description": "공격 범위 내 모든 적 동시 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
+    "trait_description": "공격 범위 내 모든 적을 동시에 공격 50%의 물리 및 마법 회피 보유, 적의 공격을 쉽게 받지 않음",
     "trait_blackboard": {
       "prob": 0.5
     },
